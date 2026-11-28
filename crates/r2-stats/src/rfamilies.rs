@@ -1,8 +1,10 @@
 //! Random variates for the families in `crate::betagamma` and `crate::families`,
 //! as R's `r` functions: `n` (or `length(n)` when it is a vector), every
-//! parameter recycled, and NaN for invalid parameters. R's streams differ by
-//! design; the distribution is what is promised, and a test holds each to its
-//! exact CDF.
+//! parameter recycled, and NaN for invalid parameters. `runif`, `rnorm`,
+//! `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` (and `sample`) give R's
+//! exact numbers after `set.seed`; the others draw from R's uniform stream
+//! with their own algorithms, so the distribution is R's but the numbers are
+//! not. A test holds each to its exact CDF.
 
 use r2_types::{Attrs, ErrKind, EvalArg, Integer, R2Err, RVal, Real};
 
@@ -11,12 +13,11 @@ use crate::dist::{first, param_vec};
 use crate::rng::{check_alloc, next_random};
 
 /// A uniform variate strictly inside (0, 1).
-fn u01() -> f64 { next_random().clamp(1e-300, 1.0 - f64::EPSILON / 2.0) }
+fn u01() -> f64 { next_random() } // R's unif_rand: already strictly inside (0, 1)
 
-/// A standard normal variate (Box-Muller).
+/// A standard normal variate: R's norm_rand (inversion).
 pub(crate) fn rnorm1() -> f64 {
-    let (u1, u2) = (next_random().max(1e-15), next_random());
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    crate::mt::norm_rand()
 }
 
 /// `ln G` for `G ~ Gamma(shape, 1)`: Marsaglia and Tsang's squeeze method, with
@@ -138,7 +139,15 @@ pub fn bi_rnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rnorm")?;
     let params = gen_params(a, "rnorm", &[("mean", Some(0.0)), ("sd", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[1] < 0.0 { f64::NAN } else { p[0] + p[1] * rnorm1() })))
+    Ok(numeric(draw(n, &params, |p| rnorm_r(p[0], p[1]))))
+}
+
+/// R's rnorm(mu, sigma): no draw when sigma is 0 or mu infinite, so the
+/// stream stays aligned with R's.
+fn rnorm_r(mu: f64, sigma: f64) -> f64 {
+    if !sigma.is_finite() || sigma < 0.0 { f64::NAN }
+    else if sigma == 0.0 || !mu.is_finite() { mu }
+    else { mu + sigma * rnorm1() }
 }
 
 /// `runif(n, min = 0, max = 1)`, recycled.
@@ -146,7 +155,12 @@ pub fn bi_runif(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "runif")?;
     let params = gen_params(a, "runif", &[("min", Some(0.0)), ("max", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[1] < p[0] { f64::NAN } else { p[0] + (p[1] - p[0]) * next_random() })))
+    // R's runif: no draw when min == max.
+    Ok(numeric(draw(n, &params, |p| {
+        if !p[0].is_finite() || !p[1].is_finite() || p[1] < p[0] { f64::NAN }
+        else if p[0] == p[1] { p[0] }
+        else { p[0] + (p[1] - p[0]) * u01() }
+    })))
 }
 
 /// `rexp(n, rate = 1)`, recycled.
@@ -154,7 +168,13 @@ pub fn bi_rexp(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rexp")?;
     let params = gen_params(a, "rexp", &[("rate", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[0] <= 0.0 { f64::NAN } else { -next_random().max(1e-15).ln() / p[0] })))
+    // R: rexp(n, rate) is scale * exp_rand() with scale = 1/rate; rate = Inf
+    // gives 0 without a draw.
+    Ok(numeric(draw(n, &params, |p| {
+        let scale = 1.0 / p[0];
+        if !scale.is_finite() || scale <= 0.0 { if scale == 0.0 { 0.0 } else { f64::NAN } }
+        else { scale * crate::mt::exp_rand() }
+    })))
 }
 
 /// `rbinom(n, size, prob)`, recycled: a Bernoulli sum for small sizes, and past
@@ -259,7 +279,11 @@ pub fn bi_rweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rweibull")?;
     let params = gen_params(a, "rweibull", &[("shape", None), ("scale", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { p[1] * (-u01().ln()).powf(1.0 / p[0]) })))
+    Ok(numeric(draw(n, &params, |p| {
+        if !p[0].is_finite() || !p[1].is_finite() || p[0] <= 0.0 || p[1] <= 0.0 {
+            if p[1] == 0.0 { 0.0 } else { f64::NAN }
+        } else { p[1] * (-u01().ln()).powf(1.0 / p[0]) }
+    })))
 }
 
 /// `rlnorm(n, meanlog = 0, sdlog = 1)`.
@@ -267,7 +291,7 @@ pub fn bi_rlnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rlnorm")?;
     let params = gen_params(a, "rlnorm", &[("meanlog", Some(0.0)), ("sdlog", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[1] < 0.0 { f64::NAN } else { (p[0] + p[1] * rnorm1()).exp() })))
+    Ok(numeric(draw(n, &params, |p| rnorm_r(p[0], p[1]).exp())))
 }
 
 /// `rcauchy(n, location = 0, scale = 1)`.
@@ -276,7 +300,9 @@ pub fn bi_rcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rcauchy", &[("location", Some(0.0)), ("scale", Some(1.0))])?;
     check_alloc(n, 8)?;
     Ok(numeric(draw(n, &params, |p| {
-        if p[1] < 0.0 { f64::NAN } else { p[0] + p[1] * (std::f64::consts::PI * u01()).tan() }
+        if !p[1].is_finite() || p[1] < 0.0 { f64::NAN }
+        else if p[1] == 0.0 || !p[0].is_finite() { p[0] }
+        else { p[0] + p[1] * (std::f64::consts::PI * u01()).tan() }
     })))
 }
 
@@ -286,7 +312,8 @@ pub fn bi_rlogis(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rlogis", &[("location", Some(0.0)), ("scale", Some(1.0))])?;
     check_alloc(n, 8)?;
     Ok(numeric(draw(n, &params, |p| {
-        if p[1] < 0.0 { return f64::NAN; }
+        if !p[1].is_finite() { return f64::NAN; }
+        if p[1] == 0.0 || !p[0].is_finite() { return p[0]; }
         let u = u01();
         p[0] + p[1] * (u / (1.0 - u)).ln()
     })))

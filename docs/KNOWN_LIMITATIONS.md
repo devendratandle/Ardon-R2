@@ -28,6 +28,7 @@ to be worse than documented and was fixed here rather than scheduled.
 | `ecdf(x)` is not implemented (the last item of the old `MISSING_FUNCTIONS.md` roadmap; the other 15 shipped) | Low | **next release** |
 | Mixed-effects models — `lmer` exists but rejects the `(1\|group)` random-effect term | Medium | **v0.5.0** |
 | Addon package system (load R2-script packages; optional-domain feature flags) | Medium — ecosystem | **v0.5.0** |
+| `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
 | `manova()` eigenvalues drift ~1–3% from R (needs a non-symmetric eigensolver) | Medium — accuracy | **v0.5.0** |
 | Split-plot ANOVA: `Error(subject/within)` collapses to the outer stratum | Medium | **v0.5.0** |
 | Multi-factor `aov(y ~ a + b)` is not implemented — it now stops with an error (it used to fit `a` alone silently); one-way and `+ Error(subject)` work | Medium | **v0.5.0** |

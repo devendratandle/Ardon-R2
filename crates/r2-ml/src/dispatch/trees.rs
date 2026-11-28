@@ -6,9 +6,8 @@
 use r2_types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use crate::data::extract_ml_data;
-use crate::tree::{build_tree, tree_predict_one, serialize_tree, print_tree, count_splits, parallel_random, next_random, SEED_STATE, TreeNode};
+use crate::tree::{build_tree, tree_predict_one, serialize_tree, print_tree, count_splits, parallel_random, next_random, TreeNode};
 use super::{gn, rval_to_string};
 
 /// rpart(x, y) or rpart(y ~ ., data = df) — fits a CART decision tree.
@@ -99,8 +98,11 @@ pub fn bi_rf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mat_data = mat.data.clone();
     let y_clone  = y.clone();
 
+    // One draw from the session stream seeds every tree's own stream, so
+    // set.seed reproduces the forest and two forests in a row differ.
+    let base = (next_random() * 9_007_199_254_740_992.0) as u64;
     let build_one = move |t: usize| -> (crate::tree::TreeNode, Vec<f64>) {
-        let mut seed = SEED_STATE.load(Ordering::Relaxed).wrapping_add(t as u64 * 999983);
+        let mut seed = base.wrapping_add(t as u64 * 999983);
         let mut mask = vec![false; m];
         for _ in 0..m {
             let idx = (parallel_random(&mut seed) * m as f64) as usize % m;

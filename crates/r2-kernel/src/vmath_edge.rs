@@ -247,3 +247,24 @@ fn std_inverse_hyperbolic_failure_points() {
         eprintln!("STD  acosh  {x:>22.6e}  std = {:e}  R2 = {:.6}  (true {:.6})", x.acosh(), sm::acosh(x), big_log2x(x));
     }
 }
+
+/// The vector double-double kernels and the scalar in-house functions run
+/// the same algorithm (FMA products in one, Dekker's in the other): count
+/// how often their bits differ.
+#[test]
+fn vector_and_scalar_agree() {
+    if !has_avx2_fma() { return; }
+    let mut s: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut rnd = |lo: f64, hi: f64| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; lo + (hi - lo) * ((s >> 11) as f64 / (1u64 << 53) as f64) };
+    type C = (&'static str, MapOp, fn(f64) -> f64, f64, f64);
+    let cases: [C; 6] = [("asinh", MapOp::Asinh, sm::asinh, -50.0, 50.0), ("acosh", MapOp::Acosh, sm::acosh, 1.0, 50.0),
+        ("atanh", MapOp::Atanh, sm::atanh, -0.999, 0.999), ("sinh", MapOp::Sinh, sh::sinh, -21.0, 21.0),
+        ("cosh", MapOp::Cosh, sh::cosh, -21.0, 21.0), ("tanh", MapOp::Tanh, sh::tanh, -21.0, 21.0)];
+    for (name, op, scalar, lo, hi) in cases {
+        let x: Vec<f64> = (0..200_000).map(|_| rnd(lo, hi)).collect();
+        let mut v = vec![0.0; x.len()];
+        assert!(apply(op, &x, &mut v));
+        let diff = x.iter().zip(&v).filter(|(&a, &b)| scalar(a).to_bits() != b.to_bits()).count();
+        eprintln!("AGREE {name:6} vector vs scalar: {diff} of {} differ", x.len());
+    }
+}

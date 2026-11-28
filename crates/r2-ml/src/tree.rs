@@ -23,9 +23,9 @@ use r2_kernel::par_for;
 use r2_oracle::Op;
 
 // Phase R.12: RNG home consolidated in r2_stats::rng. Re-exports below
-// keep all existing `r2_ml::tree::{SEED_STATE, next_random, current_seed,
+// keep all existing `r2_ml::tree::{next_random, current_seed,
 // set_seed}` call sites working without source changes.
-pub use r2_stats::rng::{SEED_STATE, current_seed, set_seed, next_random};
+pub use r2_stats::rng::{current_seed, set_seed, next_random};
 
 #[derive(Debug, Clone)]
 pub struct TreeNode {

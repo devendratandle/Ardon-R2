@@ -11,6 +11,21 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### `set.seed` reproduces R's random numbers — 2026-11-29
+
+- **The session generator is R's default**: Mersenne-Twister seeded the way R
+  seeds it, so after `set.seed(k)` the functions `runif`, `rnorm` (inversion),
+  `rexp` (Ahrens-Dieter), `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and
+  `sample` give exactly R's numbers (checked bit for bit against R 4.5.3 in 21
+  cases, `tests/differential/cases/rng_streams.R`). Negative seeds work.
+- **Fixed: `sample(x)` sampled with replacement** whatever `replace` said, so
+  `sample(1:10)` was not a permutation. It now follows R: `replace = FALSE` by
+  default, `sample(n)` for a single number n >= 1 means `1:n` (as integers),
+  `prob =` is honoured, and the element type is kept.
+- `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them still
+  draw the right distribution from R's uniform stream but not R's exact
+  numbers (`docs/KNOWN_LIMITATIONS.md`).
+
 ### Faster distributions; exact comparisons — 2026-11-29
 
 - **The d/p/q distribution functions are 3-18x faster**: a double vector with

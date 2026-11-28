@@ -10,23 +10,17 @@
 //! owner. `r2_ml::tree` now re-exports from this module so existing
 //! `r2_ml::tree::next_random` / `parallel_random` call sites keep working.
 //!
-//! **Algorithm:** PCG-flavoured LCG step
-//! (`s ← s·6364136223846793005 + 1442695040888963407`), top 53 bits → f64
-//! in `[0, 1)`. Good enough for everyday Monte Carlo at v0.x; not
-//! cryptographic and not designed for parallel streams (use the
-//! `parallel_random(seed)` form which takes a thread-local seed instead
-//! of touching the global atomic).
+//! **Algorithm:** R's default generator (crate::mt): Mersenne-Twister
+//! seeded as R seeds it, so `set.seed(k)` reproduces R's streams. Parallel
+//! apply workers and random-forest trees run their own LCG streams seeded
+//! from `current_seed()` (`parallel_random(seed)`).
 
-use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
-use std::sync::atomic::{AtomicU64, Ordering};
+use r2_types::{ErrKind, EvalArg, R2Err, RVal};
+
 
 #[inline]
 fn first(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
 
-#[inline]
-fn arg_named(a: &[EvalArg], name: &str) -> Option<RVal> {
-    a.iter().find(|x| x.name.as_ref().map(|n| n.as_ref()) == Some(name)).map(|x| x.value.clone())
-}
 
 
 const MAX_ALLOC_BYTES: usize = 500_000_000;
@@ -42,49 +36,41 @@ pub(crate) fn check_alloc(elements: usize, elem_size: usize) -> Result<(), R2Err
 }
 
 // ── Global RNG state ────────────────────────────────────────────────
+// The session stream is R's Mersenne-Twister (crate::mt), so set.seed(k)
+// gives R's numbers. Parallel apply workers keep their own LCG streams.
 
-/// Global LCG seed. Mutated atomically via CAS for thread-safety.
-/// `set.seed(k)` stores into this; `next_random()` advances it.
-pub static SEED_STATE: AtomicU64 = AtomicU64::new(12345);
+/// A 64-bit value that follows the stream: deterministic after set.seed and
+/// moving as numbers are drawn. Callers seed their own streams from it
+/// (random forests, mclapply workers).
+pub fn current_seed() -> u64 { crate::mt::digest() }
 
-/// Read the current seed (snapshot — non-atomic, fine for diagnostics).
-pub fn current_seed() -> u64 { SEED_STATE.load(Ordering::Relaxed) }
-
-/// Set the global seed. Used by `bi_set_seed` and by tests.
-pub fn set_seed(v: u64) { SEED_STATE.store(v, Ordering::Relaxed) }
+/// `set.seed(seed)`, as R: the integer seed, R's scrambling.
+pub fn set_seed(v: u64) { crate::mt::set_seed(v as i32) }
 
 thread_local! {
     /// Phase P — per-worker RNG stream. When `Some`, `next_random()` advances
-    /// this thread-local seed instead of the shared atomic, giving parallel
+    /// this thread-local seed instead of the session stream, giving parallel
     /// workers independent, reproducible streams (seeded per task in
-    /// `mclapply`). `None` = use the global stream (the normal serial case).
+    /// `mclapply`). `None` = use the session stream (the normal serial case).
     static WORKER_SEED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Install (or clear) the current thread's per-worker RNG stream (Phase P).
 pub fn set_worker_seed(s: Option<u64>) { WORKER_SEED.with(|c| c.set(s)); }
 
-/// f64 in `[0, 1)`. Thread-safe. Uses the per-worker stream if one is set
-/// (parallel apply), else the shared atomic (serial).
+/// A uniform in (0, 1): R's unif_rand on the session stream, or the
+/// worker's own stream inside parallel apply.
 pub fn next_random() -> f64 {
     if let Some(s) = WORKER_SEED.with(|c| c.get()) {
         let new = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         WORKER_SEED.with(|c| c.set(Some(new)));
-        return (new >> 11) as f64 / (1u64 << 53) as f64;
+        return ((new >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
     }
-    let mut old = SEED_STATE.load(Ordering::Relaxed);
-    loop {
-        let new = old.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        match SEED_STATE.compare_exchange_weak(old, new, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return (new >> 11) as f64 / (1u64 << 53) as f64,
-            Err(x) => old = x,
-        }
-    }
+    crate::mt::unif_rand()
 }
 
-/// Advance a CALLER-OWNED seed (no atomic). Use in parallel sections
-/// where each thread carries its own seed; cheaper than `next_random`
-/// because no CAS.
+/// Advance a CALLER-OWNED seed (no shared state). Use in parallel sections
+/// where each thread carries its own seed.
 pub fn parallel_random(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     (*seed >> 11) as f64 / (1u64 << 53) as f64
@@ -92,31 +78,13 @@ pub fn parallel_random(seed: &mut u64) -> f64 {
 
 // ── Random-variate builtins ─────────────────────────────────────────
 
-pub fn bi_sample(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let x = first(a).as_reals()?;
-    let nth = a.get(1).map(|x| x.value.clone()).unwrap_or(RVal::Null);
-    let n_default = x.len() as f64;
-    let n = arg_named(a, "size")
-        .or(if a.len() > 1 && a[1].name.is_none() { Some(nth) } else { None })
-        .and_then(|v| v.scalar_f64().ok().flatten())
-        .unwrap_or(n_default) as usize;
-    if x.is_empty() {
-        return Err(R2Err { msg: "sample: cannot sample from empty vector".into(), kind: ErrKind::Runtime });
-    }
-    let mut result: Vec<Real> = Vec::with_capacity(n);
-    // Drive from the global stream for reproducibility under set.seed.
-    for _ in 0..n {
-        let u = next_random();
-        let idx = (u * x.len() as f64) as usize % x.len();
-        result.push(x[idx]);
-    }
-    Ok(RVal::Numeric(result.into(), Attrs::default()))
-}
+pub use crate::sample::bi_sample;
 
 pub use crate::rfamilies::{bi_rbinom, bi_rexp, bi_rnorm, bi_rpois, bi_runif};
 
 pub fn bi_set_seed(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let seed = first(a).scalar_f64()?.unwrap_or(42.0) as u64;
+    // R takes the integer part; negatives are valid seeds.
+    let seed = first(a).scalar_f64()?.unwrap_or(42.0) as i64 as u64;
     set_seed(seed);
     // silent, as R's set.seed is (it returns NULL invisibly)
     Ok(RVal::Null)
@@ -125,6 +93,7 @@ pub fn bi_set_seed(a: &[EvalArg]) -> Result<RVal, R2Err> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use r2_types::Attrs;
 
     fn evarg(v: RVal) -> EvalArg { EvalArg { name: None, value: v } }
     fn n(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) }
