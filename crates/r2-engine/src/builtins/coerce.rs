@@ -1108,6 +1108,12 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                     soutln!("\nConfusion Matrix Summary:");
                     if let Some(acc) = inst.fields.get("accuracy") { soutln!("Accuracy: {}", acc); }
                 }
+                "aov" | "anova" if inst.fields.contains_key("Df") => {
+                    // A sequential table (multi-term aov, anova(lm)): R's layout.
+                    let t: Vec<(Arc<str>, RVal)> = ["Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)", "row.names"].iter()
+                        .filter_map(|k| inst.fields.get(*k).map(|v| (Arc::from(*k), v.clone()))).collect();
+                    r2_stats::terms::print_table(&t, 4);
+                }
                 "aov" | "anova" => {
                     // Already printed by aov()/anova() — just suppress field dump
                     let fv = inst.fields.get("f.statistic").and_then(|v| e.scalar_f64(v).ok().flatten()).unwrap_or(0.0);

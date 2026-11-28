@@ -197,41 +197,12 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let mut predictor_cols: Vec<Vec<f64>> = Vec::new();
         let mut names: Vec<String> = vec!["(Intercept)".into()];
         match &rhs_raw {
-            RVal::List(cols, _) => {
-                for (col_name, col_val) in cols {
-                    if col_name.as_ref().map(|s| s.starts_with("~")).unwrap_or(false) { continue; }
-                    let (actual_name, actual_data) = match col_val {
-                        RVal::List(inner, _) if !inner.is_empty() => {
-                            let cname = inner[0].0.as_ref().map(|s| s.to_string())
-                                .unwrap_or_else(|| col_name.as_ref().map(|s| s.to_string())
-                                    .unwrap_or(format!("x{}", predictor_cols.len() + 1)));
-                            (cname, inner[0].1.clone())
-                        }
-                        _ => {
-                            let cname = col_name.as_ref().map(|s| s.to_string())
-                                .unwrap_or(format!("x{}", predictor_cols.len() + 1));
-                            (cname, col_val.clone())
-                        }
-                    };
-                    match &actual_data {
-                        RVal::Matrix(mat) => {
-                            for c in 0..mat.ncol {
-                                let vals: Vec<f64> = (0..mat.nrow).map(|r| mat.get(r, c)).collect();
-                                predictor_cols.push(vals);
-                                let cname = mat.col_names.as_ref().and_then(|cn| cn.get(c))
-                                    .map(|s| s.to_string()).unwrap_or(format!("x{}", predictor_cols.len()));
-                                names.push(cname);
-                            }
-                        }
-                        // Phase S.1 — character/factor predictors expand to
-                        // k-1 dummy columns via treatment contrasts.
-                        _ => {
-                            let (cols, col_names) = model_matrix_expand(&actual_name, &actual_data)?;
-                            for c in cols { predictor_cols.push(c); }
-                            for n in col_names { names.push(n); }
-                        }
-                    }
-                }
+            RVal::List(..) => {
+                // Every term, interactions included, through the shared design
+                // (terms.rs): treatment contrasts, model.matrix column order.
+                let d = crate::terms::design(&rhs_raw)?;
+                predictor_cols.extend(d.cols);
+                names.extend(d.names);
             }
             RVal::Matrix(mat) => {
                 for c in 0..mat.ncol {
@@ -371,6 +342,13 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from("rank"), rint(p as i32));
     fields.insert(Arc::from("f.statistic"), rnum(f_stat));
     if let Some(call_str) = gn(a, "_call") { fields.insert(Arc::from("call"), call_str); }
+    // The sequential (Type I) table anova() prints, from the same terms.
+    if let Some((yname, yk, d)) = crate::terms::formula_frame(a)? {
+        let s = crate::terms::sequential_ss(&yk, &d.cols, &d.assign, d.terms.len());
+        let mut t = crate::terms::table(&d.terms, &s);
+        t.push((Arc::from("response"), RVal::Character(vec![Some(Arc::from(yname.as_str()))], Attrs::default())));
+        fields.insert(Arc::from(".anova"), RVal::list(t.into_iter().map(|(k, v)| (Some(k), v)).collect()));
+    }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("lm"), fields }))
 }
 
@@ -709,20 +687,14 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let y_col = match &lhs { RVal::List(items, _) if !items.is_empty() => items[0].1.clone(), v => v.clone() };
         let y: Vec<f64> = y_col.as_reals()?.into_iter().filter_map(|x| x).collect();
 
-        // One-way only. A second term used to be dropped without a word —
-        // `aov(y ~ g + b)` returned the one-way table for `g`, with `b`'s
-        // variation left in the residual (1.97 where R's two-way table
-        // has 1.637). Refuse instead of answering a different question.
+        // More than one term (or an interaction): R's sequential (Type I)
+        // table from the shared design, one row per term.
         if let RVal::List(terms, _) = &rhs {
-            let named: Vec<&str> = terms.iter()
-                .filter_map(|(n, _)| n.as_deref().filter(|s| !s.starts_with('~')))
-                .collect();
-            if named.len() > 1 {
-                return Err(R2Err {
-                    msg: format!("aov: only one-way designs are supported (one grouping term, got {}: {}); \
-                                  multi-factor ANOVA is not implemented yet", named.len(), named.join(", ")),
-                    kind: ErrKind::Runtime,
-                });
+            let named = terms.iter().filter(|(n, _)| n.as_deref().map(|s| !s.starts_with('~')).unwrap_or(true)).count();
+            let interaction = terms.iter().any(|(_, v)| matches!(v, RVal::List(i, _)
+                if i.first().and_then(|x| x.0.as_deref()) == Some("~interaction")));
+            if named > 1 || interaction {
+                return crate::terms::aov_multi(a);
             }
         }
         let group_col = match &rhs {
@@ -1064,6 +1036,17 @@ fn aov_repeated_measures(
 pub fn bi_anova(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let first = gv(a, 0);
     if let RVal::TypeInstance(inst) = &first {
+        if let (true, Some(RVal::List(items, _))) = (inst.type_name.as_ref() == "lm", inst.fields.get(".anova")) {
+            // R's anova.lm: one sequential row per term, then Residuals.
+            let t: Vec<(Arc<str>, RVal)> = items.iter().filter_map(|(k, v)| k.clone().map(|k| (k, v.clone()))).collect();
+            let resp = t.iter().find(|(k, _)| k.as_ref() == "response").and_then(|(_, v)| match v {
+                RVal::Character(c, _) => c.first().cloned().flatten(), _ => None });
+            soutln!("Analysis of Variance Table\n");
+            if let Some(r) = resp { soutln!("Response: {r}"); }
+            crate::terms::print_table(&t, 5);
+            let fields: HashMap<Arc<str>, RVal> = t.into_iter().collect();
+            return Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("anova"), fields }));
+        }
         if inst.type_name.as_ref() == "lm" || inst.type_name.as_ref() == "glm" {
             let residuals: Vec<f64> = inst.fields.get("residuals")
                 .and_then(|v| v.as_reals().ok())

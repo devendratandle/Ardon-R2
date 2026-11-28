@@ -6,8 +6,102 @@ use r2_types::*;
 use crate::Engine;
 use crate::formula::fmt_expr;
 
+/// Whether a formula's right side uses `*`, `:` or `^` structurally.
+fn has_interaction(e: &Expr) -> bool {
+    match e {
+        Expr::Binary { op: BinOp::Mul | BinOp::Colon | BinOp::Pow, .. } => true,
+        Expr::Binary { op: BinOp::Add, lhs, rhs } => has_interaction(lhs) || has_interaction(rhs),
+        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 =>
+            has_interaction(&args[0].value),
+        _ => false,
+    }
+}
+
+/// A term: its variables, in order of first appearance.
+type Term = Vec<Expr>;
+
+fn term_key(t: &Term) -> Vec<String> { let mut k: Vec<String> = t.iter().map(fmt_expr).collect(); k.sort(); k }
+
+fn union_terms(mut a: Vec<Term>, b: Vec<Term>) -> Vec<Term> {
+    for t in b { if !a.iter().any(|x| term_key(x) == term_key(&t)) { a.push(t); } }
+    a
+}
+
+fn cross_terms(a: &[Term], b: &[Term]) -> Vec<Term> {
+    let mut out = Vec::new();
+    for x in a {
+        for y in b {
+            let mut t = x.clone();
+            for v in y { if !t.iter().any(|w| fmt_expr(w) == fmt_expr(v)) { t.push(v.clone()); } }
+            out = union_terms(out, vec![t]);
+        }
+    }
+    out
+}
+
+/// R's terms for `+`, `*`, `:` and `^` (terms.formula): `a*b` is
+/// `a + b + a:b`, `(a + b)^2` every product up to degree 2.
+fn formula_terms(e: &Expr) -> Vec<Term> {
+    match e {
+        Expr::Binary { op: BinOp::Add, lhs, rhs } => union_terms(formula_terms(lhs), formula_terms(rhs)),
+        Expr::Binary { op: BinOp::Mul, lhs, rhs } => {
+            let (a, b) = (formula_terms(lhs), formula_terms(rhs));
+            let ab = cross_terms(&a, &b);
+            union_terms(union_terms(a, b), ab)
+        }
+        Expr::Binary { op: BinOp::Colon, lhs, rhs } => cross_terms(&formula_terms(lhs), &formula_terms(rhs)),
+        Expr::Binary { op: BinOp::Pow, lhs, rhs } => {
+            let k = match rhs.as_ref() { Expr::NumLit(v) => *v as usize, Expr::IntLit(v) => *v as usize, _ => 1 };
+            let base = formula_terms(lhs);
+            let mut acc = base.clone();
+            for _ in 1..k.max(1) { let c = cross_terms(&acc, &base); acc = union_terms(acc, c); }
+            acc.retain(|t| t.len() <= k.max(1));
+            acc
+        }
+        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 =>
+            formula_terms(&args[0].value),
+        other => vec![vec![other.clone()]],
+    }
+}
+
 impl Engine {
+    /// One variable of a term as (name, column).
+    fn formula_variable(&mut self, v: &Expr, df: &DataFrame, env: &EnvRef) -> Result<(Arc<str>, RVal), R2Err> {
+        match self.resolve_formula_term(v, df, env)? {
+            RVal::List(items, _) if items.len() == 1 => {
+                let (n, val) = items.into_iter().next().unwrap();
+                Ok((n.unwrap_or_else(|| Arc::from(fmt_expr(v).as_str())), val))
+            }
+            other => Ok((Arc::from(fmt_expr(v).as_str()), other)),
+        }
+    }
+
+    /// A right side with interactions, as R's model frame sees it: one
+    /// entry per term, ordered by degree; an interaction `a:b` is an entry
+    /// whose value lists `~interaction` and then each variable's column.
+    fn resolve_interaction_terms(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
+        let mut terms = formula_terms(expr);
+        terms.sort_by_key(|t| t.len()); // stable: R orders terms by degree
+        let mut items = Vec::new();
+        for t in &terms {
+            if t.len() == 1 {
+                items.push(self.formula_variable(&t[0], df, env).map(|(n, v)| (Some(n), v))?);
+                continue;
+            }
+            let mut comps = vec![(Some(Arc::from("~interaction")), RVal::Null)];
+            let mut names = Vec::new();
+            for v in t {
+                let (n, val) = self.formula_variable(v, df, env)?;
+                names.push(n.to_string());
+                comps.push((Some(n), val));
+            }
+            items.push((Some(Arc::from(names.join(":").as_str())), RVal::list(comps)));
+        }
+        Ok(RVal::list(items))
+    }
+
     pub(crate) fn resolve_formula_term(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
+        if has_interaction(expr) { return self.resolve_interaction_terms(expr, df, env); }
         match expr {
             Expr::Symbol(name) => {
                 // Look up as column name first — preserve the name! A
@@ -25,13 +119,15 @@ impl Engine {
                 let l = self.resolve_formula_term(lhs, df, env)?;
                 let r = self.resolve_formula_term(rhs, df, env)?;
                 let mut cols = Vec::new();
+                // A term that is a call (`factor(cyl)`, `log(x)`) is named by
+                // its expression, as R's model frame names it.
                 match l {
                     RVal::List(items, _) => cols.extend(items),
-                    other => cols.push((None, other)),
+                    other => cols.push((Some(Arc::from(fmt_expr(lhs).as_str())), other)),
                 }
                 match r {
                     RVal::List(items, _) => cols.extend(items),
-                    other => cols.push((None, other)),
+                    other => cols.push((Some(Arc::from(fmt_expr(rhs).as_str())), other)),
                 }
                 Ok(RVal::list(cols))
             }

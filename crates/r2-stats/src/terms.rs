@@ -1,0 +1,215 @@
+//! Model terms and the sequential (Type I) ANOVA, as R's `model.matrix`,
+//! `qr` and `anova.lm` compute them.
+//!
+//! The formula code hands each term over as one right-side entry; an
+//! interaction `a:b` is an entry whose value lists `~interaction` and then
+//! its variables. `design` expands every term to its columns (treatment
+//! contrasts; an interaction is the product of its variables' columns, the
+//! first varying fastest, as `model.matrix` orders them) and records which
+//! term each column belongs to (R's `assign`).
+//!
+//! `sequential_ss` triangularises [1, X] by Householder reflections column
+//! by column, dropping a column whose remainder is under 1e-7 of its norm
+//! (R's `dqrdc2` rule, so an aliased column costs no degree of freedom),
+//! and applies the same reflections to y. Each term's sum of squares is the
+//! sum of its columns' squared effects, the residual sum the rest.
+
+use crate::htest::{fmt_pval, signif_stars};
+use crate::models::model_matrix_expand;
+use r2_types::{EvalArg, R2Err, RVal};
+use std::sync::Arc;
+
+pub struct Design {
+    pub cols: Vec<Vec<f64>>,
+    pub names: Vec<String>,
+    /// For each column, the index of its term in `terms` (0-based).
+    pub assign: Vec<usize>,
+    pub terms: Vec<String>,
+}
+
+/// The columns of one variable: a matrix's columns, or its expansion.
+fn variable_columns(name: &str, v: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err> {
+    if let RVal::Matrix(m) = v {
+        let cols = (0..m.ncol).map(|c| (0..m.nrow).map(|r| m.get(r, c)).collect()).collect();
+        let names = (0..m.ncol).map(|c| m.col_names.as_ref().and_then(|cn| cn.get(c))
+            .map(|s| s.to_string()).unwrap_or(format!("{name}{}", c + 1))).collect();
+        return Ok((cols, names));
+    }
+    model_matrix_expand(name, v)
+}
+
+/// An interaction's columns: products over its variables, the first
+/// variable varying fastest, named `a2:b3`.
+fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)]) -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err> {
+    let mut cols: Vec<Vec<f64>> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for (n, v) in parts.iter().filter(|(n, _)| n.as_deref() != Some("~interaction")) {
+        let (vc, vn) = variable_columns(n.as_deref().unwrap_or("x"), v)?;
+        if cols.is_empty() { cols = vc; names = vn; continue; }
+        let (mut nc, mut nn) = (Vec::new(), Vec::new());
+        for (b, bn) in vc.iter().zip(&vn) {
+            for (a, an) in cols.iter().zip(&names) {
+                nc.push(a.iter().zip(b).map(|(x, y)| x * y).collect());
+                nn.push(format!("{an}:{bn}"));
+            }
+        }
+        cols = nc;
+        names = nn;
+    }
+    Ok((cols, names))
+}
+
+/// The design of a formula's right side (without the intercept column).
+pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
+    let mut d = Design { cols: Vec::new(), names: Vec::new(), assign: Vec::new(), terms: Vec::new() };
+    let add = |d: &mut Design, term: String, (cols, names): (Vec<Vec<f64>>, Vec<String>)| {
+        let t = d.terms.len();
+        d.terms.push(term);
+        for (c, n) in cols.into_iter().zip(names) { d.cols.push(c); d.names.push(n); d.assign.push(t); }
+    };
+    match rhs {
+        RVal::List(items, _) => {
+            for (i, (name, val)) in items.iter().enumerate() {
+                if name.as_deref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
+                let term = name.as_deref().map(str::to_string).unwrap_or(format!("x{}", i + 1));
+                let cols = match val {
+                    RVal::List(inner, _) if inner.first().and_then(|x| x.0.as_deref()) == Some("~interaction") =>
+                        interaction_columns(inner)?,
+                    RVal::List(inner, _) if !inner.is_empty() => {
+                        let n = inner[0].0.as_deref().map(str::to_string).unwrap_or(term.clone());
+                        variable_columns(&n, &inner[0].1)?
+                    }
+                    v => variable_columns(&term, v)?,
+                };
+                add(&mut d, term, cols);
+            }
+        }
+        RVal::Null => {}
+        v => { let c = variable_columns("x1", v)?; add(&mut d, "x1".into(), c); }
+    }
+    Ok(d)
+}
+
+pub struct Sequential {
+    pub term_df: Vec<usize>,
+    pub term_ss: Vec<f64>,
+    pub resid_df: usize,
+    pub resid_ss: f64,
+}
+
+/// Type I sums of squares of `y` on [1, cols], terms in order.
+pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usize) -> Sequential {
+    let n = y.len();
+    let mut qy = y.to_vec();
+    let mut reflections: Vec<(usize, Vec<f64>)> = Vec::new(); // (start row, v)
+    let mut term_df = vec![0usize; nterms];
+    let mut term_ss = vec![0.0; nterms];
+    let ones = vec![1.0; n];
+    let all: Vec<(&[f64], Option<usize>)> = std::iter::once((ones.as_slice(), None))
+        .chain(cols.iter().zip(assign).map(|(c, &t)| (c.as_slice(), Some(t)))).collect();
+    let mut rank = 0;
+    for (col, term) in all {
+        let mut x = col.to_vec();
+        let norm0 = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+        for (k, v) in &reflections {
+            let d: f64 = v.iter().zip(&x[*k..]).map(|(a, b)| a * b).sum();
+            for (xi, vi) in x[*k..].iter_mut().zip(v) { *xi -= 2.0 * d * vi; }
+        }
+        let rest = x[rank..].iter().map(|v| v * v).sum::<f64>().sqrt();
+        if norm0 == 0.0 || rest < 1e-7 * norm0 { continue; } // aliased: dqrdc2's rule
+        let mut v = x[rank..].to_vec();
+        v[0] += if v[0] >= 0.0 { rest } else { -rest };
+        let vn = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+        for a in v.iter_mut() { *a /= vn; }
+        let d: f64 = v.iter().zip(&qy[rank..]).map(|(a, b)| a * b).sum();
+        for (yi, vi) in qy[rank..].iter_mut().zip(&v) { *yi -= 2.0 * d * vi; }
+        if let Some(t) = term { term_df[t] += 1; term_ss[t] += qy[rank] * qy[rank]; }
+        reflections.push((rank, v));
+        rank += 1;
+    }
+    let resid_ss = qy[rank..].iter().map(|v| v * v).sum();
+    Sequential { term_df, term_ss, resid_df: n - rank, resid_ss }
+}
+
+/// The table as R's columns: rows are the terms (a term whose columns were
+/// all aliased is left out, as R leaves it out) and `Residuals`.
+pub fn table(terms: &[String], s: &Sequential) -> Vec<(Arc<str>, RVal)> {
+    let ms_r = s.resid_ss / s.resid_df as f64;
+    let keep: Vec<usize> = (0..terms.len()).filter(|&t| s.term_df[t] > 0).collect();
+    let mut rows: Vec<Option<Arc<str>>> = keep.iter().map(|&t| Some(Arc::from(terms[t].as_str()))).collect();
+    rows.push(Some(Arc::from("Residuals")));
+    let num = |v: Vec<Option<f64>>| RVal::Numeric(v.into(), Default::default());
+    let df: Vec<Option<f64>> = keep.iter().map(|&t| Some(s.term_df[t] as f64)).chain([Some(s.resid_df as f64)]).collect();
+    let ss: Vec<Option<f64>> = keep.iter().map(|&t| Some(s.term_ss[t])).chain([Some(s.resid_ss)]).collect();
+    let ms: Vec<Option<f64>> = keep.iter().map(|&t| Some(s.term_ss[t] / s.term_df[t] as f64)).chain([Some(ms_r)]).collect();
+    let f: Vec<Option<f64>> = keep.iter().map(|&t| Some(s.term_ss[t] / s.term_df[t] as f64 / ms_r)).chain([None]).collect();
+    let p: Vec<Option<f64>> = f.iter().zip(&df).map(|(f, d)| f.map(|f|
+        if s.resid_df > 0 { crate::htest::f_sf(f, d.unwrap(), s.resid_df as f64) } else { f64::NAN })).collect();
+    vec![
+        (Arc::from("Df"), num(df)), (Arc::from("Sum Sq"), num(ss)), (Arc::from("Mean Sq"), num(ms)),
+        (Arc::from("F value"), num(f)), (Arc::from("Pr(>F)"), num(p)),
+        (Arc::from("row.names"), RVal::Character(rows, Default::default())),
+    ]
+}
+
+/// Print a table built by `table`: `digits` significant digits per column
+/// (R: 4 for summary(aov), 5 for anova), p-values by format.pval.
+pub fn print_table(fields: &[(Arc<str>, RVal)], digits: usize) {
+    let get = |k: &str| fields.iter().find(|(n, _)| n.as_ref() == k).map(|(_, v)| v.clone());
+    let reals = |k: &str| get(k).and_then(|v| v.as_reals().ok()).unwrap_or_default();
+    let rows: Vec<String> = match get("row.names") {
+        Some(RVal::Character(v, _)) => v.iter().map(|s| s.as_deref().unwrap_or("").to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let fmt_col = |v: &[Option<f64>], d: usize| -> Vec<String> {
+        let present: Vec<Option<f64>> = v.iter().copied().filter(|x| x.is_some()).collect();
+        let f = r2_types::format_reals(&present, d, 0);
+        let mut it = f.into_iter();
+        v.iter().map(|x| if x.is_some() { it.next().unwrap_or_default().trim().to_string() } else { String::new() }).collect()
+    };
+    let df: Vec<String> = reals("Df").iter().map(|x| x.map(|d| format!("{}", d as i64)).unwrap_or_default()).collect();
+    let ss = fmt_col(&reals("Sum Sq"), digits);
+    let ms = fmt_col(&reals("Mean Sq"), digits);
+    let fv = fmt_col(&reals("F value"), digits);
+    let pv: Vec<String> = reals("Pr(>F)").iter().map(|p| p.map(fmt_pval).unwrap_or_default()).collect();
+    let st: Vec<&str> = reals("Pr(>F)").iter().map(|p| p.map(signif_stars).unwrap_or("")).collect();
+    let w = |h: &str, c: &[String]| c.iter().map(|s| s.len()).max().unwrap_or(0).max(h.len());
+    let wr = rows.iter().map(|s| s.len()).max().unwrap_or(0);
+    let (wd, ws, wm, wf, wp) = (w("Df", &df), w("Sum Sq", &ss), w("Mean Sq", &ms), w("F value", &fv), w("Pr(>F)", &pv));
+    soutln!("{:wr$} {:>wd$} {:>ws$} {:>wm$} {:>wf$} {:>wp$}", "", "Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)");
+    for i in 0..rows.len() {
+        soutln!("{:<wr$} {:>wd$} {:>ws$} {:>wm$} {:>wf$} {:>wp$} {}",
+            rows[i], df[i], ss[i], ms[i], fv.get(i).cloned().unwrap_or_default(), pv.get(i).cloned().unwrap_or_default(), st.get(i).copied().unwrap_or(""));
+    }
+    soutln!("---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1");
+}
+
+/// The response and design of a model formula, rows with an NA dropped.
+pub fn formula_frame(a: &[EvalArg]) -> Result<Option<(String, Vec<f64>, Design)>, R2Err> {
+    let Some(RVal::List(items, _)) = a.first().map(|x| &x.value) else { return Ok(None) };
+    let get = |k: &str| items.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| v.clone());
+    let (Some(lhs), Some(rhs)) = (get("~lhs"), get("~rhs")) else { return Ok(None) };
+    let (yname, ycol) = match lhs {
+        RVal::List(v, _) if !v.is_empty() => (v[0].0.as_deref().unwrap_or("y").to_string(), v[0].1.clone()),
+        v => ("y".to_string(), v),
+    };
+    let y = ycol.as_reals()?;
+    let mut d = design(&rhs)?;
+    let keep: Vec<bool> = (0..y.len()).map(|i| y[i].is_some() && d.cols.iter().all(|c| c.get(i).is_some_and(|v| !v.is_nan()))).collect();
+    let yk: Vec<f64> = y.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| v.unwrap()).collect();
+    for c in d.cols.iter_mut() { *c = c.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| *v).collect(); }
+    Ok(Some((yname, yk, d)))
+}
+
+/// `aov(y ~ a + b + a:b, data)`: R's summary(aov) table, one sequential
+/// row per term.
+pub fn aov_multi(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let (_, y, d) = formula_frame(a)?.ok_or_else(|| R2Err {
+        msg: "aov: needs a formula and data".into(), kind: r2_types::ErrKind::Runtime })?;
+    let s = sequential_ss(&y, &d.cols, &d.assign, d.terms.len());
+    let t = table(&d.terms, &s);
+    print_table(&t, 4);
+    let mut fields: std::collections::HashMap<Arc<str>, RVal> = t.into_iter().collect();
+    if let Some(c) = a.iter().find(|x| x.name.as_deref() == Some("_call")) { fields.insert(Arc::from("call"), c.value.clone()); }
+    Ok(RVal::TypeInstance(r2_types::TypeInstance { type_name: Arc::from("aov"), fields }))
+}

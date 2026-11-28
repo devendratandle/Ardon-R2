@@ -11,6 +11,23 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Interactions in formulas; multi-factor ANOVA — 2026-11-29
+
+- **Fixed: `a * b` in a model formula multiplied the two columns** (fitting R's
+  `a:b` model, silently), and `a:b` stopped with an error. Formulas now expand
+  as R's `terms.formula` does: `a * b` is `a + b + a:b`, `(a + b + c)^2` every
+  product up to degree 2, terms ordered by degree, interaction columns in
+  `model.matrix` order (`factor(cyl)6:wt`). `lm` coefficients match R's.
+- **Multi-factor `aov(y ~ a + b)` and `aov(y ~ a * b)`** give R's sequential
+  (Type I) table, one row per term; it used to stop with an error.
+- **`anova(lm)` gives R's sequential table** (one row per term, then
+  Residuals) instead of one overall "Model" row; the values are reachable as
+  `x$Df`, `x$"Sum Sq"`, `x$"Pr(>F)"`. Checked against R 4.5.3
+  (`tests/differential/cases/anova_multi.R`).
+- A term that is a call is named by its expression (`factor(cyl)6`, `log(hp)`),
+  as in R, not `x1`.
+- `x$"name"` (a quoted name after `$`) now parses, as in R.
+
 ### `set.seed` reproduces R's random numbers — 2026-11-29
 
 - **The session generator is R's default**: Mersenne-Twister seeded the way R

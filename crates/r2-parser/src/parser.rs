@@ -196,7 +196,7 @@ impl Parser {
                 }
                 self.expect(&Token::RBrack)?; obj = Expr::Index { object: Box::new(obj), indices }; }
             Token::LDblBrack => { self.advance(); self.skip_nl(); let idx = self.parse_expr()?; self.skip_nl(); self.expect(&Token::RDblBrack)?; obj = Expr::DblIndex { object: Box::new(obj), index: Box::new(idx) }; }
-            Token::Dollar => { self.advance(); if let Token::Ident(name) = self.peek().clone() { self.advance(); obj = Expr::Dollar { object: Box::new(obj), field: Arc::from(name.as_str()) }; } else { let (l,c) = self.loc(); return Err(ParseErr { msg: "expected name after $".into(), line: l, col: c }); } }
+            Token::Dollar => { self.advance(); if let Token::Ident(name) | Token::Str(name) = self.peek().clone() { self.advance(); obj = Expr::Dollar { object: Box::new(obj), field: Arc::from(name.as_str()) }; } else { let (l,c) = self.loc(); return Err(ParseErr { msg: "expected name after $".into(), line: l, col: c }); } }
             Token::DblColon => { self.advance(); if let (Expr::Symbol(pkg), Token::Ident(name)) = (&obj, self.peek().clone()) { let pkg = pkg.clone(); self.advance(); obj = Expr::Namespace { pkg, name: Arc::from(name.as_str()) }; } else { let (l,c) = self.loc(); return Err(ParseErr { msg: "expected pkg::name".into(), line: l, col: c }); } }
             _ => break,
         }}
