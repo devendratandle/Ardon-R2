@@ -26,6 +26,10 @@
 
 mod reduce;
 mod map;
+mod vmath;
+pub mod scalar_math;
+mod dd;
+pub mod scalar_hyper;
 mod binary;
 mod ternary;
 mod strided;

@@ -484,8 +484,12 @@ pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
 // well-known constant (e, 2, 10) for max efficiency. Other bases route
 // through Ln + a scalar-divide step (still kernel-dispatched).
 pub(crate) fn bi_log(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
     let base = gn(a,"base").and_then(|v| e.scalar_f64(&v).ok().flatten()).unwrap_or(std::f64::consts::E);
+    for (b, op) in [(std::f64::consts::E, r2_kernel::MapOp::Ln), (2.0, r2_kernel::MapOp::Log2),
+                    (10.0, r2_kernel::MapOp::Log10)] {
+        if (base - b).abs() < 1e-12 { return super::core::math1(e, &a[..1.min(a.len())], op); }
+    }
+    let v = e.as_reals(&gv(a,0))?;
     let result = if (base - std::f64::consts::E).abs() < 1e-12 {
         r2_kernel::map(r2_kernel::MapOp::Ln, &v)
     } else if (base - 2.0).abs() < 1e-12 {
@@ -502,8 +506,7 @@ pub(crate) fn bi_log(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     Ok(math1_wrap(&gv(a,0), result))
 }
 pub(crate) fn bi_exp(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Exp, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Exp)
 }
 
 // Phase R.M.1 — trig and transcendental builtins. Each is a thin
@@ -511,32 +514,34 @@ pub(crate) fn bi_exp(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 // the kernel's element-wise dispatcher (so it picks up SIMD/parallel
 // variants automatically based on size).
 pub(crate) fn bi_sin   (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Sin, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Sin)
 }
 pub(crate) fn bi_cos   (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Cos, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Cos)
 }
 pub(crate) fn bi_tan   (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Tan, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Tan)
 }
 pub(crate) fn bi_asin  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Asin, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Asin)
 }
 pub(crate) fn bi_acos  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Acos, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Acos)
 }
 pub(crate) fn bi_atan  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Atan, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Atan)
 }
 pub(crate) fn bi_atan2 (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // Two-argument atan2(y, x). Element-wise pairing; recycle shorter side
     // to match R's vectorization rule.
+    if let (Some(RVal::Numeric(yv, _)), Some(RVal::Numeric(xv, _))) =
+        (a.first().map(|v| &v.value), a.get(1).map(|v| &v.value)) {
+        let (yc, xc) = (yv.columnar(), xv.columnar());
+        if yc.len() == xc.len() && yc.is_dense() && xc.is_dense() {
+            let out = r2_kernel::atan2_dense(yc.values(), xc.values());
+            return Ok(RVal::Numeric(r2_types::Reals::from_dense_f64(out), Attrs::default()));
+        }
+    }
     let y = e.as_reals(&gv(a,0))?;
     let x = e.as_reals(&gv(a,1))?;
     let n = y.len().max(x.len());
@@ -545,45 +550,36 @@ pub(crate) fn bi_atan2 (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     }
     let out: Vec<Option<f64>> = (0..n).map(|i| {
         let yi = y[i % y.len()]; let xi = x[i % x.len()];
-        match (yi, xi) { (Some(a), Some(b)) => Some(a.atan2(b)), _ => None }
+        match (yi, xi) { (Some(a), Some(b)) => Some(r2_kernel::scalar_hyper::atan2(a, b)), _ => None }
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
 pub(crate) fn bi_sinh  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Sinh, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Sinh)
 }
 pub(crate) fn bi_cosh  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Cosh, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Cosh)
 }
 pub(crate) fn bi_tanh  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Tanh, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Tanh)
 }
 pub(crate) fn bi_sign  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Sign, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Sign)
 }
 pub(crate) fn bi_trunc (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Trunc, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Trunc)
 }
 pub(crate) fn bi_expm1 (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Expm1, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Expm1)
 }
 pub(crate) fn bi_log1p (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Log1p, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Log1p)
 }
 pub(crate) fn bi_log2  (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Log2, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Log2)
 }
 pub(crate) fn bi_log10 (e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Log10, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Log10)
 }
 pub(crate) fn bi_ceiling(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let v = e.as_reals(&gv(a,0))?;

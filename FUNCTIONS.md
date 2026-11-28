@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 524 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 538 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -16,6 +16,8 @@ rowSums(x) / colSums(x)     Row / column totals of a matrix
 rowMeans(x) / colMeans(x)   Row / column means
 t(x)               Matrix transpose
 exists(name)       TRUE if a variable of that name is defined
+get(name)          The value of the variable called name (envir = to look elsewhere)
+assign(name, v)    Set the variable called name to v (envir = to set elsewhere)
 ls()               Names of objects in the current environment
 rm(x)              Remove objects from the environment
 stop(msg)          Raise an error (caught by tryCatch)
@@ -116,6 +118,19 @@ acos(x)     Arccosine               atan(x)     Arctangent
 atan2(y,x)  Two-argument arctangent, quadrant-aware
 sinh(x)     Hyperbolic sine         cosh(x)     Hyperbolic cosine
 tanh(x)     Hyperbolic tangent
+asinh(x)    Inverse hyperbolic sine
+acosh(x)    Inverse hyperbolic cosine
+atanh(x)    Inverse hyperbolic tangent
+cospi(x)    cos(pi*x), exact at halves
+sinpi(x)    sin(pi*x), exact at halves
+tanpi(x)    tan(pi*x), exact at quarters
+digamma(x)  psi(x) = d/dx lgamma(x)
+trigamma(x) psi'(x), the derivative of digamma
+lbeta(a,b)  log Beta(a,b)
+lchoose(n,k) log |choose(n,k)|
+lfactorial(x) log(x!) = lgamma(x+1)
+suppressWarnings(expr)  Evaluate expr, dropping the warnings it raises
+suppressMessages(expr)  Evaluate expr with message() silenced
 crossprod(x,y)  t(x) %*% y without forming the transpose (y defaults to x)
 outer(x,y,FUN)  Outer product matrix; FUN defaults to "*", any binary function works
 tensor(data,shape=)  n-dimensional array constructor

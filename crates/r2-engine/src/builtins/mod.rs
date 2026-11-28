@@ -30,4 +30,6 @@ pub(crate) mod stats;
 pub(crate) mod strings;
 pub(crate) mod lang;
 pub(crate) mod coerce;
+pub(crate) mod math_extra;
+pub(crate) mod env_access;
 pub(crate) mod summary;

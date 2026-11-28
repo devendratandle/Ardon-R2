@@ -11,6 +11,58 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Faster element-wise maths — 2026-11-28
+
+- **`exp`, `log`, `log2`, `log10`, `sqrt`, `abs`, the trig and hyperbolic
+  functions, `expm1`, `log1p`, `sign`, `trunc` and `atan2` on a double vector
+  run on its columnar buffer**, with no per-call boxing: on 10M doubles 4-10x
+  faster than before (`exp` 0.112 -> 0.015 s, `atan2` 0.44 -> 0.046 s), most now
+  at the speed of a memory copy. NAs, names, `dim` and `dimnames` are kept as
+  before.
+- **Vector kernels for `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`,
+  `atan`, `expm1` and `log1p`** (AVX2 + FMA, chosen at run time, pure Rust):
+  1.35-4.3x faster than the system maths library on short vectors. Each is
+  faithfully rounded (under 1 ulp from the true value, measured against a
+  double-double reference): max 0.74-0.94 ulp, 91-97% correctly rounded. For
+  `asin`, `tan`, `expm1` and `log1p` that is more accurate than the Windows
+  maths library (whose `expm1` reaches 2.4 ulp); for `exp` and `log` the Windows
+  library is closer (0.54 ulp, 99.5% correctly rounded). Special values (NaN,
+  Inf, 0, -0, out-of-range arguments) come from the system library itself.
+  `R2_VMATH=0` switches the kernels off.
+- **`sinh`, `cosh`, `tanh`, `atan2`, `asinh`, `acosh` and `atanh` are built
+  into R2** (double-double arithmetic, vectorised with AVX2 + FMA, scalar
+  otherwise): each forms its result to ~106 bits and rounds once, 0.51-0.64 ulp
+  from the true value and 99.7-99.95% correctly rounded, the same on every
+  platform. The Windows library measures 1.06-1.16 ulp for `sinh`/`cosh`/`tanh`
+  (0.52 for `atan2`). On 10M doubles `sinh` takes 0.071 s (v0.4.1: 0.118 s) and
+  `atan2` 0.060 s (v0.4.1: 0.44 s); on short vectors on one thread they cost
+  about 1.7x the system library, the price of the extra accuracy.
+- **New functions:** `asinh`, `acosh`, `atanh`, `cospi`, `sinpi`, `tanpi`,
+  `digamma`, `trigamma`, `lbeta`, `lchoose`, `lfactorial`, `get`, `assign`,
+  `suppressWarnings`, `suppressMessages`. Checked against R 4.5.3
+  (`tests/differential/cases/math_extra.R`).
+- **Fixed:** `lgamma` of a negative non-integer returned `Inf` (R: `lgamma(-0.5)`
+  = 1.2655); `lgamma(1)` and `lgamma(2)` are now exactly 0.
+- **Fixed:** Math functions now warn `NaNs produced` when a result is NaN and its
+  argument was not (`sqrt(-1)`, `log(-1)`), as R does.
+- **Fixed:** scientific notation printed three exponent digits for every element
+  when one needed them (`0.0e+000`); it now prints `0.0e+00 1.0e-300` as R does,
+  and `print` keeps R's column width when the sign and the 3-digit exponent fall
+  on different elements.
+
+### Faster `merge` — 2026-11-28
+
+- **`merge` on numeric keys is 29-36x faster**: 10M rows against a 1,000-row
+  table takes 0.69 s, against 24.7 s in v0.4.1 (1M: 0.068 s against 1.98 s), with
+  identical results. Character and factor keys are ~2.4x faster (1M rows: 1.18 s
+  against 2.82 s).
+- **Fixed:** joining a double key to an integer key returned the key column as
+  text (and printed `-0` for a negative zero); it is now numeric, as in R.
+- **Fixed:** `merge(sort = FALSE)` now orders rows as R does: matched rows
+  grouped by key in order of first appearance on the left, then left-only rows,
+  then right-only rows.
+- `-0` and `0` are one key, as in R.
+
 ### Seeing into LLM training from a script — 2026-11-07
 
 - **`llm.train` and `llm.finetune` take `callback = function(step, loss)`**, called

@@ -101,7 +101,10 @@ pub fn encode_real(x: Real, f: RealFormat) -> String {
                 let m = format!("{:.*e}", f.d, x);
                 let (mant, exp) = m.split_once('e').unwrap_or((&m, "0"));
                 let exp: i32 = exp.parse().unwrap_or(0);
-                format!("{}e{}{:0w$}", mant, if exp < 0 { '-' } else { '+' }, exp.abs(), w = f.e + 1)
+                // Like C's %e: at least two exponent digits, three only when
+                // needed. `f.e` widens the column, so `e+00` lines up with
+                // `e-300` by padding on the left, as R prints them.
+                format!("{}e{}{:02}", mant, if exp < 0 { '-' } else { '+' }, exp.abs())
             }
         }
     };

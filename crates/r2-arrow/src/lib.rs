@@ -60,6 +60,14 @@ impl ColumnarF64 {
         ColumnarF64 { values, valid_bits: None, len, null_count: 0 }
     }
 
+    /// Build from values plus another column's validity bitmap and null
+    /// count — an element-wise result keeps its input's NAs.
+    pub fn from_parts(values: Vec<f64>, valid_bits: Option<Vec<u8>>, null_count: usize) -> Self {
+        let len = values.len();
+        let valid_bits = if null_count == 0 { None } else { valid_bits };
+        ColumnarF64 { values, valid_bits, len, null_count }
+    }
+
     /// Build from `Vec<Option<f64>>` (R2's existing representation).
     /// This is the **bridge** used during gradual migration.
     pub fn from_options(opts: Vec<Option<f64>>) -> Self {

@@ -275,6 +275,54 @@ pub(crate) fn bi_which(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 /// yields), so reconstruction is exact. Previously every math builtin
 /// returned a bare `Numeric` with `Attrs::default()`, which is why
 /// `sqrt(matrix)` collapsed to a flat vector.
+/// Attributes a Math-group result keeps: names, dim, dimnames.
+fn math_attrs(at: &Attrs) -> Attrs {
+    let mut na = Attrs::default();
+    na.names = at.names.clone();
+    na.dim = at.dim.clone();
+    if let Some(dn) = at.custom.get("dimnames") {
+        na.custom.insert(Arc::from("dimnames"), dn.clone());
+    }
+    na
+}
+
+/// One-argument Math-group function. A double vector runs on its dense
+/// columnar buffer: no `Vec<Option<f64>>` in or out, the NA bitmap carried
+/// over (NA slots hold NaN, so they stay NaN). Other inputs (integer,
+/// logical, matrix) take the boxed path.
+pub(crate) fn math1(e: &mut Engine, a: &[EvalArg], op: r2_kernel::MapOp) -> Result<RVal, R2Err> {
+    if let Some(RVal::Numeric(v, at)) = a.first().map(|x| &x.value) {
+        let c = v.columnar();
+        let vals = r2_kernel::map_dense(op, c.values());
+        // NA slots hold NaN on input too, so they never count.
+        if vals.iter().zip(c.values()).any(|(y, x)| y.is_nan() && !x.is_nan()) { nans_produced(e, op); }
+        let col = r2_arrow::ColumnarF64::from_parts(
+            vals, c.valid_bits().map(<[u8]>::to_vec), c.null_count());
+        return Ok(RVal::Numeric(r2_types::Reals::from_columnar(col), math_attrs(at)));
+    }
+    let x = gv(a, 0);
+    let v = e.as_reals(&x)?;
+    let out = r2_kernel::map(op, &v);
+    let fresh_nan = |(y, x): (&Option<f64>, &Option<f64>)|
+        matches!((y, x), (Some(y), Some(x)) if y.is_nan() && !x.is_nan());
+    if out.iter().zip(v.iter()).any(fresh_nan) { nans_produced(e, op); }
+    Ok(math1_wrap(&x, out))
+}
+
+/// R's Math-group rule: a NaN result from a non-NaN argument warns.
+fn nans_produced(e: &mut Engine, op: r2_kernel::MapOp) {
+    use r2_kernel::MapOp::*;
+    let name = match op {
+        Sqrt => "sqrt", Abs => "abs", Exp => "exp", Ln => "log", Log2 => "log2", Log10 => "log10",
+        Neg => "-", Sin => "sin", Cos => "cos", Tan => "tan", Asin => "asin", Acos => "acos",
+        Atan => "atan", Sinh => "sinh", Cosh => "cosh", Tanh => "tanh", Sign => "sign",
+        Trunc => "trunc", Expm1 => "expm1", Log1p => "log1p", Asinh => "asinh", Acosh => "acosh",
+        Atanh => "atanh", Cospi => "cospi", Sinpi => "sinpi", Tanpi => "tanpi",
+        Digamma => "digamma", Trigamma => "trigamma",
+    };
+    e.warnings.push(format!("Warning: In {name}() : NaNs produced"));
+}
+
 pub(crate) fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {
     match input {
         RVal::Matrix(m) => RVal::Matrix(Matrix {
@@ -300,12 +348,10 @@ pub(crate) fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {
 }
 
 pub(crate) fn bi_abs(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Abs, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Abs)
 }
 pub(crate) fn bi_sqrt(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_reals(&gv(a,0))?;
-    Ok(math1_wrap(&gv(a,0), r2_kernel::map(r2_kernel::MapOp::Sqrt, &v)))
+    super::core::math1(e, a, r2_kernel::MapOp::Sqrt)
 }
 // R rounds half to EVEN (IEC 60559 banker's rounding): round(2.5)=2, round(3.5)=4.
 pub(crate) fn bi_round(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { let v = e.as_reals(&gv(a,0))?; let d = if a.len() > 1 { e.scalar_f64(&gv(a,1))?.unwrap_or(0.0) } else { 0.0 } as i32; let f = 10f64.powi(d); let out: Vec<Option<f64>> = v.into_iter().map(|x| x.map(|n| (n*f).round_ties_even()/f)).collect(); Ok(math1_wrap(&gv(a,0), out)) }

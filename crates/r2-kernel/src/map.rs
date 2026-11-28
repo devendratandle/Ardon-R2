@@ -39,6 +39,15 @@ pub enum MapOp {
     Trunc,
     Expm1,
     Log1p,
+    // Inverse hyperbolics, exact-at-half-integers trig, psi functions.
+    Asinh,
+    Acosh,
+    Atanh,
+    Cospi,
+    Sinpi,
+    Tanpi,
+    Digamma,
+    Trigamma,
 }
 
 pub trait MapBackend: Send + Sync {
@@ -61,13 +70,21 @@ fn apply_op(op: MapOp, v: f64) -> f64 {
         MapOp::Asin  => v.asin(),
         MapOp::Acos  => v.acos(),
         MapOp::Atan  => v.atan(),
-        MapOp::Sinh  => v.sinh(),
-        MapOp::Cosh  => v.cosh(),
-        MapOp::Tanh  => v.tanh(),
+        MapOp::Sinh  => crate::scalar_hyper::sinh(v),
+        MapOp::Cosh  => crate::scalar_hyper::cosh(v),
+        MapOp::Tanh  => crate::scalar_hyper::tanh(v),
         MapOp::Sign  => if v > 0.0 { 1.0 } else if v < 0.0 { -1.0 } else if v == 0.0 { 0.0 } else { f64::NAN },
         MapOp::Trunc => v.trunc(),
         MapOp::Expm1 => v.exp_m1(),
         MapOp::Log1p => v.ln_1p(),
+        MapOp::Asinh => crate::scalar_math::asinh(v),
+        MapOp::Acosh => crate::scalar_math::acosh(v),
+        MapOp::Atanh => crate::scalar_math::atanh(v),
+        MapOp::Cospi => crate::scalar_math::cospi(v),
+        MapOp::Sinpi => crate::scalar_math::sinpi(v),
+        MapOp::Tanpi => crate::scalar_math::tanpi(v),
+        MapOp::Digamma => crate::scalar_math::digamma(v),
+        MapOp::Trigamma => crate::scalar_math::trigamma(v),
     }
 }
 
@@ -81,6 +98,48 @@ impl MapBackend for RayonBackend {
     fn map(&self, op: MapOp, data: &[Option<f64>]) -> Vec<Option<f64>> {
         data.par_iter().map(|x| x.map(|v| apply_op(op, v))).collect()
     }
+}
+
+/// Rows per parallel task in `map_dense`: big enough to amortise a task,
+/// small enough to balance six cores on a few million elements.
+const DENSE_CHUNK: usize = 1 << 15;
+
+/// One contiguous slice through the scalar op. The vector kernels slot in
+/// here per op; everything else is the libm call per element.
+fn apply_slice(op: MapOp, x: &[f64], out: &mut [f64]) {
+    if crate::vmath::apply(op, x, out) { return; }
+    for (o, &v) in out.iter_mut().zip(x) { *o = apply_op(op, v); }
+}
+
+/// Element-wise map over a dense `f64` buffer (NA slots hold NaN and stay
+/// NaN; the caller keeps the validity bitmap). No `Option` boxing, one
+/// output allocation, parallel in chunks when the Oracle says so.
+pub fn map_dense(op: MapOp, x: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0f64; x.len()];
+    match r2_oracle::dispatch(Op::PerElementMap, Shape::n(x.len())) {
+        Backend::Serial => apply_slice(op, x, &mut out),
+        Backend::Gpu | Backend::Rayon => out.par_chunks_mut(DENSE_CHUNK)
+            .zip(x.par_chunks(DENSE_CHUNK))
+            .for_each(|(o, i)| apply_slice(op, i, o)),
+    }
+    out
+}
+
+/// `atan2(y, x)` over two dense buffers of equal length.
+pub fn atan2_dense(y: &[f64], x: &[f64]) -> Vec<f64> {
+    assert_eq!(y.len(), x.len());
+    let run = |y: &[f64], x: &[f64], o: &mut [f64]| {
+        if crate::vmath::atan2(y, x, o) { return; }
+        for ((o, &a), &b) in o.iter_mut().zip(y).zip(x) { *o = crate::scalar_hyper::atan2(a, b); }
+    };
+    let mut out = vec![0.0f64; y.len()];
+    match r2_oracle::dispatch(Op::PerElementMap, Shape::n(y.len())) {
+        Backend::Serial => run(y, x, &mut out),
+        Backend::Gpu | Backend::Rayon => out.par_chunks_mut(DENSE_CHUNK)
+            .zip(y.par_chunks(DENSE_CHUNK).zip(x.par_chunks(DENSE_CHUNK)))
+            .for_each(|(o, (y, x))| run(y, x, o)),
+    }
+    out
 }
 
 /// Element-wise map dispatcher. Backend chosen by Oracle (Op::PerElementMap).

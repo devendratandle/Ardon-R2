@@ -8,12 +8,11 @@
 
 use r2_types::{Attrs, DataFrame, ErrKind, EvalArg, Logical, R2Err, RVal};
 use std::sync::Arc;
+use crate::merge_fast::{opt, NO_ROW};
 
 #[inline]
 fn first_arg(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
 
-#[inline]
-fn nth_arg(a: &[EvalArg], i: usize) -> RVal { a.get(i).map(|x| x.value.clone()).unwrap_or(RVal::Null) }
 
 #[inline]
 fn arg_named(a: &[EvalArg], name: &str) -> Option<RVal> {
@@ -177,21 +176,39 @@ fn key_parts(col: &RVal) -> Vec<KeyPart> {
 /// Take rows by index, keeping the column's type. `None` means "no row on
 /// this side of the join" and produces NA — which is the whole point of an
 /// outer join, and is why this cannot go through strings.
-fn gather_col(col: &RVal, idx: &[Option<usize>]) -> RVal {
+fn gather_col(col: &RVal, idx: &[u32]) -> RVal {
+    // Dense numeric columns with every row present gather as plain
+    // f64/i32: no `Vec<Option<_>>` on either side (16 bytes a cell, and
+    // reading `v.get(i)` would first box the whole source column).
+    let all_present = || idx.iter().all(|&i| i != NO_ROW);
     match col {
-        RVal::Numeric(v, _) => RVal::Numeric(
-            idx.iter().map(|i| i.and_then(|i| v.get(i)).copied().flatten()).collect(), Attrs::default()),
-        RVal::Integer(v, _) => RVal::Integer(
-            idx.iter().map(|i| i.and_then(|i| v.get(i)).copied().flatten()).collect(), Attrs::default()),
+        RVal::Numeric(v, _) => {
+            let c = v.columnar();
+            if c.is_dense() && all_present() {
+                let s = c.values();
+                return RVal::Numeric(r2_types::Reals::from_dense_f64(
+                    idx.iter().map(|&i| s[i as usize]).collect()), Attrs::default());
+            }
+            RVal::Numeric(idx.iter().map(|&i| opt(i).and_then(|i| c.get(i))).collect(), Attrs::default())
+        }
+        RVal::Integer(v, _) => {
+            let c = v.columnar();
+            if c.is_dense() && all_present() {
+                let s = c.values();
+                return RVal::Integer(r2_types::Ints::from_dense_i32(
+                    idx.iter().map(|&i| s[i as usize]).collect()), Attrs::default());
+            }
+            RVal::Integer(idx.iter().map(|&i| opt(i).and_then(|i| c.get(i))).collect(), Attrs::default())
+        }
         RVal::Logical(v, _) => RVal::Logical(
-            idx.iter().map(|i| i.and_then(|i| v.get(i)).copied().flatten()).collect(), Attrs::default()),
+            idx.iter().map(|&i| opt(i).and_then(|i| v.get(i)).copied().flatten()).collect(), Attrs::default()),
         RVal::Character(v, _) => RVal::Character(
-            idx.iter().map(|i| i.and_then(|i| v.get(i)).cloned().flatten()).collect(),
+            idx.iter().map(|&i| opt(i).and_then(|i| v.get(i)).cloned().flatten()).collect(),
             Attrs::default()),
         // A factor keeps its levels; only the codes are re-indexed, so an
         // unmatched row becomes NA rather than a bogus level.
         RVal::Factor(f) => RVal::Factor(r2_types::Factor {
-            codes: idx.iter().map(|i| i.and_then(|i| f.codes.get(i).copied()).flatten()).collect(),
+            codes: idx.iter().map(|&i| opt(i).and_then(|i| f.codes.get(i).copied()).flatten()).collect(),
             levels: f.levels.clone(),
             ordered: f.ordered,
         }),
@@ -233,15 +250,22 @@ fn logical_arg(a: &[EvalArg], name: &str) -> Option<bool> {
     })
 }
 
+fn key_col<'a>(df: &'a DataFrame, name: &str, which: &str) -> Result<&'a RVal, R2Err> {
+    df.get_col(name).ok_or_else(|| R2Err {
+        msg: format!("merge: '{name}' not in {which} data.frame"),
+        kind: ErrKind::Runtime,
+    })
+}
+
 pub fn bi_merge(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let df1 = match &first_arg(a) {
-        RVal::DataFrame(df) => df.clone(),
-        _ => return Err(R2Err { msg: "merge needs data.frame".into(), kind: ErrKind::Type }),
+    // Borrow the frames and key columns: cloning a materialised column
+    // copies every cell, and this used to copy each frame twice and each
+    // key once more (~170 ms at 10M rows).
+    let frame = |i: usize| match a.get(i).map(|x| &x.value) {
+        Some(RVal::DataFrame(df)) => Ok(df),
+        _ => Err(R2Err { msg: "merge needs data.frame".into(), kind: ErrKind::Type }),
     };
-    let df2 = match &nth_arg(a, 1) {
-        RVal::DataFrame(df) => df.clone(),
-        _ => return Err(R2Err { msg: "merge needs data.frame".into(), kind: ErrKind::Type }),
-    };
+    let (df1, df2) = (frame(0)?, frame(1)?);
 
     // Key columns. `by.x`/`by.y` let the two frames name the same key
     // differently; plain `by` means both. With none given R uses EVERY
@@ -271,25 +295,34 @@ pub fn bi_merge(a: &[EvalArg]) -> Result<RVal, R2Err> {
         });
     }
 
-    let col_of = |df: &DataFrame, name: &str, which: &str| -> Result<RVal, R2Err> {
-        df.get_col(name).cloned().ok_or_else(|| R2Err {
-            msg: format!("merge: '{name}' not in {which} data.frame"),
-            kind: ErrKind::Runtime,
-        })
-    };
-    let kx: Vec<RVal> = by_x.iter().map(|n| col_of(&df1, n, "first")).collect::<Result<_, _>>()?;
-    let ky: Vec<RVal> = by_y.iter().map(|n| col_of(&df2, n, "second")).collect::<Result<_, _>>()?;
+    let kx: Vec<&RVal> = by_x.iter().map(|n| key_col(df1, n, "first")).collect::<Result<_, _>>()?;
+    let ky: Vec<&RVal> = by_y.iter().map(|n| key_col(df2, n, "second")).collect::<Result<_, _>>()?;
 
     let (n1, n2) = (df1.nrow(), df2.nrow());
+    let all = logical_arg(a, "all").unwrap_or(false);
+    let all_x = logical_arg(a, "all.x").unwrap_or(all);
+    let all_y = logical_arg(a, "all.y").unwrap_or(all);
+    let sort = logical_arg(a, "sort").unwrap_or(true);
+
+    let (li, ri) = match crate::merge_fast::numeric_keys(&kx, &ky) {
+        Some((cx, cy)) => crate::merge_fast::join(&cx, &cy, n1, n2, all_x, all_y, sort),
+        None => general_pairs(&kx, &ky, n1, n2, all_x, all_y, sort),
+    };
+    build_merged(df1, df2, &by_x, &by_y, &kx, &ky, &li, &ri)
+}
+
+/// Pairs for keys that are not all numeric (strings, factors, logicals,
+/// mixed): match on the normalised string, order on the typed key.
+fn general_pairs(
+    kx: &[&RVal], ky: &[&RVal], n1: usize, n2: usize,
+    all_x: bool, all_y: bool, sort: bool,
+) -> (Vec<u32>, Vec<u32>) {
     let sx: Vec<Vec<String>> = kx.iter().map(|c| key_strings(c)).collect();
     let sy: Vec<Vec<String>> = ky.iter().map(|c| key_strings(c)).collect();
     let px: Vec<Vec<KeyPart>> = kx.iter().map(|c| key_parts(c)).collect();
     let py: Vec<Vec<KeyPart>> = ky.iter().map(|c| key_parts(c)).collect();
     let row_key = |s: &[Vec<String>], r: usize| -> Vec<String> {
         s.iter().map(|c| c.get(r).cloned().unwrap_or_else(|| "NA".into())).collect()
-    };
-    let row_parts = |p: &[Vec<KeyPart>], r: usize| -> Vec<KeyPart> {
-        p.iter().map(|c| c.get(r).cloned().unwrap_or(KeyPart::Na)).collect()
     };
 
     // Index the right frame once. The old nested scan was O(n*m) and this
@@ -299,11 +332,6 @@ pub fn bi_merge(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for j in 0..n2 {
         index.entry(row_key(&sy, j)).or_default().push(j);
     }
-
-    let all = logical_arg(a, "all").unwrap_or(false);
-    let all_x = logical_arg(a, "all.x").unwrap_or(all);
-    let all_y = logical_arg(a, "all.y").unwrap_or(all);
-    let sort = logical_arg(a, "sort").unwrap_or(true);
 
     // Pairs of (left row, right row); `None` on a side is an unmatched row
     // kept by an outer join.
@@ -334,16 +362,33 @@ pub fn bi_merge(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     // R returns rows ordered by the key columns (`sort = TRUE` by default),
     // which is why the right-only rows above can simply be appended.
+    // The comparator reads cells in place: the old one built two key
+    // vectors per comparison, ~n log n allocations.
     if sort {
+        let side = |p: &(Option<usize>, Option<usize>)| match p.0 {
+            Some(i) => (&px, i),
+            None => (&py, p.1.unwrap()),
+        };
         pairs.sort_by(|l, r| {
-            let kl = match l.0 { Some(i) => row_parts(&px, i), None => row_parts(&py, l.1.unwrap()) };
-            let kr = match r.0 { Some(i) => row_parts(&px, i), None => row_parts(&py, r.1.unwrap()) };
-            cmp_key(&kl, &kr)
+            let ((pl, il), (pr, ir)) = (side(l), side(r));
+            for (cl, cr) in pl.iter().zip(pr.iter()) {
+                let o = cmp_key(std::slice::from_ref(&cl[il]), std::slice::from_ref(&cr[ir]));
+                if o != std::cmp::Ordering::Equal { return o; }
+            }
+            std::cmp::Ordering::Equal
         });
     }
-    let li: Vec<Option<usize>> = pairs.iter().map(|(i, _)| *i).collect();
-    let ri: Vec<Option<usize>> = pairs.iter().map(|(_, j)| *j).collect();
+    let row = |x: Option<usize>| x.map_or(NO_ROW, |i| i as u32);
+    (pairs.iter().map(|p| row(p.0)).collect(), pairs.iter().map(|p| row(p.1)).collect())
+}
 
+/// The merged frame from the row pairs: key columns, then each side's
+/// other columns, `.x`/`.y` on a name clash.
+#[allow(clippy::too_many_arguments)]
+fn build_merged(
+    df1: &DataFrame, df2: &DataFrame, by_x: &[String], by_y: &[String],
+    kx: &[&RVal], ky: &[&RVal], li: &[u32], ri: &[u32],
+) -> Result<RVal, R2Err> {
     let mut columns: Vec<(Arc<str>, RVal)> = Vec::new();
 
     // Key columns first, named after `by.x`. A row present only on the
@@ -378,23 +423,39 @@ pub fn bi_merge(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// A row kept by `all.y` has no left index, so its key must come from the
 /// right — otherwise every right-only row would carry an NA key. Doing it
 /// in one pass avoids needing a mutable set on the columnar types.
-fn gather_key(cx: &RVal, li: &[Option<usize>], cy: &RVal, ri: &[Option<usize>]) -> RVal {
+fn gather_key(cx: &RVal, li: &[u32], cy: &RVal, ri: &[u32]) -> RVal {
     macro_rules! pick {
         ($x:expr, $y:expr) => {
-            li.iter().zip(ri).map(|(l, r)| match l {
-                Some(i) => $x.get(*i).copied().flatten(),
-                None => r.and_then(|j| $y.get(j)).copied().flatten(),
+            li.iter().zip(ri).map(|(&l, &r)| match opt(l) {
+                Some(i) => $x.get(i).copied().flatten(),
+                None => opt(r).and_then(|j| $y.get(j)).copied().flatten(),
             }).collect()
         };
+    }
+    if li.iter().all(|&l| l != NO_ROW) {
+        if let (RVal::Numeric(..), RVal::Numeric(..)) | (RVal::Integer(..), RVal::Integer(..)) = (cx, cy) {
+            return gather_col(cx, li);
+        }
     }
     match (cx, cy) {
         (RVal::Numeric(x, _), RVal::Numeric(y, _)) => RVal::Numeric(pick!(x, y), Attrs::default()),
         (RVal::Integer(x, _), RVal::Integer(y, _)) => RVal::Integer(pick!(x, y), Attrs::default()),
+        // Double against integer keys: R's result is double. This used to
+        // fall through to the string rendering below and return text.
+        (RVal::Numeric(..) | RVal::Integer(..), RVal::Numeric(..) | RVal::Integer(..)) => {
+            let as_f64 = |c: &RVal| -> Vec<Option<f64>> { match c {
+                RVal::Numeric(v, _) => v.iter().copied().collect(),
+                RVal::Integer(v, _) => v.iter().map(|n| n.map(|n| n as f64)).collect(),
+                _ => Vec::new(),
+            } };
+            let (x, y) = (as_f64(cx), as_f64(cy));
+            RVal::Numeric(pick!(x, y), Attrs::default())
+        }
         (RVal::Logical(x, _), RVal::Logical(y, _)) => RVal::Logical(pick!(x, y), Attrs::default()),
         (RVal::Character(x, _), RVal::Character(y, _)) => RVal::Character(
-            li.iter().zip(ri).map(|(l, r)| match l {
-                Some(i) => x.get(*i).cloned().flatten(),
-                None => r.and_then(|j| y.get(j)).cloned().flatten(),
+            li.iter().zip(ri).map(|(&l, &r)| match opt(l) {
+                Some(i) => x.get(i).cloned().flatten(),
+                None => opt(r).and_then(|j| y.get(j)).cloned().flatten(),
             }).collect(),
             Attrs::default()),
         // Mixed or exotic key types (a factor joined against a character
@@ -403,8 +464,8 @@ fn gather_key(cx: &RVal, li: &[Option<usize>], cy: &RVal, ri: &[Option<usize>]) 
         _ => {
             let (sx, sy) = (key_strings(cx), key_strings(cy));
             RVal::Character(
-                li.iter().zip(ri).map(|(l, r)| {
-                    let v = match l { Some(i) => sx.get(*i), None => r.and_then(|j| sy.get(j)) };
+                li.iter().zip(ri).map(|(&l, &r)| {
+                    let v = match opt(l) { Some(i) => sx.get(i), None => opt(r).and_then(|j| sy.get(j)) };
                     match v { Some(v) if v != "NA" => Some(Arc::from(v.as_str())), _ => None }
                 }).collect(),
                 Attrs::default())

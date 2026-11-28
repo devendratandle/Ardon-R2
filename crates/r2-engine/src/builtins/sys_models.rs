@@ -734,7 +734,8 @@ pub(crate) fn bi_warning(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     Ok(RVal::Null)
 }
 
-pub(crate) fn bi_message(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+pub(crate) fn bi_message(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    if e.quiet_messages > 0 { return Ok(RVal::Null); }
     let msg = val_to_str(&gv(a,0));
     eprintln!("{}", msg);
     Ok(RVal::Null)

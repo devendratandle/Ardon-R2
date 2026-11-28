@@ -35,6 +35,7 @@ pub mod apply;
 pub mod table;
 pub mod meta;
 pub mod clean;
+mod merge_fast;
 pub mod order;
 pub mod store;
 

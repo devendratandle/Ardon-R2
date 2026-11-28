@@ -38,6 +38,20 @@ impl Engine {
             }
             "data.frame" => self.nse_data_frame(func, args, env)?,
             "tryCatch" => self.nse_try_catch(args, env)?,
+            // suppressWarnings(expr): run expr, drop the warnings it raised.
+            "suppressWarnings" if !args.is_empty() => {
+                let before = self.warnings.len();
+                let out = self.eval_in(&args[0].value, env);
+                self.warnings.truncate(before);
+                out?
+            }
+            // suppressMessages(expr): message() is silent while expr runs.
+            "suppressMessages" if !args.is_empty() => {
+                self.quiet_messages += 1;
+                let out = self.eval_in(&args[0].value, env);
+                self.quiet_messages -= 1;
+                out?
+            }
             "missing" if args.len() == 1 => match &args[0].value {
                 Expr::Symbol(pn) => self.nse_missing(pn, env),
                 _ => return Ok(None),

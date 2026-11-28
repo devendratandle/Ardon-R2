@@ -54,6 +54,8 @@ pub fn __rerr(s: &str) { r2_types::out::rerr(s); }
 
 mod builtins;
 use builtins::core::*;
+use builtins::math_extra::*;
+use builtins::env_access::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
 use builtins::ml_data::*;
@@ -136,6 +138,9 @@ pub struct Engine {
     types: HashMap<Arc<str>, TypeDef>,
     methods: HashMap<(Arc<str>, Arc<str>), Method>,
     pub(crate) warnings: Vec<String>,
+    /// Depth of `suppressMessages(...)` calls being evaluated; `message()`
+    /// prints nothing while it is above zero.
+    pub(crate) quiet_messages: u32,
     /// Call-frame stack: one live environment per active function call.
     /// Frames are real `Env`s (interior-mutable), so a closure defined in a
     /// frame captures it by reference and `<<-` mutates the ORIGINAL frame —
@@ -260,7 +265,7 @@ impl Engine {
             installed: self.installed.clone(),
             types: self.types.clone(),
             methods: self.methods.clone(),
-            warnings: Vec::new(),
+            warnings: Vec::new(), quiet_messages: 0,
             // Carry the caller's frame stack (Arc clones — frames are shared
             // live envs guarded by RwLock) so a mapped closure still sees
             // enclosing-function locals. Pure map closures only read.
@@ -337,7 +342,7 @@ impl Engine {
                 paths
             },
             installed: HashMap::new(),
-            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(),
+            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), quiet_messages: 0,
             frames: Vec::new(),
             jit_cache: HashMap::new(),
             jit_enabled: std::env::var("R2_JIT").map(|v| v != "0").unwrap_or(true),

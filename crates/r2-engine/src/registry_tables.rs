@@ -84,6 +84,11 @@ pub(crate) fn base_table() -> Vec<(&'static str, BuiltinFn)> {
         // math
         ("log",bi_log),("exp",bi_exp),("ceiling",bi_ceiling),("floor",bi_floor),
         ("log2",bi_log2),("log10",bi_log10),("log1p",bi_log1p),("expm1",bi_expm1),
+        ("asinh",bi_asinh),("acosh",bi_acosh),("atanh",bi_atanh),
+        ("cospi",bi_cospi),("sinpi",bi_sinpi),("tanpi",bi_tanpi),
+        ("digamma",bi_digamma),("trigamma",bi_trigamma),
+        ("lbeta",bi_lbeta),("lchoose",bi_lchoose),("lfactorial",bi_lfactorial),
+        ("get",bi_get),("assign",bi_assign),
         // trigonometry (Phase R.M.1)
         ("sin",bi_sin),("cos",bi_cos),("tan",bi_tan),
         ("asin",bi_asin),("acos",bi_acos),("atan",bi_atan),("atan2",bi_atan2),

@@ -544,7 +544,9 @@ impl fmt::Display for RVal {
                 if attrs.names.is_some() {
                     if let Some(r) = write_named(f, attrs, &strs) { return r; }
                 }
-                write_vec(f, &strs, |s| s.trim_start().to_string(), false, "numeric(0)")
+                // Already padded to formatReal's common width; trimming would lose the
+                // room R keeps for a sign plus a 3-digit exponent on different elements.
+                write_vec(f, &strs, |s| s.clone(), false, "numeric(0)")
             }
             RVal::Single(v, _) => {
                 // Print like Numeric but with `(single)` annotation
