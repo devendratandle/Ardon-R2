@@ -1,0 +1,11 @@
+# Rust std writes these three as textbook formulas that lose most of their
+# digits in part of the range (measured against the true value, 2026-11-28):
+# acosh(1 + 1e-15) is 14 million ulp off, atanh(-0.999999999) 31 million,
+# and asinh/acosh of anything above ~9e307 return Inf. R2's own versions in
+# r2_kernel::scalar_math are within 0.51 ulp. The accuracy tests that
+# measure std on purpose (vmath_ref.rs, vmath_edge.rs) allow it locally.
+disallowed-methods = [
+    { path = "f64::acosh", reason = "inaccurate near 1 and overflows above ~9e307; use r2_kernel::scalar_math::acosh" },
+    { path = "f64::atanh", reason = "inaccurate near -1; use r2_kernel::scalar_math::atanh" },
+    { path = "f64::asinh", reason = "overflows above ~9e307; use r2_kernel::scalar_math::asinh" },
+]

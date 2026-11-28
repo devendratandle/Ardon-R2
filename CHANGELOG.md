@@ -11,6 +11,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Faster distributions; exact comparisons — 2026-11-29
+
+- **The d/p/q distribution functions are 3-18x faster**: a double vector with
+  one value per parameter (`dnorm(x, 0, 1)`, `pgamma(z, 2, 1)`) now runs on its
+  dense buffer in parallel. At 1M values every one is 4-18x faster than R
+  4.5.3 on this laptop (`dnorm` 0.0028 s vs 0.05, `dpois` 0.018 vs 0.23, `pt`
+  0.079 vs 0.32). Results are unchanged.
+- **`qnorm` with plain probabilities** goes straight to Wichura's AS241, as in
+  R, without a log/exp round trip: 20x faster than before and bit-identical to
+  R at the 36 values checked.
+- **Fixed: `==`, `!=`, `<`, `>` on doubles are exact, as in R.** R2 compared
+  with an absolute tolerance of 2.2e-16, so `Inf == Inf` was FALSE,
+  `1e-20 == 2e-20` TRUE and `0.1 + 0.2 == 0.3` TRUE, and the interpreter could
+  disagree with the JIT. A comparison with NaN is now NA, as in R
+  (`tests/differential/cases/comparisons.R`).
+
 ### Faster element-wise maths — 2026-11-28
 
 - **`exp`, `log`, `log2`, `log10`, `sqrt`, `abs`, the trig and hyperbolic

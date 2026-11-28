@@ -285,7 +285,17 @@ pub(crate) fn param_vec(a: &[EvalArg], name: &str, pos: usize) -> Result<Option<
 
 /// Map the first argument and one vector parameter together, recycled to
 /// the longer length as R does; NA in either gives NA.
-fn map_x_p(a: &[EvalArg], p: Vec<Real>, f: impl Fn(f64, f64) -> f64) -> Result<RVal, R2Err> {
+fn map_x_p(a: &[EvalArg], p: Vec<Real>, f: impl Fn(f64, f64) -> f64 + Sync) -> Result<RVal, R2Err> {
+    // Dense double vector, one parameter value: parallel, unboxed (as
+    // betagamma::map_recycled).
+    if let (Some(RVal::Numeric(v, _)), [Some(pv)]) = (a.first().map(|x| &x.value), p.as_slice()) {
+        let c = v.columnar();
+        if c.is_dense() && !c.is_empty() {
+            let pv = *pv;
+            let out = r2_kernel::map_dense_fn(c.values(), |xv| f(xv, pv));
+            return Ok(RVal::Numeric(r2_types::Reals::from_dense_f64(out), Attrs::default()));
+        }
+    }
     let x: Vec<Real> = first(a).as_reals()?.iter().copied().collect();
     if x.is_empty() || p.is_empty() { return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default())); }
     let n = x.len().max(p.len());

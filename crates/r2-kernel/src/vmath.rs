@@ -1,3 +1,4 @@
+#![allow(clippy::approx_constant)] // fdlibm-style split constants (pi/2 as hi + lo, ...), exact on purpose
 //! Vector kernels for element-wise transcendental functions (AVX2 + FMA,
 //! four doubles a step).
 //!

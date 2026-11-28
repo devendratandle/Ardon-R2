@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // measures std on purpose
 //! Edge cases for every vector kernel and in-house scalar function.
 //!
 //! Points: signed zeros, subnormals, the smallest normal, +-1 and their

@@ -253,7 +253,20 @@ pub(crate) fn missing(f: &str, name: &str) -> R2Err {
 
 /// Map the first argument and the parameters together, every one recycled to
 /// the longest, as R does; NA in any of them gives NA.
-pub(crate) fn map_recycled(a: &[EvalArg], params: &[Vec<Real>], f: impl Fn(f64, &[f64]) -> f64) -> Result<RVal, R2Err> {
+pub(crate) fn map_recycled(a: &[EvalArg], params: &[Vec<Real>], f: impl Fn(f64, &[f64]) -> f64 + Sync) -> Result<RVal, R2Err> {
+    // The common shape, `dnorm(x, 0, 1)`: a double vector with no NA and
+    // one value per parameter. Run on the dense buffer, in parallel, with no
+    // Option boxing and no copy of the argument.
+    if let Some(RVal::Numeric(v, _)) = a.first().map(|x| &x.value) {
+        if params.iter().all(|p| p.len() == 1 && p[0].is_some()) {
+            let c = v.columnar();
+            if c.is_dense() && !c.is_empty() {
+                let pv: Vec<f64> = params.iter().map(|p| p[0].unwrap()).collect();
+                let out = r2_kernel::map_dense_fn(c.values(), |xv| f(xv, &pv));
+                return Ok(RVal::Numeric(r2_types::Reals::from_dense_f64(out), Attrs::default()));
+            }
+        }
+    }
     let x: Vec<Real> = first(a).as_reals()?.iter().copied().collect();
     if x.is_empty() || params.iter().any(Vec::is_empty) {
         return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default()));

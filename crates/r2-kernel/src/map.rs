@@ -125,6 +125,21 @@ pub fn map_dense(op: MapOp, x: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Element-wise `f` over a dense buffer, in parallel chunks when the Oracle
+/// says so: for callers whose function is not a `MapOp` (the distribution
+/// families' d/p/q functions). Rayon stays in this crate.
+pub fn map_dense_fn<F: Fn(f64) -> f64 + Sync>(x: &[f64], f: F) -> Vec<f64> {
+    let mut out = vec![0.0f64; x.len()];
+    let run = |i: &[f64], o: &mut [f64]| for (o, &v) in o.iter_mut().zip(i) { *o = f(v); };
+    match r2_oracle::dispatch(Op::PerElementMap, Shape::n(x.len())) {
+        Backend::Serial => run(x, &mut out),
+        Backend::Gpu | Backend::Rayon => out.par_chunks_mut(DENSE_CHUNK)
+            .zip(x.par_chunks(DENSE_CHUNK))
+            .for_each(|(o, i)| run(i, o)),
+    }
+    out
+}
+
 /// `atan2(y, x)` over two dense buffers of equal length.
 pub fn atan2_dense(y: &[f64], x: &[f64]) -> Vec<f64> {
     assert_eq!(y.len(), x.len());

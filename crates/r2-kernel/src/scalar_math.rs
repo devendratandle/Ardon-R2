@@ -1,3 +1,4 @@
+#![allow(clippy::approx_constant)] // fdlibm-style split constants (pi/2 as hi + lo, ...), exact on purpose
 //! Scalar Math-group functions the system libm does not give R directly:
 //! inverse hyperbolics (double-double argument + log1p, see below), R's exact
 //! `cospi`/`sinpi`/`tanpi` (nmath/cospi.c), and `digamma`/`trigamma`

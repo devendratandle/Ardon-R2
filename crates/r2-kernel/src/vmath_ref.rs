@@ -13,6 +13,7 @@
 //! Run: cargo test --release -p r2-kernel truth -- --nocapture
 
 #![allow(clippy::excessive_precision)]
+#![allow(clippy::disallowed_methods)] // measures std on purpose
 
 use super::{apply, atan2, has_avx2_fma};
 use crate::MapOp;

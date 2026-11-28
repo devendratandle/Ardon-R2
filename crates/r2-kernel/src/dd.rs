@@ -1,3 +1,4 @@
+#![allow(clippy::approx_constant)] // fdlibm-style split constants (pi/2 as hi + lo, ...), exact on purpose
 //! Double-double arithmetic (a value as an unevaluated sum hi + lo, ~106
 //! significant bits) and a double-double `log1p`, for scalar functions that
 //! must form an argument exactly before one final rounding.

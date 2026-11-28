@@ -59,6 +59,17 @@ pub fn bi_pnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// symmetric, so the smaller tail decides it and no `1 - p` loses digits.
 pub fn bi_qnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
+    if !logp {
+        // AS241 takes the smaller tail itself (1 - p is exact for p >= 1/2),
+        // so a plain probability goes straight in, as in R; the upper tail
+        // is -qnorm(p) by symmetry. Saves ln, log1p/expm1 and exp per value.
+        return map_recycled(a, &norm_params(a)?, move |pr, p| {
+            let (m, s) = (p[0], p[1]);
+            if m.is_nan() || s.is_nan() || s < 0.0 || !(0.0..=1.0).contains(&pr) { return f64::NAN; }
+            let z = qnorm_approx(pr);
+            m + s * if lower { z } else { -z }
+        });
+    }
     map_recycled(a, &norm_params(a)?, move |pr, p| {
         let (m, s) = (p[0], p[1]);
         if m.is_nan() || s.is_nan() || s < 0.0 { return f64::NAN; }

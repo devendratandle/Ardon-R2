@@ -1,3 +1,4 @@
+#![allow(clippy::approx_constant)] // fdlibm-style split constants (pi/2 as hi + lo, ...), exact on purpose
 //! sinh, cosh, tanh and atan2 built here instead of called from the system
 //! maths library: each forms its result in double-double (dd.rs) and rounds
 //! once, so results are near the correctly rounded double and the same on
