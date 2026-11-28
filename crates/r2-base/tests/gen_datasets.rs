@@ -34,3 +34,33 @@ fn generate_all() {
     dump("tooth_growth", tooth_growth());
     dump("faithful", faithful());
 }
+
+/// Rebuild datasets from R's own copies. R writes each as a CSV whose
+/// header names each column with its R class (`Ozone:integer`), doubles at
+/// 17 significant digits, `NA` for missing:
+///   Rscript -e 'd <- airquality; ...'  (see the CHANGELOG entry of 2026-11-29)
+/// Run: R2_FROM_R_DIR=<dir> cargo test -p r2-base --release --test gen_datasets import_from_r -- --ignored
+#[test]
+#[ignore]
+fn import_from_r() {
+    use r2_types::{Attrs, DataFrame};
+    use std::sync::Arc;
+    let dir = std::env::var("R2_FROM_R_DIR").expect("set R2_FROM_R_DIR to the folder of R's CSVs");
+    for name in ["airquality", "faithful"] {
+        let text = std::fs::read_to_string(std::path::Path::new(&dir).join(format!("{name}.csv"))).unwrap();
+        let mut lines = text.lines();
+        let header: Vec<(String, String)> = lines.next().unwrap().split(',')
+            .map(|h| { let (n, t) = h.split_once(':').unwrap(); (n.to_string(), t.to_string()) }).collect();
+        let rows: Vec<Vec<&str>> = lines.filter(|l| !l.is_empty()).map(|l| l.split(',').collect()).collect();
+        let columns = header.iter().enumerate().map(|(j, (n, t))| {
+            let cells = rows.iter().map(|r| r[j]);
+            let col = if t == "integer" {
+                RVal::Integer(cells.map(|c| if c == "NA" { None } else { Some(c.parse::<i32>().unwrap()) }).collect::<Vec<_>>().into(), Attrs::default())
+            } else {
+                RVal::Numeric(cells.map(|c| if c == "NA" { None } else { Some(c.parse::<f64>().unwrap()) }).collect::<Vec<_>>().into(), Attrs::default())
+            };
+            (Arc::from(n.as_str()), col)
+        }).collect();
+        dump(name, RVal::DataFrame(DataFrame { columns, row_names: None }));
+    }
+}

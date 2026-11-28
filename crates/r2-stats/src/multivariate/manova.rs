@@ -329,14 +329,15 @@ pub fn bi_manova(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Wilks' Lambda — Rao's F:
     //   s_w = √((p²q² - 4)/(p² + q² - 5)) — degenerate when p² + q² ≤ 5
     //   df1 = pq
-    //   df2 = m_w · s_w - pq/2 + 1   where m_w = v_e - 1 - (p - q + 1)/2
+    //   df2 = m_w · s_w - pq/2 + 1   where m_w = v_e - (p - q + 1)/2 (R's summary.manova;
+    //   some texts subtract a further 1 from v_e, which made F differ from R's)
     let denom_w = pf * pf + q * q - 5.0;
     let s_w = if denom_w <= 0.0 {
         1.0
     } else {
         ((pf * pf * q * q - 4.0) / denom_w).sqrt()
     };
-    let m_w = v_e - 1.0 - (pf - q + 1.0) / 2.0;
+    let m_w = v_e - (pf - q + 1.0) / 2.0;
     let df1_wilks = pf * q;
     let df2_wilks = m_w * s_w - pf * q / 2.0 + 1.0;
     let wilks_root = wilks.powf(1.0 / s_w);
@@ -491,7 +492,12 @@ pub fn bi_manova(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from("df2.roy"), rnum(df2_roy));
     fields.insert(Arc::from("p.roy"), rnum(p_roy));
 
-    // Design info
+    // Design info. `term` names the stats row of summary(fit), as R's.
+    if let RVal::List(items, _) = &rhs {
+        if let Some(name) = items.iter().filter_map(|(n, _)| n.as_ref()).find(|s| !s.starts_with('~')) {
+            fields.insert(Arc::from("term"), RVal::Character(vec![Some(name.clone())], Attrs::default()));
+        }
+    }
     fields.insert(Arc::from("n"), rnum(nf));
     fields.insert(Arc::from("p.dim"), rnum(pf));
     fields.insert(Arc::from("k.groups"), rnum(k as f64));

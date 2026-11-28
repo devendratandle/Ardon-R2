@@ -67,7 +67,7 @@ pub fn airquality() -> RVal {
 /// Effect of vitamin C on tooth growth in guinea pigs — 60 obs, 3 vars.
 pub fn tooth_growth() -> RVal {
     static BYTES: &[u8] = include_bytes!("../datasets/tooth_growth.r2d");
-    load(BYTES, "tooth_growth")
+    factorize_column(load(BYTES, "tooth_growth"), "supp") // a factor in R (levels OJ, VC)
 }
 
 /// Old Faithful geyser eruption data — 272 obs, 2 vars.
@@ -131,7 +131,9 @@ mod dataset_integrity {
         let pw = col_sum(&df, "Petal.Width");
         let tol = 1e-9;
         assert!((sl - 876.5).abs() < tol, "iris$Sepal.Length sum {} != 876.5 (canonical R)", sl);
-        assert!((sw - 458.1).abs() < tol, "iris$Sepal.Width sum {} != 458.1 (canonical R)", sw);
+        // R 4.5.3: 458.6. This once said 458.1, locking in a wrong row 105
+        // (Sepal.Width 2.5; R has 3.0), which skewed manova on iris by ~1%.
+        assert!((sw - 458.6).abs() < tol, "iris$Sepal.Width sum {} != 458.6 (R 4.5.3)", sw);
         assert!((pl - 563.7).abs() < tol, "iris$Petal.Length sum {} != 563.7 (canonical R)", pl);
         assert!((pw - 179.9).abs() < tol, "iris$Petal.Width sum {} != 179.9 (canonical R)", pw);
     }

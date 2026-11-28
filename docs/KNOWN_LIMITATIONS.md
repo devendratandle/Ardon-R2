@@ -29,7 +29,6 @@ to be worse than documented and was fixed here rather than scheduled.
 | Mixed-effects models — `lmer` exists but rejects the `(1\|group)` random-effect term | Medium | **v0.5.0** |
 | Addon package system (load R2-script packages; optional-domain feature flags) | Medium — ecosystem | **v0.5.0** |
 | `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
-| `manova()` eigenvalues drift ~1–3% from R (needs a non-symmetric eigensolver) | Medium — accuracy | **v0.5.0** |
 | Split-plot ANOVA: `Error(subject/within)` collapses to the outer stratum | Medium | **v0.5.0** |
 | An interaction of factors whose main effects are absent (`y ~ f1:f2`, no `f1`) uses the product of treatment contrasts; R then codes the factor with full indicators, a different (larger) model. With the main effects in the formula (`f1 * f2`, the usual case) the model and every ANOVA row are R's | Low — rare formula | **v0.5.0** |
 | `hist(breaks = "Scott" / "FD" / a function)` is not supported (Sturges, a number of cells or a vector of breaks are); `hist(x, plot = FALSE)` typed at the console does not print the object (assign it); `freq =` / `right =` / `include.lowest =` are not read | Low | **next release** |
@@ -125,10 +124,6 @@ to be worse than documented and was fixed here rather than scheduled.
 
 - **Non-central distributions** (`ncp != 0` in the chi-squared, t, F and beta
   functions) are not implemented and say so with an error.
-- **`manova()` eigenvalues** of E⁻¹H drift ~1–3% from R's values on some
-  designs (R2 routes through a symmetric solver; an exact non-symmetric
-  eigensolver would close it). The four test statistics and their ordering
-  are correct; the small drift is in the reported eigenvalues. v0.5.0.
 - **Split-plot ANOVA.** `aov(y ~ x + Error(subject/within))` collapses to
   the outer (whole-plot) stratum — the one-way repeated-measures case is
   exact, but a full multi-stratum split-plot decomposition is not done. v0.5.0.

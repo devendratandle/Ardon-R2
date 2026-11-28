@@ -11,6 +11,28 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### MANOVA matches R; built-in datasets fixed — 2026-11-29
+
+- **`manova()` now gives R's numbers**: all four statistics with their
+  approximate F and p-values agree with R 4.5.3 to 10 digits on the three
+  designs checked (`tests/differential/cases/manova.R`). The documented
+  "1–3% eigenvalue drift" was never in the eigensolver: it came from a wrong
+  value in `iris` (below) and from Wilks' F, which used
+  m = df.res - 1 - (p - q + 1)/2 where R uses df.res - (p - q + 1)/2.
+- **`summary(fit, test = "Wilks")$stats`** works on a MANOVA fit, R's table
+  (Df, statistic, approx F, num Df, den Df, Pr(>F)) for any of the four tests.
+- **Fixed: the built-in datasets now equal R's.** `iris` had Sepal.Width 2.5
+  at row 105 (R: 3.0), and a unit test had locked in the wrong sum;
+  `airquality` held 30 of R's 153 rows, with its integer columns stored as
+  doubles; `faithful` had different values; `ToothGrowth$supp` was character
+  (R: a factor). All five now match R value for value and class for class,
+  rebuilt from R's own copies (`r2-base/tests/gen_datasets.rs`,
+  `import_from_r`).
+- **Fixed: a script's last output was lost when it did not end in a newline**
+  (`cat("abc")` printed nothing). Output is now flushed before an
+  autoprinted value, before an error message, and when a script or REPL line
+  ends.
+
 ### Interactions in formulas; multi-factor ANOVA — 2026-11-29
 
 - **Fixed: `a * b` in a model formula multiplied the two columns** (fitting R's

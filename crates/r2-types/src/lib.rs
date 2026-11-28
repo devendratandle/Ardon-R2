@@ -1280,6 +1280,19 @@ pub mod out {
         });
     }
 
+    /// Emit what is still buffered without a newline: a script that ends in
+    /// `cat("x")`, or a REPL line before the next prompt. Without this the
+    /// last partial line was never printed.
+    pub fn flush() {
+        let rest = LINEBUF.with(|lb| std::mem::take(&mut *lb.borrow_mut()));
+        if rest.is_empty() { return; }
+        HOOK.with(|h| {
+            let mut slot = h.borrow_mut();
+            if let Some(f) = slot.as_mut() { f(&rest, false); }
+            else { print!("{rest}"); let _ = std::io::Write::flush(&mut std::io::stdout()); }
+        });
+    }
+
     /// Emit standard output through the routed sink (line-buffered).
     pub fn rout(s: &str) { write_routed(s, false); }
     /// Emit error output through the routed sink (line-buffered).

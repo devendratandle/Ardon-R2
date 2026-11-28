@@ -155,13 +155,15 @@ fn run_script(path: &str) -> i32 {
     for stmt in &exprs {
         match engine.eval(stmt) {
             Ok(val) => {
+                r2_types::out::flush(); // a pending cat("x") goes out before the value
                 if r2_console::should_autoprint(engine.visible, &val) {
                     println!("{}", val);
                 }
             }
-            Err(err) => { eprintln!("{}", err); return 1; }
+            Err(err) => { r2_types::out::flush(); eprintln!("{}", err); return 1; }
         }
     }
+    r2_types::out::flush(); // the script's last line may lack a newline
     for w in engine.drain_warnings() { eprintln!("{}", w); }
     0
 }
@@ -445,6 +447,7 @@ fn repl_main() {
                         Err(_) => eprintln!("Error: internal error (please report this bug)"),
                     }
                 }
+                r2_types::out::flush();
                 for w in engine.drain_warnings() { eprintln!("{}", w); }
                 buffer.clear();
             }

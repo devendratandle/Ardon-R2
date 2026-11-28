@@ -26,6 +26,13 @@ pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
         RVal::TypeInstance(inst) => {
             let mut fields = inst.fields.clone();
             if let Some(m) = coef_table(inst) { fields.insert(Arc::from("coefficients"), m); }
+            if inst.type_name.as_ref() == "manova" {
+                let test = a.iter().find(|x| x.name.as_deref() == Some("test")).map(|x| x.value.clone())
+                    .or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
+                let test = match test { Some(RVal::Character(v, _)) => v.first().cloned().flatten()
+                    .map(|s| s.to_string()).unwrap_or_else(|| "Pillai".into()), _ => "Pillai".into() };
+                fields.insert(Arc::from("stats"), manova_stats(inst, &test)?);
+            }
             (Arc::from(format!("summary.{}", inst.type_name).as_str()), fields)
         }
         RVal::DataFrame(_) => (Arc::from("table"), HashMap::new()),
@@ -34,6 +41,32 @@ pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
     };
     fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))], Attrs::default()));
     Ok(RVal::TypeInstance(TypeInstance { type_name, fields }))
+}
+
+/// R's `summary.manova(fit, test)$stats`: the term's row (Df, the
+/// statistic, approx F, num Df, den Df, Pr(>F)) and the Residuals row (Df,
+/// then NA), named as R names them.
+fn manova_stats(inst: &TypeInstance, test: &str) -> Result<RVal, R2Err> {
+    let (stat, key) = match test {
+        "Pillai" => ("pillai.trace", "pillai"),
+        "Wilks" => ("wilks.lambda", "wilks"),
+        "Hotelling-Lawley" | "Hotelling" => ("hotelling.lawley", "hotelling.lawley"),
+        "Roy" => ("roy.largest", "roy"),
+        other => return Err(R2Err { msg: format!("summary.manova: test must be Pillai, Wilks, Hotelling-Lawley or Roy, not '{other}'"), kind: ErrKind::Runtime }),
+    };
+    let f = |k: &str| inst.fields.get(k).and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(f64::NAN);
+    let (n, k) = (f("n"), f("k.groups"));
+    let na = f64::NAN;
+    // column-major 2 x 6
+    let data = vec![k - 1.0, n - k, f(stat), na, f(&format!("f.{key}")), na,
+                    f(&format!("df1.{key}")), na, f(&format!("df2.{key}")), na, f(&format!("p.{key}")), na];
+    let term = match inst.fields.get("term") { Some(RVal::Character(v, _)) => v.first().cloned().flatten(), _ => None }
+        .unwrap_or_else(|| Arc::from("group"));
+    let label = if test == "Hotelling" { "Hotelling-Lawley" } else { test };
+    let mut m = Matrix::new(data, 2, 6);
+    m.col_names = Some(["Df", label, "approx F", "num Df", "den Df", "Pr(>F)"].iter().map(|s| Arc::from(*s)).collect());
+    m.row_names = Some(vec![term, Arc::from("Residuals")]);
+    Ok(RVal::Matrix(m))
 }
 
 /// R's `summary.default` of numbers: Min., 1st Qu., Median, Mean, 3rd Qu.,
