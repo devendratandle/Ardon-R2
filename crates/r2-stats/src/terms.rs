@@ -40,13 +40,44 @@ fn variable_columns(name: &str, v: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>)
     model_matrix_expand(name, v)
 }
 
+/// A factor (or character) column: coded by contrasts or by indicators.
+fn is_factor(v: &RVal) -> bool { matches!(v, RVal::Factor(_) | RVal::Character(..)) }
+
+/// Every level's indicator column, `{name}{level}` (no reference level).
+fn indicator_columns(name: &str, v: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err> {
+    let f = match v {
+        RVal::Factor(f) => f.clone(),
+        RVal::Character(..) => {
+            let (labels, levels) = r2_types::factor_labels(v).unwrap_or_default();
+            r2_types::Factor::with_levels(&labels, levels, false)
+        }
+        other => return variable_columns(name, other),
+    };
+    let cols = (0..f.levels.len()).map(|li| f.codes.iter().map(|c| match c {
+        Some(c) if *c as usize == li => 1.0, Some(_) => 0.0, None => f64::NAN }).collect()).collect();
+    let names = f.levels.iter().map(|l| format!("{name}{l}")).collect();
+    Ok((cols, names))
+}
+
+/// A term's key: its variables' names, sorted.
+fn key(names: &[&str]) -> Vec<String> { let mut k: Vec<String> = names.iter().map(|s| s.to_string()).collect(); k.sort(); k }
+
 /// An interaction's columns: products over its variables, the first
-/// variable varying fastest, named `a2:b3`.
-fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)]) -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err> {
+/// varying fastest, named `a2:b3`. A factor is coded by contrasts when the
+/// term without it is in the model (or, for the last factor, when there is
+/// an intercept), else by indicators: R's marginality rule, which gives
+/// `subject:B` 12 columns in `Error(subject/B)` where contrasts alone give 10.
+fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)], keys: &[Vec<String>], intercept: bool)
+    -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err>
+{
+    let vars: Vec<(&str, &RVal)> = parts.iter().filter(|(n, _)| n.as_deref() != Some("~interaction"))
+        .map(|(n, v)| (n.as_deref().unwrap_or("x"), v)).collect();
     let mut cols: Vec<Vec<f64>> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for (n, v) in parts.iter().filter(|(n, _)| n.as_deref() != Some("~interaction")) {
-        let (vc, vn) = variable_columns(n.as_deref().unwrap_or("x"), v)?;
+    for (i, (n, v)) in vars.iter().enumerate() {
+        let others: Vec<&str> = vars.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (m, _))| *m).collect();
+        let margin_present = if others.is_empty() { intercept } else { keys.contains(&key(&others)) };
+        let (vc, vn) = if is_factor(v) && !margin_present { indicator_columns(n, v)? } else { variable_columns(n, v)? };
         if cols.is_empty() { cols = vc; names = vn; continue; }
         let (mut nc, mut nn) = (Vec::new(), Vec::new());
         for (b, bn) in vc.iter().zip(&vn) {
@@ -71,18 +102,39 @@ pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
     };
     match rhs {
         RVal::List(items, _) => {
-            for (i, (name, val)) in items.iter().enumerate() {
+            // First pass: the intercept and every term's variables, for the
+            // marginality rule.
+            let mut keys: Vec<Vec<String>> = Vec::new();
+            for (name, val) in items {
                 if name.as_deref() == Some("~intercept") { d.intercept = !matches!(val, RVal::Logical(v, _) if v.first() == Some(&Some(false))); continue; }
+                if name.as_deref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
+                match val {
+                    RVal::List(inner, _) if inner.first().and_then(|x| x.0.as_deref()) == Some("~interaction") => {
+                        let vs: Vec<&str> = inner.iter().skip(1).filter_map(|(n, _)| n.as_deref()).collect();
+                        keys.push(key(&vs));
+                    }
+                    _ => keys.push(vec![name.as_deref().unwrap_or("").to_string()]),
+                }
+            }
+            let mut factor_seen = false;
+            for (i, (name, val)) in items.iter().enumerate() {
                 if name.as_deref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
                 let term = name.as_deref().map(str::to_string).unwrap_or(format!("x{}", i + 1));
                 let cols = match val {
                     RVal::List(inner, _) if inner.first().and_then(|x| x.0.as_deref()) == Some("~interaction") =>
-                        interaction_columns(inner)?,
-                    RVal::List(inner, _) if !inner.is_empty() => {
-                        let n = inner[0].0.as_deref().map(str::to_string).unwrap_or(term.clone());
-                        variable_columns(&n, &inner[0].1)?
+                        interaction_columns(inner, &keys, d.intercept)?,
+                    other => {
+                        let (n, v) = match other {
+                            RVal::List(inner, _) if !inner.is_empty() =>
+                                (inner[0].0.as_deref().map(str::to_string).unwrap_or(term.clone()), &inner[0].1),
+                            v => (term.clone(), v),
+                        };
+                        // Without an intercept R codes the first factor by
+                        // indicators (all its levels).
+                        let full = is_factor(v) && !d.intercept && !factor_seen;
+                        if is_factor(v) { factor_seen = true; }
+                        if full { indicator_columns(&n, v)? } else { variable_columns(&n, v)? }
                     }
-                    v => variable_columns(&term, v)?,
                 };
                 add(&mut d, term, cols);
             }

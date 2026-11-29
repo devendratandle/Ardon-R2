@@ -10,7 +10,7 @@ use crate::formula::fmt_expr;
 /// `-`, or a 0/1 that switches the intercept.
 fn needs_terms(e: &Expr) -> bool {
     match e {
-        Expr::Binary { op: BinOp::Mul | BinOp::Colon | BinOp::Pow | BinOp::Sub, .. } => true,
+        Expr::Binary { op: BinOp::Mul | BinOp::Colon | BinOp::Pow | BinOp::Sub | BinOp::Div, .. } => true,
         Expr::Binary { op: BinOp::Add, lhs, rhs } => needs_terms(lhs) || needs_terms(rhs),
         Expr::Unary { op: UnOp::Neg, .. } => true,
         Expr::NumLit(v) => *v == 0.0 || *v == 1.0,
@@ -81,6 +81,14 @@ fn spec(e: &Expr) -> Spec {
             let ab = cross_terms(&a, &b);
             Spec { terms: union_terms(union_terms(a, b), ab), intercept: None }
         }
+        // Nesting: a/b is a + a:b, b crossed with every variable of a (%in%).
+        Expr::Binary { op: BinOp::Div, lhs, rhs } => {
+            let a = spec(lhs).terms;
+            let mut all: Term = Vec::new();
+            for t in &a { for v in t { if !all.iter().any(|w| fmt_expr(w) == fmt_expr(v)) { all.push(v.clone()); } } }
+            let nested = cross_terms(&[all], &spec(rhs).terms);
+            Spec { terms: union_terms(a, nested), intercept: None }
+        }
         Expr::Binary { op: BinOp::Colon, lhs, rhs } =>
             Spec { terms: cross_terms(&spec(lhs).terms, &spec(rhs).terms), intercept: None },
         Expr::Binary { op: BinOp::Pow, lhs, rhs } => {
@@ -111,7 +119,7 @@ impl Engine {
     /// A right side with interactions, as R's model frame sees it: one
     /// entry per term, ordered by degree; an interaction `a:b` is an entry
     /// whose value lists `~interaction` and then each variable's column.
-    fn resolve_model_terms(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
+    pub(crate) fn resolve_model_terms(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
         let s = spec(expr);
         let mut terms = s.terms;
         terms.sort_by_key(|t| t.len()); // stable: R orders terms by degree

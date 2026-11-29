@@ -635,6 +635,12 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some(RVal::DataFrame(_)) = &data {
         let items: Vec<(Option<Arc<str>>, RVal)> = match &first { RVal::List(v, _) => v.clone(), _ => vec![] };
         if items.iter().any(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~error")) {
+            // Several error terms (`subject/B`) or several treatment terms: R's
+            // multi-stratum fit. One term in each: the exact one-way RM path.
+            let count = |k: &str| items.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| match v {
+                RVal::List(t, _) => t.iter().filter(|(n, _)| n.as_deref().map(|s| !s.starts_with('~')).unwrap_or(true)).count(),
+                RVal::Null => 0, _ => 1 }).unwrap_or(0);
+            if count("~error_terms") > 1 || count("~rhs") > 1 { return crate::strata::aov_strata(&items, a); }
             return aov_repeated_measures(&items, a);
         }
     }

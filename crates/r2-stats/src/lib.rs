@@ -57,6 +57,7 @@ pub mod rng;
 pub mod mt;
 pub mod sample;
 pub mod terms;
+pub mod strata;
 pub mod multivariate;
 pub mod mixed;
 pub mod time;

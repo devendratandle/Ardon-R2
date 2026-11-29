@@ -42,14 +42,14 @@ pub(crate) fn unwrap_nested_error(stratum: Expr) -> Expr {
 pub(crate) fn split_error_term(rhs: &Expr) -> (Expr, Option<Expr>) {
     match rhs {
         // Degenerate: the entire RHS is Error(...). Fixed part
-        // becomes NullLit. Nested `Error(subject/treatment)`
-        // collapses to `Error(subject)` for the one-way RM case.
+        // becomes NullLit. The raw stratum is returned: the caller keeps
+        // both its outer term (one-way RM) and its full expansion (strata).
         Expr::Call { func, args } if is_error_call(func) => {
             let raw = args
                 .first()
                 .map(|a| a.value.clone())
                 .unwrap_or(Expr::NullLit);
-            let stratum = unwrap_nested_error(raw);
+            let stratum = raw;
             (Expr::NullLit, Some(stratum))
         }
         // Compound: walk both sides of `+` recursively, combine.

@@ -91,6 +91,14 @@ impl Engine {
                 items.get(i.wrapping_sub(1)).map(|(_, v)| v.clone())
                     .ok_or_else(|| R2Err { msg: "subscript out of bounds".into(), kind: ErrKind::Runtime })
             }
+            // `fit[["coefficients"]]`: a model object's component by name,
+            // as `fit$coefficients` (R's fitted models are lists).
+            RVal::TypeInstance(inst) if matches!(idx, RVal::Character(..)) => {
+                let RVal::Character(cv, _) = idx else { unreachable!() };
+                let name = cv.first().cloned().flatten().unwrap_or_else(|| Arc::from(""));
+                inst.fields.get(name.as_ref()).cloned().ok_or_else(|| R2Err {
+                    msg: format!("subscript out of bounds: '{name}'"), kind: ErrKind::Runtime })
+            }
             RVal::DataFrame(df) => {
                 if let RVal::Character(cv, _) = idx {
                     if let Some(Some(name)) = cv.first() {

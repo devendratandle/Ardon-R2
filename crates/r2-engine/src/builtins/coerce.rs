@@ -1108,6 +1108,20 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                     soutln!("\nConfusion Matrix Summary:");
                     if let Some(acc) = inst.fields.get("accuracy") { soutln!("Accuracy: {}", acc); }
                 }
+                "aovlist" => {
+                    // One table per stratum, in order (summary.aovlist).
+                    let order: Vec<String> = match inst.fields.get("strata") {
+                        Some(RVal::Character(v, _)) => v.iter().flatten().map(|s| s.to_string()).collect(),
+                        _ => Vec::new(),
+                    };
+                    for name in order {
+                        let Some(RVal::List(outer, _)) = inst.fields.get(name.as_str()) else { continue };
+                        let Some((_, RVal::List(tab, _))) = outer.first() else { continue };
+                        let t: Vec<(Arc<str>, RVal)> = tab.iter().filter_map(|(k, v)| k.clone().map(|k| (k, v.clone()))).collect();
+                        soutln!("\n{}", name);
+                        r2_stats::terms::print_table(&t, 4);
+                    }
+                }
                 "aov" | "anova" if inst.fields.contains_key("Df") => {
                     // A sequential table (multi-term aov, anova(lm)): R's layout.
                     let t: Vec<(Arc<str>, RVal)> = ["Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)", "row.names"].iter()

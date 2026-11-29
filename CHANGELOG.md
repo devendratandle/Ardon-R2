@@ -11,6 +11,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Split-plot and multi-stratum ANOVA — 2026-11-29
+
+- **`aov(y ~ W * B + Error(subject/B))` gives R's multi-stratum tables**:
+  one per stratum (`Error: subject`, `Error: subject:B`, `Error: Within`),
+  each term tested in the stratum where it varies. R2 used to collapse
+  `Error(subject/B)` to `Error(subject)`. Checked against R 4.5.3 on a
+  split-plot and on a two-factor within-subject design with four strata
+  (`tests/differential/cases/split_plot.R`).
+- **Nesting `a/b` in formulas** (`a + a:b`).
+- **Interaction columns follow R's marginality rule**: a factor in an
+  interaction is coded by indicators when the term without it is absent
+  (`y ~ f1:f2` alone, `subject:B` inside `Error(subject/B)`), as
+  `model.matrix` does; without an intercept the first factor gets all its
+  levels.
+- **`fit[["name"]]`** reads a model object's component, as `fit$name`.
+
 ### One model matrix for every model function — 2026-11-29
 
 - **`lm`, `glm` and `lmer` build their design from one shared model matrix**

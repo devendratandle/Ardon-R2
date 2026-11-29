@@ -222,8 +222,14 @@ impl Engine {
             (Some(Arc::from("~class")), rstr("formula")),
         ];
         if let Some(stratum_expr) = error_stratum_expr {
-            let stratum_val = self.resolve_formula_term(&stratum_expr, df, env)?;
+            // `~error`: the outer stratum (one-way repeated measures).
+            // `~error_terms`: Error()'s full expansion, `subject/B` being
+            // `subject + subject:B`, for the multi-stratum (split-plot) fit.
+            let outer = crate::formula::unwrap_nested_error(stratum_expr.clone());
+            let stratum_val = self.resolve_formula_term(&outer, df, env)?;
             formula_items.push((Some(Arc::from("~error")), stratum_val));
+            let terms_val = self.resolve_model_terms(&stratum_expr, df, env)?;
+            formula_items.push((Some(Arc::from("~error_terms")), terms_val));
         }
         for group_expr in &random_grouping_exprs {
             let group_val = self.resolve_formula_term(group_expr, df, env)?;

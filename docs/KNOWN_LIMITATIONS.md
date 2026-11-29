@@ -29,8 +29,6 @@ to be worse than documented and was fixed here rather than scheduled.
 | Mixed-effects models — `lmer` exists but rejects the `(1\|group)` random-effect term | Medium | **v0.5.0** |
 | Addon package system (load R2-script packages; optional-domain feature flags) | Medium — ecosystem | **v0.5.0** |
 | `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
-| Split-plot ANOVA: `Error(subject/within)` collapses to the outer stratum | Medium | **v0.5.0** |
-| An interaction of factors whose main effects are absent (`y ~ f1:f2`, no `f1`) uses the product of treatment contrasts; R then codes the factor with full indicators, a different (larger) model. With the main effects in the formula (`f1 * f2`, the usual case) the model and every ANOVA row are R's | Low — rare formula | **v0.5.0** |
 | `hist(breaks = "Scott" / "FD" / a function)` is not supported (Sturges, a number of cells or a vector of breaks are); `hist(x, plot = FALSE)` typed at the console does not print the object (assign it); `freq =` / `right =` / `include.lowest =` are not read | Low | **next release** |
 | `quantile()` drops NAs silently (R errors unless `na.rm = TRUE`) and its result is unnamed (R: `"30%"`) | Low | **next release** |
 | Parquet corpora must be converted first (`r2-arrow/parquet_io.rs` is unwired from training) | Low — memmap path now ships | **v0.5.0** |
@@ -124,9 +122,6 @@ to be worse than documented and was fixed here rather than scheduled.
 
 - **Non-central distributions** (`ncp != 0` in the chi-squared, t, F and beta
   functions) are not implemented and say so with an error.
-- **Split-plot ANOVA.** `aov(y ~ x + Error(subject/within))` collapses to
-  the outer (whole-plot) stratum — the one-way repeated-measures case is
-  exact, but a full multi-stratum split-plot decomposition is not done. v0.5.0.
 - **Mixed-effects models are stubbed, not working.** `lmer` is registered
   as a builtin, but a formula carrying the standard random-effect term is
   rejected: `lmer(y ~ x + (1|g))` errors with "formula must include at
