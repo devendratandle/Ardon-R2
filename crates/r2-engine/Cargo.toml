@@ -14,6 +14,7 @@ r2-ir = { path = "../r2-ir" }
 r2-jit = { path = "../r2-jit" }
 r2-oracle = { path = "../r2-oracle" }
 r2-arrow = { path = "../r2-arrow", features = ["parquet"] }
+r2-numerics = { path = "../r2-numerics" }
 r2-kernel = { path = "../r2-kernel" }
 r2-gpu = { path = "../r2-gpu" }
 r2-stats = { path = "../r2-stats" }

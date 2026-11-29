@@ -763,19 +763,6 @@ pub(crate) fn eval_fn1(e: &mut Engine, f: &RVal, x: f64, env: &EnvRef) -> f64 {
     e.call_fn(f, &[EvalArg { name: None, value: rnum(x) }], env)
         .ok().and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(f64::NAN)
 }
-pub(crate) fn bi_uniroot(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let f = gv(a,0);
-    let (mut lo, mut hi) = interval_bounds(e, a);
-    let mut flo = eval_fn1(e, &f, lo, env);
-    for _ in 0..200 {
-        let m = 0.5 * (lo + hi);
-        let fm = eval_fn1(e, &f, m, env);
-        if flo * fm <= 0.0 { hi = m; } else { lo = m; flo = fm; }
-    }
-    let root = 0.5 * (lo + hi);
-    let froot = eval_fn1(e, &f, root, env);
-    Ok(RVal::list(vec![(Some(Arc::from("root")), rnum(root)), (Some(Arc::from("f.root")), rnum(froot))]))
-}
 pub(crate) fn bi_integrate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let f = gv(a,0);
     let (lo, hi) = interval_bounds(e, a);
@@ -789,29 +776,6 @@ pub(crate) fn bi_integrate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
         s += w * fx;
     }
     Ok(RVal::list(vec![(Some(Arc::from("value")), rnum(s * h / 3.0))]))
-}
-pub(crate) fn bi_optimize(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let f = gv(a,0);
-    let (mut lo, mut hi) = interval_bounds(e, a);
-    let maximum = match gn(a,"maximum") {
-        Some(RVal::Logical(l, _)) => matches!(l.as_vec().first(), Some(Some(true))),
-        Some(other) => e.scalar_f64(&other).ok().flatten().map(|x| x != 0.0).unwrap_or(false),
-        None => false,
-    };
-    let gr = (5f64.sqrt() - 1.0) / 2.0;
-    let mut c = hi - gr * (hi - lo);
-    let mut d = lo + gr * (hi - lo);
-    let mut fc = eval_fn1(e, &f, c, env);
-    let mut fd = eval_fn1(e, &f, d, env);
-    for _ in 0..200 {
-        let c_better = if maximum { fc > fd } else { fc < fd };
-        if c_better { hi = d; d = c; fd = fc; c = hi - gr * (hi - lo); fc = eval_fn1(e, &f, c, env); }
-        else { lo = c; c = d; fc = fd; d = lo + gr * (hi - lo); fd = eval_fn1(e, &f, d, env); }
-    }
-    let xstar = 0.5 * (lo + hi);
-    let obj = eval_fn1(e, &f, xstar, env);
-    let key = if maximum { "maximum" } else { "minimum" };
-    Ok(RVal::list(vec![(Some(Arc::from(key)), rnum(xstar)), (Some(Arc::from("objective")), rnum(obj))]))
 }
 
 // ── Tier-3 string / I/O ────────────────────────────────────────────

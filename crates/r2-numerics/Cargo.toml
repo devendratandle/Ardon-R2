@@ -1,0 +1,8 @@
+[package]
+name = "r2-numerics"
+version = "0.1.1"
+edition = "2021"
+license = "AGPL-3.0"
+description = "Ardon-R2 layer-4 numerical algorithms (R's Applic.h): root finding, minimisation, integration, optimisation."
+
+[dependencies]

@@ -56,6 +56,7 @@ mod builtins;
 use builtins::core::*;
 use builtins::math_extra::*;
 use builtins::env_access::*;
+use builtins::numerics::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
 use builtins::ml_data::*;

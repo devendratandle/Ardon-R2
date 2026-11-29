@@ -129,6 +129,36 @@ These have been agreed; do not relitigate without updating this section.
     monolith makes every session token-expensive. Splitting it into per-domain
     crates (`r2-stats`, `r2-ml`, `r2-data`, `r2-graphics`) is now in the
     critical path before Phase F.3 storage migration.
+11. **Statistics is built from blocks, bottom-up, as R's C layers are**
+    (maintainer, 2026-11-29). Each mathematical routine is written once,
+    in-house (no external maths crates), and every function that needs it
+    calls it; a statistical routine is a composition of blocks, never a
+    private re-implementation. Layers, lowest first (R's headers named):
+    - L0 values: NA/NaN/Inf, constants (`Arith.h`) — `r2-types`.
+    - L1 elementary maths (`Rmath.h`): gamma family, log-space helpers
+      (`log1pmx`, `logspace_add`, `lgamma1p`, ...), Loader's binomial,
+      rounding, vector kernels — `r2-kernel` (`vmath`, `dd`, `scalar_math`).
+    - L1b distributions d/p/q/r and R's RNG — `r2-stats` (`dist`, `mt`).
+    - L2 utilities (`Utils.h`): sorting, partial sort, `findInterval`,
+      `pretty`.
+    - L3 linear algebra (BLAS/LINPACK/LAPACK) — `r2-linalg`.
+    - L4 numerical algorithms (`Applic.h`): QR least squares (`dqrls` and
+      its coef/qty/qy/residual/fitted helpers), root finding (Brent),
+      one-dimensional minimisation (Brent), adaptive integration
+      (QUADPACK), `optim`'s methods, numerical Hessian — `r2-numerics`.
+    - L5 iteration: one recycling loop over 1-5 arguments
+      (`Itermacros.h`), as macros where that keeps call sites short.
+    - L6 objects and printing: argument matching, NA policy, model objects
+      with a class vector, print/summary methods apart from computation.
+    - L7 the stats routines: compositions of L0-L6 (`lm` = model frame +
+      model matrix + QR least squares + printer).
+
+    **How a block lands:** (1) the block, with unit tests against the true
+    value where one exists (double-double reference, as `vmath_ref.rs`) and
+    edge cases (as `vmath_edge.rs`); (2) a differential case against R; (3)
+    the routines that re-implemented it move onto it one at a time, each
+    behind the differential suite, so R2 keeps working through the
+    restructure; (4) the old copy is deleted in the same commit.
 
 ---
 

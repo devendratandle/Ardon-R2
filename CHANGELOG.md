@@ -11,6 +11,24 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building blocks: Brent root finding and minimisation — 2026-11-29
+
+- **New block crate `r2-numerics`** (layer 4 of the block architecture,
+  `docs/ARCHITECTURE.md` decision 11): Brent's `zeroin` and `fmin`, written
+  once for every routine that needs a root or a minimum.
+- **Fixed: `uniroot(f, c(0, 2))` searched the wrong interval.** It read the
+  interval as its lower bound and defaulted the upper one to 1, so
+  `uniroot(function(x) x^3 - 2, c(0, 2))` returned 1. `uniroot` now runs
+  Brent's method as R does (R's signature, `tol`, `maxiter`, `...` passed to
+  `f`, `$iter` and `$estim.prec`), and its results are R's to the last digit.
+- **`optimize` runs Brent's method** (golden section plus parabolic steps)
+  instead of plain golden section, with `...` passed to `f`; results match R.
+- **New argument-matching block** (layer 6): R's exact, partial and
+  positional matching with `...`, first used by `uniroot` and `optimize`.
+- **New:** `conditionMessage(e)` in `tryCatch` handlers; `l[c("a", "b")]`
+  selects list (and model) elements by name.
+- Checked against R 4.5.3 in `tests/differential/cases/numerics_brent.R`.
+
 ### Split-plot and multi-stratum ANOVA — 2026-11-29
 
 - **`aov(y ~ W * B + Error(subject/B))` gives R's multi-stratum tables**:

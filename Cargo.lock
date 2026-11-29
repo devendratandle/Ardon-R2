@@ -3189,6 +3189,7 @@ dependencies = [
  "r2-linalg",
  "r2-memory",
  "r2-ml",
+ "r2-numerics",
  "r2-oracle",
  "r2-parser",
  "r2-pkg",
@@ -3304,6 +3305,10 @@ dependencies = [
  "r2-types",
  "rayon",
 ]
+
+[[package]]
+name = "r2-numerics"
+version = "0.1.1"
 
 [[package]]
 name = "r2-oracle"

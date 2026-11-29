@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 538 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 539 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -18,6 +18,7 @@ t(x)               Matrix transpose
 exists(name)       TRUE if a variable of that name is defined
 get(name)          The value of the variable called name (envir = to look elsewhere)
 assign(name, v)    Set the variable called name to v (envir = to set elsewhere)
+conditionMessage(e) The message of a condition caught by tryCatch
 ls()               Names of objects in the current environment
 rm(x)              Remove objects from the environment
 stop(msg)          Raise an error (caught by tryCatch)
@@ -134,9 +135,9 @@ suppressMessages(expr)  Evaluate expr with message() silenced
 crossprod(x,y)  t(x) %*% y without forming the transpose (y defaults to x)
 outer(x,y,FUN)  Outer product matrix; FUN defaults to "*", any binary function works
 tensor(data,shape=)  n-dimensional array constructor
-uniroot(f,lower,upper)   Find a root of f by bisection (→ $root)
+uniroot(f,interval,...)  Root of f by Brent's method, as R (→ $root, $f.root, $iter, $estim.prec)
 integrate(f,lower,upper) Numerical integral of f (Simpson) (→ $value)
-optimize(f,lower,upper)  Golden-section minimize/maximize (→ $minimum)
+optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's method, as R (→ $minimum, $objective)
 ```
 
 ## Statistics (91)

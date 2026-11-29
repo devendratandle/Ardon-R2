@@ -34,6 +34,21 @@ impl Engine {
                     }
                     return Ok(RVal::Numeric(out.into(), Attrs::default()));
                 }
+                // `l[c("a", "b")]` on a list (or a model's components): the
+                // named elements, as a list; an absent name gives NULL, as R.
+                if let (RVal::List(..) | RVal::TypeInstance(_), RVal::Character(names, _)) = (obj, i) {
+                    let pick = |n: &str| -> RVal { match obj {
+                        RVal::List(items, _) => items.iter().find(|(k, _)| k.as_deref() == Some(n)).map(|(_, v)| v.clone()),
+                        RVal::TypeInstance(t) => t.fields.get(n).cloned(),
+                        _ => None,
+                    }.unwrap_or(RVal::Null) };
+                    return Ok(RVal::list(names.iter().map(|n| {
+                        let n = n.clone().unwrap_or_else(|| Arc::from("NA"));
+                        let v = pick(&n);
+                        let found = !matches!(v, RVal::Null);
+                        (if found { Some(n) } else { None }, v) // R names an absent element NA
+                    }).collect()));
+                }
                 // Single-bracket on a data.frame selects COLUMNS (by name,
                 // position, or logical mask) and returns a data.frame — R's
                 // `df[cols]` semantics, distinct from `df[[col]]`.

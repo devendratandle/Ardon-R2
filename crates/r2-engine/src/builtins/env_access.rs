@@ -43,3 +43,14 @@ pub(crate) fn bi_assign(_: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<R
     envir(a, env).set(Arc::from(name.as_str()), value.clone());
     Ok(value)
 }
+
+/// `conditionMessage(e)` in a tryCatch handler. R2 passes the handler the
+/// message itself; a condition list with `$message` works too.
+pub(crate) fn bi_condition_message(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    match a.first().map(|x| &x.value) {
+        Some(RVal::Character(v, _)) => Ok(RVal::Character(v.first().cloned().into_iter().collect(), Default::default())),
+        Some(RVal::List(items, _)) => items.iter().find(|(n, _)| n.as_deref() == Some("message")).map(|(_, v)| v.clone())
+            .ok_or_else(|| R2Err { msg: "conditionMessage: no message in this condition".into(), kind: ErrKind::Runtime }),
+        _ => Err(R2Err { msg: "conditionMessage: not a condition".into(), kind: ErrKind::Runtime }),
+    }
+}

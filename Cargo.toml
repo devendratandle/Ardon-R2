@@ -12,6 +12,7 @@ members = [
     "crates/r2-parser",
     "crates/r2-memory",
     "crates/r2-linalg",
+    "crates/r2-numerics",
     "crates/r2-engine",
     "crates/r2-base",
     "crates/r2-stats",
