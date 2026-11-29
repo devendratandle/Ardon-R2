@@ -68,60 +68,19 @@ fn labels_from(v: &RVal) -> Result<Vec<String>, R2Err> {
 /// Build the (n × p) row-major fixed-effect design matrix from the
 /// formula's `~rhs` value, prepending an intercept column.
 fn design_matrix(rhs: &RVal, n: usize) -> Result<(Vec<f64>, usize, Vec<String>), R2Err> {
-    let mut cols: Vec<Vec<f64>> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-
-    // Always include an intercept column.
-    cols.push(vec![1.0; n]);
-    names.push("(Intercept)".into());
-
-    match rhs {
-        RVal::Null => {}
-        RVal::List(items, _) => {
-            for (cname, cval) in items {
-                if cname.as_ref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
-                let (col_name, col_data) = match cval {
-                    RVal::List(inner, _) if !inner.is_empty() => {
-                        let n0 = inner[0].0.as_ref().map(|s| s.to_string())
-                            .unwrap_or_else(|| cname.as_ref().map(|s| s.to_string())
-                                .unwrap_or_else(|| format!("x{}", cols.len())));
-                        (n0, inner[0].1.clone())
-                    }
-                    _ => {
-                        let n0 = cname.as_ref().map(|s| s.to_string())
-                            .unwrap_or_else(|| format!("x{}", cols.len()));
-                        (n0, cval.clone())
-                    }
-                };
-                let vals: Vec<f64> = col_data.as_reals()?.into_iter()
-                    .map(|x| x.unwrap_or(f64::NAN)).collect();
-                if vals.len() != n {
-                    return Err(R2Err {
-                        msg: format!("lmer: predictor '{}' has length {} but response has {}", col_name, vals.len(), n),
-                        kind: ErrKind::Runtime,
-                    });
-                }
-                cols.push(vals);
-                names.push(col_name);
-            }
+    // The shared model matrix (terms.rs): factors by treatment contrasts
+    // (this used to take a factor's codes as numbers), interactions, `- 1`.
+    let (pred, mut names, intercept) = crate::terms::model_columns(rhs)?;
+    let mut cols: Vec<Vec<f64>> = Vec::with_capacity(pred.len() + 1);
+    if intercept { cols.push(vec![1.0; n]); }
+    for (j, c) in pred.into_iter().enumerate() {
+        if c.len() != n {
+            let name = names.get(j + intercept as usize).cloned().unwrap_or_default();
+            return Err(R2Err { msg: format!("lmer: predictor '{name}' has length {} but response has {n}", c.len()), kind: ErrKind::Runtime });
         }
-        RVal::Matrix(m) => {
-            for c in 0..m.ncol {
-                let vals: Vec<f64> = (0..m.nrow).map(|r| m.get(r, c)).collect();
-                cols.push(vals);
-                let name = m.col_names.as_ref().and_then(|cn| cn.get(c))
-                    .map(|s| s.to_string()).unwrap_or_else(|| format!("x{}", cols.len() - 1));
-                names.push(name);
-            }
-        }
-        _ => {
-            let vals: Vec<f64> = rhs.as_reals()?.into_iter()
-                .map(|x| x.unwrap_or(f64::NAN)).collect();
-            cols.push(vals);
-            names.push("x1".into());
-        }
+        cols.push(c);
     }
-
+    names.truncate(cols.len());
     let p = cols.len();
     let mut data = vec![0.0; n * p];
     for j in 0..p {

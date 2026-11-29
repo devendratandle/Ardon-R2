@@ -25,6 +25,8 @@ pub struct Design {
     /// For each column, the index of its term in `terms` (0-based).
     pub assign: Vec<usize>,
     pub terms: Vec<String>,
+    /// False for `y ~ x - 1` or `y ~ 0 + x`.
+    pub intercept: bool,
 }
 
 /// The columns of one variable: a matrix's columns, or its expansion.
@@ -61,7 +63,7 @@ fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)]) -> Result<(Vec<Vec<f6
 
 /// The design of a formula's right side (without the intercept column).
 pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
-    let mut d = Design { cols: Vec::new(), names: Vec::new(), assign: Vec::new(), terms: Vec::new() };
+    let mut d = Design { cols: Vec::new(), names: Vec::new(), assign: Vec::new(), terms: Vec::new(), intercept: true };
     let add = |d: &mut Design, term: String, (cols, names): (Vec<Vec<f64>>, Vec<String>)| {
         let t = d.terms.len();
         d.terms.push(term);
@@ -70,6 +72,7 @@ pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
     match rhs {
         RVal::List(items, _) => {
             for (i, (name, val)) in items.iter().enumerate() {
+                if name.as_deref() == Some("~intercept") { d.intercept = !matches!(val, RVal::Logical(v, _) if v.first() == Some(&Some(false))); continue; }
                 if name.as_deref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
                 let term = name.as_deref().map(str::to_string).unwrap_or(format!("x{}", i + 1));
                 let cols = match val {
@@ -98,14 +101,14 @@ pub struct Sequential {
 }
 
 /// Type I sums of squares of `y` on [1, cols], terms in order.
-pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usize) -> Sequential {
+pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usize, intercept: bool) -> Sequential {
     let n = y.len();
     let mut qy = y.to_vec();
     let mut reflections: Vec<(usize, Vec<f64>)> = Vec::new(); // (start row, v)
     let mut term_df = vec![0usize; nterms];
     let mut term_ss = vec![0.0; nterms];
     let ones = vec![1.0; n];
-    let all: Vec<(&[f64], Option<usize>)> = std::iter::once((ones.as_slice(), None))
+    let all: Vec<(&[f64], Option<usize>)> = std::iter::once((ones.as_slice(), None)).filter(|_| intercept)
         .chain(cols.iter().zip(assign).map(|(c, &t)| (c.as_slice(), Some(t)))).collect();
     let mut rank = 0;
     for (col, term) in all {
@@ -206,10 +209,27 @@ pub fn formula_frame(a: &[EvalArg]) -> Result<Option<(String, Vec<f64>, Design)>
 pub fn aov_multi(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (_, y, d) = formula_frame(a)?.ok_or_else(|| R2Err {
         msg: "aov: needs a formula and data".into(), kind: r2_types::ErrKind::Runtime })?;
-    let s = sequential_ss(&y, &d.cols, &d.assign, d.terms.len());
+    let s = sequential_ss(&y, &d.cols, &d.assign, d.terms.len(), d.intercept);
     let t = table(&d.terms, &s);
     print_table(&t, 4);
     let mut fields: std::collections::HashMap<Arc<str>, RVal> = t.into_iter().collect();
     if let Some(c) = a.iter().find(|x| x.name.as_deref() == Some("_call")) { fields.insert(Arc::from("call"), c.value.clone()); }
     Ok(RVal::TypeInstance(r2_types::TypeInstance { type_name: Arc::from("aov"), fields }))
+}
+
+/// The model matrix's columns for any right side, as every model function
+/// takes them: the predictor columns (no intercept column), their names
+/// with `(Intercept)` first when the model has one, and whether it does.
+pub fn model_columns(rhs: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>, bool), R2Err> {
+    let d = match rhs {
+        RVal::List(..) | RVal::Null => design(rhs)?,
+        v => {
+            let (cols, names) = variable_columns("x1", v)?;
+            Design { assign: vec![0; cols.len()], cols, names, terms: vec!["x1".into()], intercept: true }
+        }
+    };
+    let mut names = Vec::with_capacity(d.names.len() + 1);
+    if d.intercept { names.push("(Intercept)".to_string()); }
+    names.extend(d.names);
+    Ok((d.cols, names, d.intercept))
 }

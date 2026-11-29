@@ -193,38 +193,12 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
             other => other.clone(),
         };
         let y_raw = lhs.as_reals()?;
-
-        let mut predictor_cols: Vec<Vec<f64>> = Vec::new();
-        let mut names: Vec<String> = vec!["(Intercept)".into()];
-        match &rhs_raw {
-            RVal::List(..) => {
-                // Every term, interactions included, through the shared design
-                // (terms.rs): treatment contrasts, model.matrix column order.
-                let d = crate::terms::design(&rhs_raw)?;
-                predictor_cols.extend(d.cols);
-                names.extend(d.names);
-            }
-            RVal::Matrix(mat) => {
-                for c in 0..mat.ncol {
-                    let vals: Vec<f64> = (0..mat.nrow).map(|r| mat.get(r, c)).collect();
-                    predictor_cols.push(vals);
-                    let cname = mat.col_names.as_ref().and_then(|cn| cn.get(c))
-                        .map(|s| s.to_string()).unwrap_or(format!("x{}", c + 1));
-                    names.push(cname);
-                }
-            }
-            _ => {
-                // Phase S.1 — factor/character expansion on bare RHS too.
-                let (cols, col_names) = model_matrix_expand("x1", &rhs_raw)?;
-                for c in cols { predictor_cols.push(c); }
-                for n in col_names { names.push(n); }
-            }
-        }
-
+        // The shared model matrix (terms.rs): interactions, `- 1`, contrasts.
+        let (predictor_cols, names, intercept) = crate::terms::model_columns(&rhs_raw)?;
         let (y, predictor_cols) = complete_cases(&y_raw, &predictor_cols)?;
         let n = y.len();
-        let p = predictor_cols.len() + 1;
-        let mut x_data = vec![1.0f64; n];
+        let p = predictor_cols.len() + intercept as usize;
+        let mut x_data = if intercept { vec![1.0f64; n] } else { Vec::with_capacity(n * p) };
         for col in &predictor_cols { x_data.extend(col); }
         (y, Matrix::new(x_data, n, p), names)
     } else {
@@ -283,9 +257,15 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let ss_res: f64 = residuals.iter().map(|r| r * r).sum();
     // Total SS via the shared centred-moment primitive (same numerics as
     // sd/var/cor everywhere else).
-    let (_, _, ss_tot) = crate::moments::centred1_dense(&y_vec);
-    let r_squared = if ss_tot > 0.0 { 1.0 - ss_res / ss_tot } else { 0.0 };
-    let adj_r2 = if n > p { 1.0 - (1.0 - r_squared) * (n - 1) as f64 / (n - p) as f64 } else { 0.0 };
+    let (_, _, ss_centred) = crate::moments::centred1_dense(&y_vec);
+    // Without an intercept R measures fit against 0, not the mean: the total
+    // is sum(y^2) and the model df is p (summary.lm, df.int = 0).
+    let has_int = col_names.first().map(|s| s == "(Intercept)").unwrap_or(false);
+    let ss_tot = if has_int { ss_centred } else { y_vec.iter().map(|v| v * v).sum() };
+    let df_int = has_int as usize;
+    // R: an intercept-only model has R² = adj R² = 0 by definition.
+    let r_squared = if p == df_int || ss_tot <= 0.0 { 0.0 } else { 1.0 - ss_res / ss_tot };
+    let adj_r2 = if n > p && p > df_int { 1.0 - (1.0 - r_squared) * (n - df_int) as f64 / (n - p) as f64 } else { 0.0 };
     let rse = if n > p { (ss_res / (n - p) as f64).sqrt() } else { 0.0 };
 
     // (XᵀX)⁻¹ = R⁻¹R⁻ᵀ — R's chol2inv(qr.R). Only the fallback path
@@ -313,8 +293,8 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
     let ss_reg = ss_tot - ss_res;
-    let f_stat = if p > 1 && n > p && ss_res > 0.0 {
-        (ss_reg / (p - 1) as f64) / (ss_res / (n - p) as f64)
+    let f_stat = if p > df_int && n > p && ss_res > 0.0 {
+        (ss_reg / (p - df_int) as f64) / (ss_res / (n - p) as f64)
     } else { 0.0 };
 
     // Back to one entry per design column: NA where a column was aliased.
@@ -344,7 +324,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some(call_str) = gn(a, "_call") { fields.insert(Arc::from("call"), call_str); }
     // The sequential (Type I) table anova() prints, from the same terms.
     if let Some((yname, yk, d)) = crate::terms::formula_frame(a)? {
-        let s = crate::terms::sequential_ss(&yk, &d.cols, &d.assign, d.terms.len());
+        let s = crate::terms::sequential_ss(&yk, &d.cols, &d.assign, d.terms.len(), d.intercept);
         let mut t = crate::terms::table(&d.terms, &s);
         t.push((Arc::from("response"), RVal::Character(vec![Some(Arc::from(yname.as_str()))], Attrs::default())));
         fields.insert(Arc::from(".anova"), RVal::list(t.into_iter().map(|(k, v)| (Some(k), v)).collect()));
@@ -380,34 +360,12 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let lhs = match &lhs_raw { RVal::List(items, _) if !items.is_empty() => items[0].1.clone(), other => other.clone() };
     let y_raw = lhs.as_reals()?;
 
-    let mut predictor_cols: Vec<Vec<f64>> = Vec::new();
-    let mut col_names: Vec<String> = vec!["(Intercept)".into()];
-    match &rhs_raw {
-        RVal::List(cols, _) => {
-            for (col_name, col_val) in cols {
-                if col_name.as_ref().map(|s| s.starts_with("~")).unwrap_or(false) { continue; }
-                let (actual_name, actual_data) = match col_val {
-                    RVal::List(inner, _) if !inner.is_empty() => {
-                        (inner[0].0.as_ref().map(|s| s.to_string()).unwrap_or(format!("x{}", predictor_cols.len() + 1)), inner[0].1.clone())
-                    }
-                    _ => (col_name.as_ref().map(|s| s.to_string()).unwrap_or(format!("x{}", predictor_cols.len() + 1)), col_val.clone()),
-                };
-                // Phase S.1 — same factor/character expansion as lm().
-                let (cols, names) = model_matrix_expand(&actual_name, &actual_data)?;
-                for c in cols { predictor_cols.push(c); }
-                for n in names { col_names.push(n); }
-            }
-        }
-        _ => {
-            let (cols, names) = model_matrix_expand("x1", &rhs_raw)?;
-            for c in cols { predictor_cols.push(c); }
-            for n in names { col_names.push(n); }
-        }
-    }
+    // The shared model matrix (terms.rs): interactions, `- 1`, contrasts.
+    let (predictor_cols, col_names, intercept) = crate::terms::model_columns(&rhs_raw)?;
     let (y, predictor_cols) = complete_cases(&y_raw, &predictor_cols)?;
     let n = y.len();
-    let p = predictor_cols.len() + 1;
-    let mut x_data = vec![1.0f64; n];
+    let p = predictor_cols.len() + intercept as usize;
+    let mut x_data = if intercept { vec![1.0f64; n] } else { Vec::with_capacity(n * p) };
     for col in &predictor_cols { x_data.extend(col); }
     let x_mat = Matrix::new(x_data, n, p);
 
@@ -561,52 +519,53 @@ fn log_factorial_sum(y: &[f64]) -> f64 {
 /// IRLS for logistic regression. Returns `(beta, n_iterations)` so
 /// `summary(glm)` can report "Fisher Scoring iterations" like R does.
 fn irls_binomial(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize), R2Err> {
+    irls_r(x_mat, y, n, p, true)
+}
+
+fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize), R2Err> {
+    irls_r(x_mat, y, n, p, false)
+}
+
+/// R's glm.fit for the canonical binomial (logit) and Poisson (log) links:
+/// start at R's `initialize` (mu = (y + 1/2)/2 for binomial, y + 0.1 for
+/// Poisson), iterate the working response z = eta + (y - mu)/mu' with
+/// weights mu'^2/V(mu), and stop as R does, when
+/// |dev - dev_old| / (|dev| + 0.1) < 1e-8 (at most 25 iterations), so the
+/// estimates are R's to its own stopping point.
+fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Result<(Vec<f64>, usize), R2Err> {
+    // R's logit link: eta clamped to +-30 in mu and mu' (C_logit_linkinv).
+    let linkinv = |e: f64| if binomial {
+        let t = e.clamp(-30.0, 30.0).exp();
+        (t / (1.0 + t)).clamp(f64::EPSILON, 1.0 - f64::EPSILON)
+    } else { e.exp().max(f64::EPSILON) };
+    let mu_eta = |e: f64| if binomial {
+        let t = e.abs().min(30.0);
+        let ex = (-t).exp();
+        (ex / ((1.0 + ex) * (1.0 + ex))).max(f64::EPSILON)
+    } else { e.exp().max(f64::EPSILON) };
+    let variance = |m: f64| if binomial { m * (1.0 - m) } else { m };
+    let ylogy = |a: f64, b: f64| if a > 0.0 { a * (a / b).ln() } else { 0.0 };
+    let dev = |mu: &[f64]| -> f64 { y.iter().zip(mu).map(|(&yi, &m)| if binomial {
+        2.0 * (ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m))
+    } else { 2.0 * (ylogy(yi, m) - (yi - m)) }).sum() };
+    let mut mu: Vec<f64> = y.iter().map(|&yi| if binomial { (yi + 0.5) / 2.0 } else { yi + 0.1 }).collect();
+    let mut eta: Vec<f64> = mu.iter().map(|&m| if binomial { (m / (1.0 - m)).ln() } else { m.ln() }).collect();
+    let mut dev_old = dev(&mu);
     let mut beta = vec![0.0; p];
     let mut iter_used = 0;
     for it in 1..=25 {
         iter_used = it;
-        let mut mu: Vec<f64> = vec![0.0; n];
-        for i in 0..n {
-            let eta: f64 = (0..p).map(|j| x_mat.get(i, j) * beta[j]).sum();
-            mu[i] = (1.0 / (1.0 + (-eta).exp())).max(1e-10).min(1.0 - 1e-10);
-        }
-        let mut w = vec![0.0; n];
-        let mut z = vec![0.0; n];
-        for i in 0..n {
-            w[i] = mu[i] * (1.0 - mu[i]);
-            let eta: f64 = (0..p).map(|j| x_mat.get(i, j) * beta[j]).sum();
-            z[i] = eta + (y[i] - mu[i]) / w[i];
-        }
-        let new_beta = solve_wls(x_mat, &w, &z, n, p)?;
-        let converged = beta.iter().zip(new_beta.iter()).all(|(a, b)| (a - b).abs() < 1e-8);
-        beta = new_beta;
-        if converged { break; }
+        let d: Vec<f64> = eta.iter().map(|&e| mu_eta(e)).collect();
+        let z: Vec<f64> = (0..n).map(|i| eta[i] + (y[i] - mu[i]) / d[i]).collect();
+        let w: Vec<f64> = (0..n).map(|i| d[i] * d[i] / variance(mu[i])).collect();
+        beta = solve_wls(x_mat, &w, &z, n, p)?;
+        for (i, e) in eta.iter_mut().enumerate() { *e = (0..p).map(|j| x_mat.get(i, j) * beta[j]).sum(); }
+        for i in 0..n { mu[i] = linkinv(eta[i]); }
+        let dv = dev(&mu);
+        if (dv - dev_old).abs() / (dv.abs() + 0.1) < 1e-8 { break; }
+        dev_old = dv;
     }
     Ok((beta, iter_used))
-}
-
-fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize), R2Err> {
-    // Start where R's `poisson()$initialize` does, mu = y + 0.1, not at
-    // beta = 0. From beta = 0 every mu is 1, the first working response
-    // `eta + (y - mu)/mu` is ~y, and with counts in the hundreds that
-    // step overflowed: deviance 9.3e50 on data R fits to 0.23.
-    let mut eta: Vec<f64> = y.iter().map(|&yi| (yi + 0.1).ln()).collect();
-    let mut beta: Option<Vec<f64>> = None;
-    let mut iter_used = 0;
-    for it in 1..=25 {
-        iter_used = it;
-        let mu: Vec<f64> = eta.iter().map(|e| e.exp().max(1e-10)).collect();
-        let z: Vec<f64> = (0..n).map(|i| eta[i] + (y[i] - mu[i]) / mu[i]).collect();
-        let new_beta = solve_wls(x_mat, &mu, &z, n, p)?;
-        let converged = beta.as_ref()
-            .is_some_and(|b| b.iter().zip(new_beta.iter()).all(|(a, c)| (a - c).abs() < 1e-8));
-        for (i, e) in eta.iter_mut().enumerate() {
-            *e = (0..p).map(|j| x_mat.get(i, j) * new_beta[j]).sum();
-        }
-        beta = Some(new_beta);
-        if converged { break; }
-    }
-    Ok((beta.expect("at least one IRLS step"), iter_used))
 }
 
 /// One IRLS step: min ‖W^{1/2}(z − Xβ)‖₂ by Householder QR of W^{1/2}X —

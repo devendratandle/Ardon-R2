@@ -6,16 +6,21 @@ use r2_types::*;
 use crate::Engine;
 use crate::formula::fmt_expr;
 
-/// Whether a formula's right side uses `*`, `:` or `^` structurally.
-fn has_interaction(e: &Expr) -> bool {
+/// Whether a formula's right side needs R's term algebra: `*`, `:`, `^`,
+/// `-`, or a 0/1 that switches the intercept.
+fn needs_terms(e: &Expr) -> bool {
     match e {
-        Expr::Binary { op: BinOp::Mul | BinOp::Colon | BinOp::Pow, .. } => true,
-        Expr::Binary { op: BinOp::Add, lhs, rhs } => has_interaction(lhs) || has_interaction(rhs),
-        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 =>
-            has_interaction(&args[0].value),
+        Expr::Binary { op: BinOp::Mul | BinOp::Colon | BinOp::Pow | BinOp::Sub, .. } => true,
+        Expr::Binary { op: BinOp::Add, lhs, rhs } => needs_terms(lhs) || needs_terms(rhs),
+        Expr::Unary { op: UnOp::Neg, .. } => true,
+        Expr::NumLit(v) => *v == 0.0 || *v == 1.0,
+        Expr::IntLit(v) => *v == 0 || *v == 1,
+        Expr::Call { func, args } if is_paren(func) && args.len() == 1 => needs_terms(&args[0].value),
         _ => false,
     }
 }
+
+fn is_paren(f: &Expr) -> bool { matches!(f, Expr::Symbol(s) if s.as_ref() == "(") }
 
 /// A term: its variables, in order of first appearance.
 type Term = Vec<Expr>;
@@ -39,28 +44,55 @@ fn cross_terms(a: &[Term], b: &[Term]) -> Vec<Term> {
     out
 }
 
-/// R's terms for `+`, `*`, `:` and `^` (terms.formula): `a*b` is
-/// `a + b + a:b`, `(a + b)^2` every product up to degree 2.
-fn formula_terms(e: &Expr) -> Vec<Term> {
+/// R's terms.formula: the terms, and the intercept if the formula sets it
+/// (`+ 0`, `- 1` remove it; `+ 1` keeps it; `None` = the default, kept).
+struct Spec { terms: Vec<Term>, intercept: Option<bool> }
+
+fn intercept_literal(e: &Expr) -> Option<bool> {
     match e {
-        Expr::Binary { op: BinOp::Add, lhs, rhs } => union_terms(formula_terms(lhs), formula_terms(rhs)),
+        Expr::NumLit(v) if *v == 0.0 || *v == 1.0 => Some(*v == 1.0),
+        Expr::IntLit(v) if *v == 0 || *v == 1 => Some(*v == 1),
+        _ => None,
+    }
+}
+
+/// `a*b` is `a + b + a:b`; `(a + b)^2` every product up to degree 2;
+/// `a - b` drops b's terms; `0`, `-1` drop the intercept.
+fn spec(e: &Expr) -> Spec {
+    if let Some(i) = intercept_literal(e) { return Spec { terms: vec![], intercept: Some(i) }; }
+    match e {
+        Expr::Binary { op: BinOp::Add, lhs, rhs } => {
+            let (a, b) = (spec(lhs), spec(rhs));
+            Spec { terms: union_terms(a.terms, b.terms), intercept: b.intercept.or(a.intercept) }
+        }
+        Expr::Binary { op: BinOp::Sub, lhs, rhs } => {
+            let (a, b) = (spec(lhs), spec(rhs));
+            let drop: Vec<Vec<String>> = b.terms.iter().map(term_key).collect();
+            let terms = a.terms.into_iter().filter(|t| !drop.contains(&term_key(t))).collect();
+            // `- 1` removes the intercept, `- 0` puts it back.
+            Spec { terms, intercept: b.intercept.map(|i| !i).or(a.intercept) }
+        }
+        Expr::Unary { op: UnOp::Neg, expr } => {
+            let b = spec(expr);
+            Spec { terms: vec![], intercept: b.intercept.map(|i| !i) }
+        }
         Expr::Binary { op: BinOp::Mul, lhs, rhs } => {
-            let (a, b) = (formula_terms(lhs), formula_terms(rhs));
+            let (a, b) = (spec(lhs).terms, spec(rhs).terms);
             let ab = cross_terms(&a, &b);
-            union_terms(union_terms(a, b), ab)
+            Spec { terms: union_terms(union_terms(a, b), ab), intercept: None }
         }
-        Expr::Binary { op: BinOp::Colon, lhs, rhs } => cross_terms(&formula_terms(lhs), &formula_terms(rhs)),
+        Expr::Binary { op: BinOp::Colon, lhs, rhs } =>
+            Spec { terms: cross_terms(&spec(lhs).terms, &spec(rhs).terms), intercept: None },
         Expr::Binary { op: BinOp::Pow, lhs, rhs } => {
-            let k = match rhs.as_ref() { Expr::NumLit(v) => *v as usize, Expr::IntLit(v) => *v as usize, _ => 1 };
-            let base = formula_terms(lhs);
+            let k = match rhs.as_ref() { Expr::NumLit(v) => *v as usize, Expr::IntLit(v) => *v as usize, _ => 1 }.max(1);
+            let base = spec(lhs).terms;
             let mut acc = base.clone();
-            for _ in 1..k.max(1) { let c = cross_terms(&acc, &base); acc = union_terms(acc, c); }
-            acc.retain(|t| t.len() <= k.max(1));
-            acc
+            for _ in 1..k { let c = cross_terms(&acc, &base); acc = union_terms(acc, c); }
+            acc.retain(|t| t.len() <= k);
+            Spec { terms: acc, intercept: None }
         }
-        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 =>
-            formula_terms(&args[0].value),
-        other => vec![vec![other.clone()]],
+        Expr::Call { func, args } if is_paren(func) && args.len() == 1 => spec(&args[0].value),
+        other => Spec { terms: vec![vec![other.clone()]], intercept: None },
     }
 }
 
@@ -79,8 +111,9 @@ impl Engine {
     /// A right side with interactions, as R's model frame sees it: one
     /// entry per term, ordered by degree; an interaction `a:b` is an entry
     /// whose value lists `~interaction` and then each variable's column.
-    fn resolve_interaction_terms(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
-        let mut terms = formula_terms(expr);
+    fn resolve_model_terms(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
+        let s = spec(expr);
+        let mut terms = s.terms;
         terms.sort_by_key(|t| t.len()); // stable: R orders terms by degree
         let mut items = Vec::new();
         for t in &terms {
@@ -97,11 +130,15 @@ impl Engine {
             }
             items.push((Some(Arc::from(names.join(":").as_str())), RVal::list(comps)));
         }
+        // `+ 0` / `- 1`: the model has no intercept column.
+        if s.intercept == Some(false) {
+            items.push((Some(Arc::from("~intercept")), RVal::Logical(vec![Some(false)].into(), Attrs::default())));
+        }
         Ok(RVal::list(items))
     }
 
     pub(crate) fn resolve_formula_term(&mut self, expr: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
-        if has_interaction(expr) { return self.resolve_interaction_terms(expr, df, env); }
+        if needs_terms(expr) { return self.resolve_model_terms(expr, df, env); }
         match expr {
             Expr::Symbol(name) => {
                 // Look up as column name first — preserve the name! A

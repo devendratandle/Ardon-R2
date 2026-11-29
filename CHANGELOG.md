@@ -11,6 +11,25 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### One model matrix for every model function — 2026-11-29
+
+- **`lm`, `glm` and `lmer` build their design from one shared model matrix**
+  (`r2-stats/src/terms.rs`), as R's `terms` / `model.frame` /
+  `model.matrix`: a formula feature now works in all of them at once.
+- **Fixed: `y ~ wt + hp - 1` silently fitted one arithmetic column**
+  (`wt + hp - 1`) with an intercept; `0 + x` and `-1 + x` stopped with an
+  error; `y ~ 1` failed. Term removal (`- x`) and the intercept switches now
+  follow R, and a model without an intercept reports R's uncentred R² and
+  F (`summary.lm` with `df.int = 0`); an intercept-only model has R² = 0.
+- **Fixed: `glm(y ~ a * b)` stopped with an error** (it kept its own column
+  loop without interactions).
+- **`glm` follows R's `glm.fit`** for the binomial and Poisson families:
+  R's starting values and its deviance stopping rule, so coefficients agree
+  with R to 10 digits, not 7.
+- **`lmer` codes factors by treatment contrasts**; it used to take a factor's
+  codes as numbers.
+- Checked against R 4.5.3 in `tests/differential/cases/formula_terms.R`.
+
 ### MANOVA matches R; built-in datasets fixed — 2026-11-29
 
 - **`manova()` now gives R's numbers**: all four statistics with their
