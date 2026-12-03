@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 539 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 543 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -512,7 +512,7 @@ Supported `par()` parameters: `mfrow`, `mfcol`, `mar`, `oma`, `cex`,
 `cex.axis`, `cex.lab`, `cex.main`, `col`, `bg`, `fg`, `lty`, `lwd`,
 `pch`, `las`, `new`. Defaults match CRAN R 4.5.x.
 
-## Model Functions (11)
+## Model Functions (15)
 ```
 lmer(y ~ x + (1|g), data=)   Random-intercept mixed model by profiled REML
 plssem(model, data=, seed=) / csem(model, data=)   PLS path model (PLS-SEM, cSEM defaults) with bootstrap
@@ -522,6 +522,10 @@ residuals(model)        Residuals
 fitted(model)           Fitted values
 coef(model)             Coefficients
 deviance(model)         Residual deviance (lm/glm)
+logLik(model)           Log-likelihood of an lm/glm, with its df (R's logLik)
+AIC(model, k=2)         Akaike information criterion: -2 logLik + k df
+BIC(model)              Bayesian information criterion: -2 logLik + log(n) df
+nobs(model)             Number of observations used in the fit
 summary(model)          Model summary (auto-dispatch)
 plot(model)             Model diagnostic plot (auto-dispatch)
 ```

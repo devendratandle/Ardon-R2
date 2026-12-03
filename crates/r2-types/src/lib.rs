@@ -531,6 +531,13 @@ impl fmt::Display for RVal {
                     let strs: Vec<String> = v[..3].iter().map(|x| x.map_or("NA".into(), |n| format!("{:.3}", n))).collect();
                     if let Some(r) = write_named(f, &shown, &strs) { return r; }
                 }
+                // logLik(fit): print.logLik's one line.
+                if attrs.class.as_deref() == Some("logLik") {
+                    let vals: Vec<String> = format_reals(v, print_digits(), 0).into_iter().map(|s| s.trim().to_string()).collect();
+                    let df = match attrs.custom.get("df") { Some(RVal::Numeric(d, _)) => d.first().copied().flatten(), _ => None };
+                    let df = df.map_or("NA".to_string(), |d| format!("{}", d));
+                    return write!(f, "'log Lik.' {} (df={})", vals.join(", "), df);
+                }
                 // summary(x): 4 significant digits (R: digits - 3), the NA
                 // count as a whole number.
                 if attrs.class.as_deref() == Some("summaryDefault") && attrs.names.is_some() {

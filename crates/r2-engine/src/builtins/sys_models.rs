@@ -549,6 +549,60 @@ pub(crate) fn bi_deviance(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
     }
 }
 
+/// R's `logLik` of an lm or glm: (value, df, nobs).
+/// lm: 0.5 (-N (log 2pi + 1 - log N + log RSS)), df = rank + 1 (sigma).
+/// glm: p - aic/2 with p = rank, + 1 for gaussian (the dispersion).
+fn loglik_parts(v: &RVal) -> Result<(f64, f64, f64), R2Err> {
+    let RVal::TypeInstance(inst) = v else { return err!(Runtime, "logLik() needs an lm or glm object") };
+    let num = |k: &str| inst.fields.get(k).and_then(|x| x.scalar_f64().ok().flatten());
+    let res: Vec<f64> = match inst.fields.get("residuals") {
+        Some(r) => r.as_reals()?.into_iter().flatten().collect(),
+        None => return err!(Runtime, "logLik(): the fit carries no residuals"),
+    };
+    let n = res.len() as f64;
+    let rank = num("rank").ok_or(R2Err { msg: "logLik(): the fit carries no rank".into(), kind: ErrKind::Runtime })?;
+    match inst.type_name.as_ref() {
+        "lm" => {
+            let rss: f64 = res.iter().map(|r| r * r).sum();
+            Ok((0.5 * (-n * ((2.0 * std::f64::consts::PI).ln() + 1.0 - n.ln() + rss.ln())), rank + 1.0, n))
+        }
+        "glm" => {
+            let aic = num("aic").ok_or(R2Err { msg: "logLik(): the fit carries no aic".into(), kind: ErrKind::Runtime })?;
+            let gaussian = matches!(inst.fields.get("family"), Some(RVal::Character(f, _)) if f.first().and_then(|s| s.as_deref()) == Some("gaussian"));
+            let p = rank + gaussian as i32 as f64;
+            Ok((p - aic / 2.0, p, n))
+        }
+        _ => err!(Runtime, "logLik() needs an lm or glm object"),
+    }
+}
+
+pub(crate) fn bi_loglik(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let (ll, df, n) = loglik_parts(&gv(a, 0))?;
+    let mut attrs = Attrs { class: Some(Arc::from("logLik")), ..Default::default() };
+    attrs.custom.insert(Arc::from("df"), rnum(df));
+    attrs.custom.insert(Arc::from("nobs"), rnum(n));
+    Ok(RVal::Numeric(vec![Some(ll)].into(), attrs))
+}
+
+/// `AIC(fit, k = 2)`: -2 logLik + k df.
+pub(crate) fn bi_aic(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let (ll, df, _) = loglik_parts(&gv(a, 0))?;
+    let k = gn(a, "k").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(2.0);
+    Ok(rnum(-2.0 * ll + k * df))
+}
+
+/// `BIC(fit)`: -2 logLik + log(nobs) df.
+pub(crate) fn bi_bic(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let (ll, df, n) = loglik_parts(&gv(a, 0))?;
+    Ok(rnum(-2.0 * ll + n.ln() * df))
+}
+
+/// `nobs(fit)`: the number of observations used.
+pub(crate) fn bi_nobs(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let (_, _, n) = loglik_parts(&gv(a, 0))?;
+    Ok(RVal::Integer(vec![Some(n as i32)].into(), Default::default()))
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // boxplot() — SVG box-and-whisker plot
 // ═══════════════════════════════════════════════════════════════════════
@@ -768,7 +822,16 @@ pub(crate) fn bi_exists(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 // glm() — Generalized Linear Model (logistic regression via IRLS)
 // ═══════════════════════════════════════════════════════════════════════
 
-pub(crate) fn bi_glm(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::models::bi_glm(a) }
+pub(crate) fn bi_glm(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let mut fit = r2_stats::models::bi_glm(a)?;
+    // glm.fit's warnings travel on the fit; they belong on the warning list.
+    if let RVal::TypeInstance(inst) = &mut fit {
+        if let Some(RVal::Character(w, _)) = inst.fields.remove(".warnings") {
+            for m in w.into_iter().flatten() { e.warnings.push(format!("Warning: {m}")); }
+        }
+    }
+    Ok(fit)
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // confint() — confidence intervals for model coefficients

@@ -11,6 +11,24 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### glm matches R at separation; logLik, AIC, BIC, nobs — 2026-12-03
+
+- **Fixed: logistic `glm` on separated or near-separated data** differed from
+  R in the third digit (-84.50 vs R's -84.58). R2 clamped the linear predictor
+  at ±30 and mu to [eps, 1 - eps]; R's `logit_linkinv` and `logit_mu_eta`
+  switch to DBL_EPSILON past ±30 and clamp nothing. They are now R's exactly,
+  and the fitted values use the same link.
+- **Fixed: binomial and Poisson deviance clamped mu at 1e-10**, which made
+  a separated fit's deviance 4x R's. It is R's `dev.resids` now.
+- **New: `logLik`, `AIC`, `BIC`, `nobs`** for `lm` and `glm`, with R's
+  definitions (`logLik` prints `'log Lik.' -2.472313 (df=3)`), and
+  `deviance(lm)` (the residual sum of squares).
+- `glm` gives R's warnings: `algorithm did not converge`, `fitted
+  probabilities numerically 0 or 1 occurred`, `fitted rates numerically 0
+  occurred`; the fit carries `$converged` and `$rank`.
+- Checked against R 4.5.3 in `tests/differential/cases/glm_accuracy.R`
+  (ordinary, near-separated and separated logistic, Poisson, gaussian, lm).
+
 ### Building block: QUADPACK integration — 2026-12-03
 
 - **`integrate()` is R's**: QUADPACK `dqags` (21-point Gauss–Kronrod) on a

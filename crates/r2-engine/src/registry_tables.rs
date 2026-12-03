@@ -146,7 +146,7 @@ pub(crate) fn stats_table() -> Vec<(&'static str, BuiltinFn)> {
         // hypothesis tests
         ("t.test",bi_t_test),("chisq.test",bi_chisq_test),("hotelling.test",bi_hotelling_test),("manova",bi_manova),("lmer",bi_lmer),
         // model accessors
-        ("predict",bi_predict),("residuals",bi_residuals),("fitted",bi_fitted),("coef",bi_coef),("deviance",bi_deviance),
+        ("predict",bi_predict),("residuals",bi_residuals),("fitted",bi_fitted),("coef",bi_coef),("deviance",bi_deviance),("logLik",bi_loglik),("AIC",bi_aic),("BIC",bi_bic),("nobs",bi_nobs),
         ("glm",bi_glm),("confint",bi_confint),("binomial",bi_binomial),("gaussian",bi_gaussian),("poisson",bi_poisson),("subset",bi_subset),("transform",bi_transform),
         // ML functions
         ("qr",bi_qr),("is.qr",bi_is_qr),("qr.Q",bi_qr_q),("qr.R",bi_qr_r),("qr.X",bi_qr_x),("qr.coef",bi_qr_coef),("qr.qy",bi_qr_qy),("qr.qty",bi_qr_qty),("qr.resid",bi_qr_resid),("qr.fitted",bi_qr_fitted),("qr.solve",bi_qr_solve),

@@ -250,6 +250,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut fields = HashMap::new();
     fields.insert(Arc::from("coefficients"), coef_val);
     fields.insert(Arc::from("residuals"), rnums(&residuals));
+    fields.insert(Arc::from("deviance"), rnum(ss_res)); // deviance.lm = RSS
     fields.insert(Arc::from("fitted.values"), rnums(&fitted));
     fields.insert(Arc::from("r.squared"), rnum(r_squared));
     fields.insert(Arc::from("adj.r.squared"), rnum(adj_r2));
@@ -308,10 +309,10 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for col in &predictor_cols { x_data.extend(col); }
     let x_mat = Matrix::new(x_data, n, p);
 
-    let (coeffs, iter_count) = match family.as_str() {
+    let (coeffs, iter_count, converged) = match family.as_str() {
         "gaussian" => {
             let beta = solve_wls(&x_mat, &vec![1.0; n], &y, n, p)?;
-            (beta, 1usize)
+            (beta, 1usize, true)
         }
         "binomial" => irls_binomial(&x_mat, &y, n, p)?,
         "poisson"  => irls_poisson(&x_mat, &y, n, p)?,
@@ -325,8 +326,9 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for i in 0..n {
         let eta: f64 = (0..p).map(|j| x_mat.get(i, j) * coeffs[j]).sum();
         fitted[i] = match family.as_str() {
-            "binomial" => 1.0 / (1.0 + (-eta).exp()),
-            "poisson"  => eta.exp(),
+            // The same inverse links the iteration used (R's mu).
+            "binomial" => glm_linkinv(true, eta),
+            "poisson"  => glm_linkinv(false, eta),
             _ => eta,
         };
     }
@@ -419,6 +421,20 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from("z.values"), na(&z_values));
     fields.insert(Arc::from("p.values"), na(&p_values));
     fields.insert(Arc::from("df.residual"), rint((n - rank) as i32));
+    fields.insert(Arc::from("rank"), rint(rank as i32));
+    fields.insert(Arc::from("converged"), RVal::Logical(vec![Some(converged)].into(), Attrs::default()));
+    // glm.fit's warnings, in R's order; the engine moves them to its
+    // warning list (r2-stats has no channel of its own).
+    let eps10 = 10.0 * f64::EPSILON;
+    let mut warns: Vec<Option<Arc<str>>> = Vec::new();
+    if !converged { warns.push(Some(Arc::from("glm.fit: algorithm did not converge"))); }
+    if family == "binomial" && fitted.iter().any(|&m| m > 1.0 - eps10 || m < eps10) {
+        warns.push(Some(Arc::from("glm.fit: fitted probabilities numerically 0 or 1 occurred")));
+    }
+    if family == "poisson" && fitted.iter().any(|&m| m < eps10) {
+        warns.push(Some(Arc::from("glm.fit: fitted rates numerically 0 occurred")));
+    }
+    if !warns.is_empty() { fields.insert(Arc::from(".warnings"), RVal::Character(warns, Attrs::default())); }
     fields.insert(Arc::from("df.null"), rint((n - 1) as i32));
     fields.insert(Arc::from("family"), rstr(&family));
     fields.insert(Arc::from("df"), rint((n - rank) as i32));
@@ -431,12 +447,14 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// deviance (with `fitted` = mean(y) constant).
 fn family_deviance(family: &str, y: &[f64], fitted: &[f64], resid: &[f64]) -> f64 {
     match family {
-        "binomial" => -2.0 * y.iter().zip(fitted.iter()).map(|(yi, pi)| {
-            let pi = pi.max(1e-10).min(1.0 - 1e-10);
-            yi * pi.ln() + (1.0 - yi) * (1.0 - pi).ln()
+        // R's binomial()$dev.resids: 2 [y log(y/mu) + (1-y) log((1-y)/(1-mu))],
+        // y log y = 0 at y = 0, and no clamp on mu (one cost 4x at separation).
+        "binomial" => 2.0 * y.iter().zip(fitted.iter()).map(|(&yi, &m)| {
+            let ylogy = |a: f64, b: f64| if a != 0.0 { a * (a / b).ln() } else { 0.0 };
+            ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m)
         }).sum::<f64>(),
         "poisson" => 2.0 * y.iter().zip(fitted.iter()).map(|(yi, mi)| {
-            if *yi > 0.0 { yi * (yi / mi.max(1e-10)).ln() - (yi - mi) } else { *mi }
+            if *yi > 0.0 { yi * (yi / mi).ln() - (yi - mi) } else { *mi }
         }).sum::<f64>(),
         _ => resid.iter().map(|r| r * r).sum(),
     }
@@ -461,12 +479,31 @@ fn log_factorial_sum(y: &[f64]) -> f64 {
 
 /// IRLS for logistic regression. Returns `(beta, n_iterations)` so
 /// `summary(glm)` can report "Fisher Scoring iterations" like R does.
-fn irls_binomial(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize), R2Err> {
+fn irls_binomial(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize, bool), R2Err> {
     irls_r(x_mat, y, n, p, true)
 }
 
-fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize), R2Err> {
+fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f64>, usize, bool), R2Err> {
     irls_r(x_mat, y, n, p, false)
+}
+
+/// R's `C_logit_linkinv` (family.c): exp(eta) is replaced by DBL_EPSILON
+/// below -30 and 1/DBL_EPSILON above 30, then x/(1+x). Nothing else clamps.
+fn logit_linkinv(eta: f64) -> f64 {
+    let t = if eta < -30.0 { f64::EPSILON } else if eta > 30.0 { 1.0 / f64::EPSILON } else { eta.exp() };
+    t / (1.0 + t)
+}
+
+/// R's `C_logit_mu_eta`: DBL_EPSILON outside [-30, 30].
+fn logit_mu_eta(eta: f64) -> f64 {
+    if !(-30.0..=30.0).contains(&eta) { return f64::EPSILON; }
+    let opexp = 1.0 + eta.exp();
+    eta.exp() / (opexp * opexp)
+}
+
+/// The inverse link: logit for binomial, log for poisson (pmax(exp, eps)).
+fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
+    if binomial { logit_linkinv(eta) } else { eta.exp().max(f64::EPSILON) }
 }
 
 /// R's glm.fit for the canonical binomial (logit) and Poisson (log) links:
@@ -475,17 +512,9 @@ fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f6
 /// weights mu'^2/V(mu), and stop as R does, when
 /// |dev - dev_old| / (|dev| + 0.1) < 1e-8 (at most 25 iterations), so the
 /// estimates are R's to its own stopping point.
-fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Result<(Vec<f64>, usize), R2Err> {
-    // R's logit link: eta clamped to +-30 in mu and mu' (C_logit_linkinv).
-    let linkinv = |e: f64| if binomial {
-        let t = e.clamp(-30.0, 30.0).exp();
-        (t / (1.0 + t)).clamp(f64::EPSILON, 1.0 - f64::EPSILON)
-    } else { e.exp().max(f64::EPSILON) };
-    let mu_eta = |e: f64| if binomial {
-        let t = e.abs().min(30.0);
-        let ex = (-t).exp();
-        (ex / ((1.0 + ex) * (1.0 + ex))).max(f64::EPSILON)
-    } else { e.exp().max(f64::EPSILON) };
+fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Result<(Vec<f64>, usize, bool), R2Err> {
+    let linkinv = |e: f64| glm_linkinv(binomial, e);
+    let mu_eta = |e: f64| if binomial { logit_mu_eta(e) } else { e.exp().max(f64::EPSILON) };
     let variance = |m: f64| if binomial { m * (1.0 - m) } else { m };
     let ylogy = |a: f64, b: f64| if a > 0.0 { a * (a / b).ln() } else { 0.0 };
     let dev = |mu: &[f64]| -> f64 { y.iter().zip(mu).map(|(&yi, &m)| if binomial {
@@ -496,6 +525,7 @@ fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Resu
     let mut dev_old = dev(&mu);
     let mut beta = vec![0.0; p];
     let mut iter_used = 0;
+    let mut converged = false;
     for it in 1..=25 {
         iter_used = it;
         let d: Vec<f64> = eta.iter().map(|&e| mu_eta(e)).collect();
@@ -505,10 +535,10 @@ fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Resu
         for (i, e) in eta.iter_mut().enumerate() { *e = (0..p).map(|j| x_mat.get(i, j) * beta[j]).sum(); }
         for i in 0..n { mu[i] = linkinv(eta[i]); }
         let dv = dev(&mu);
-        if (dv - dev_old).abs() / (dv.abs() + 0.1) < 1e-8 { break; }
+        if (dv - dev_old).abs() / (dv.abs() + 0.1) < 1e-8 { converged = true; break; }
         dev_old = dv;
     }
-    Ok((beta, iter_used))
+    Ok((beta, iter_used, converged))
 }
 
 /// glm.fit's tolerance for its QR: `min(1e-7, control$epsilon / 1000)`, with
