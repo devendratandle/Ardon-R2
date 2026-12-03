@@ -210,3 +210,95 @@ pub(crate) fn bi_optim_hess(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
     let h = r2_numerics::optim::optimhess(&mut prob, &par, &ctl)?;
     Ok(hessian_matrix(h, n, &names))
 }
+
+/// nlm's objective: f(x, ...) once per point, its value and (when the value
+/// carries one) its "gradient" attribute cached together, as R's nlm reads
+/// them from one call.
+struct NlmProblem<'a> {
+    e: &'a mut Engine,
+    f: RVal,
+    dots: Vec<EvalArg>,
+    env: &'a EnvRef,
+    last: Option<(Vec<f64>, f64, Option<Vec<f64>>)>,
+    has_grad: bool,
+}
+
+impl NlmProblem<'_> {
+    fn eval(&mut self, x: &[f64]) -> Result<(f64, Option<Vec<f64>>), R2Err> {
+        if let Some((lx, v, g)) = &self.last { if lx.as_slice() == x { return Ok((*v, g.clone())); } }
+        let mut args = vec![EvalArg { name: None, value: RVal::Numeric(x.iter().map(|&v| Some(v)).collect::<Vec<_>>().into(), Attrs::default()) }];
+        args.extend(self.dots.iter().filter(|d| d.name.as_deref() != Some("_call")).cloned());
+        let r = self.e.call_fn(&self.f, &args, self.env)?;
+        let grad = match &r {
+            RVal::Numeric(_, at) | RVal::Integer(_, at) => at.custom.get("gradient").map(reals).transpose()?,
+            _ => None,
+        };
+        let v = r.as_reals()?;
+        if v.len() != 1 { return Err(rt("invalid function value in 'nlm' optimizer")); }
+        let v = v[0].unwrap_or(f64::NAN);
+        if let Some(g) = &grad {
+            if g.len() != x.len() { return Err(rt("invalid function value in 'nlm' optimizer")); }
+            if g.iter().any(|z| !z.is_finite()) { return Err(rt("non-finite value supplied by 'nlm'")); }
+        }
+        self.last = Some((x.to_vec(), v, grad.clone()));
+        Ok((v, grad))
+    }
+}
+
+impl Problem for NlmProblem<'_> {
+    type Error = R2Err;
+    fn value(&mut self, x: &[f64]) -> Result<f64, R2Err> { Ok(self.eval(x)?.0) }
+    fn gradient(&mut self, x: &[f64]) -> Option<Result<Vec<f64>, R2Err>> {
+        if !self.has_grad { return None; }
+        Some(self.eval(x).map(|(_, g)| g.unwrap_or_default()))
+    }
+    fn error(&self, msg: String) -> R2Err { rt(msg) }
+}
+
+/// `nlm(f, p, ..., hessian, typsize, fscale, print.level, ndigit, gradtol,
+/// stepmax, steptol, iterlim, check.analyticals)` on the r2-numerics block.
+pub(crate) fn bi_nlm(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let m = match_args("nlm", a, &["f", "p", "...", "hessian", "typsize", "fscale", "print.level", "ndigit",
+        "gradtol", "stepmax", "steptol", "iterlim", "check.analyticals"])?;
+    let f = m.get("f").cloned().ok_or_else(|| rt("argument \"f\" is missing, with no default"))?;
+    let p = reals(m.get("p").ok_or_else(|| rt("argument \"p\" is missing, with no default"))?)?;
+    let n = p.len();
+    let num = |k: &str| -> Result<Option<f64>, R2Err> { m.get(k).map(|v| v.scalar_f64()).transpose().map(Option::flatten) };
+    let flag = |k: &str, d: bool| -> Result<bool, R2Err> { Ok(match m.get(k) {
+        Some(RVal::Logical(l, _)) => l.first().copied().flatten().unwrap_or(d),
+        Some(v) => v.scalar_f64()?.map(|x| x != 0.0).unwrap_or(d),
+        None => d,
+    }) };
+    let mut st = r2_numerics::nlm::Settings::new(&p);
+    if let Some(t) = m.get("typsize") {
+        let t = reals(t)?;
+        if t.len() != n { return Err(rt("'typsize' has the wrong length")); }
+        st.typsize = t;
+    }
+    // R's default stepmax uses p / typsize
+    let s: f64 = p.iter().zip(&st.typsize).map(|(a, b)| (a / b) * (a / b)).sum::<f64>().sqrt();
+    st.stepmax = num("stepmax")?.unwrap_or((1000.0 * s).max(1000.0));
+    if let Some(v) = num("fscale")? { st.fscale = v; }
+    if let Some(v) = num("ndigit")? { st.ndigit = v as i32; }
+    if let Some(v) = num("gradtol")? { st.gradtol = v; }
+    if let Some(v) = num("steptol")? { st.steptol = v; }
+    if let Some(v) = num("iterlim")? { st.iterlim = v.max(0.0) as usize; }
+    st.check = flag("check.analyticals", true)?;
+    let hessian = flag("hessian", false)?;
+    let dots = m.dots.clone();
+    let mut prob = NlmProblem { e, f, dots, env, last: None, has_grad: false };
+    // R looks at the value at p once to see whether it carries a gradient
+    prob.has_grad = prob.eval(&p)?.1.is_some();
+    let (r, warned) = r2_numerics::nlm::nlm(&mut prob, &p, &st, hessian)?;
+    if warned { prob.e.warnings.push("Warning: NA/Inf replaced by maximum positive value".into()); }
+    let plain = |v: &[f64]| RVal::Numeric(v.iter().map(|&x| Some(x)).collect::<Vec<_>>().into(), Attrs::default());
+    let mut items: Vec<(Option<Arc<str>>, RVal)> = vec![
+        (Some(Arc::from("minimum")), rnum(r.minimum)),
+        (Some(Arc::from("estimate")), plain(&r.estimate)),
+        (Some(Arc::from("gradient")), plain(&r.gradient)),
+    ];
+    if let Some(h) = r.hessian { items.push((Some(Arc::from("hessian")), RVal::Matrix(r2_types::Matrix::new(h, n, n)))); }
+    items.push((Some(Arc::from("code")), RVal::Integer(vec![Some(r.code)].into(), Attrs::default())));
+    items.push((Some(Arc::from("iterations")), RVal::Integer(vec![Some(r.iterations as i32)].into(), Attrs::default())));
+    Ok(RVal::list(items))
+}

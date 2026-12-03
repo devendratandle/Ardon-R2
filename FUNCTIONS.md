@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 545 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 548 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -72,7 +72,7 @@ missing(arg)        TRUE if the parameter was not supplied in the call
 switch(expr,...)    Select a branch by name or position
 with(data,expr)     Evaluate expr in data's column/element scope
 stopifnot(...)      Error unless all arguments are TRUE
-attr(x,which)       Get one attribute (names/class/dim/custom)
+attr(x,which)       Get one attribute (names/class/dim/custom); attr(x,which) <- value sets it
 attributes(x)       Get all attributes as a named list
 structure(x,...)    Return x with attributes set (class=, names=, dim=, …)
 inherits(x,what)    TRUE if `what` is in class(x)
@@ -93,7 +93,7 @@ match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received
 ```
 
-## Math (50)
+## Math (51)
 ```
 abs(x)      Absolute value          sqrt(x)     Square root
 round(x,n)  Round to n digits       log(x)      Natural log
@@ -140,6 +140,7 @@ integrate(f,lower,upper,...) Adaptive QUADPACK integral (dqags/dqagi, infinite l
 optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's method, as R (→ $minimum, $objective)
 optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, CG, L-BFGS-B (lower=, upper=), SANN, Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
 optimHess(par,fn,gr,...) Numerical Hessian as R's optimHess (central differences of the gradient)
+nlm(f,p,...)             Newton-type minimiser as R (UNCMIN line search, BFGS factor updates; gradient attr used) (→ $minimum, $estimate, $gradient, $code, $iterations)
 ```
 
 ## Statistics (91)

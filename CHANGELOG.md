@@ -11,6 +11,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: nlm; `attr<-` and `class<-` — 2026-12-03
+
+- **New: `nlm()`**, R's Dennis–Schnabel UNCMIN as R calls it (line search,
+  Cholesky factor with factored BFGS updates, forward differences switching
+  to central ones, R's stopping codes, `fdhess` for `hessian = TRUE`), ported
+  into `r2-numerics`. R's arguments (`typsize`, `fscale`, `ndigit`,
+  `gradtol`, `stepmax`, `steptol`, `iterlim`, `check.analyticals`, `...`);
+  an analytic gradient from the value's `"gradient"` attribute, checked as
+  R checks it ("probable coding error in analytic gradient"); NA/Inf values
+  replaced by the largest double with R's warning. Estimate, minimum,
+  gradient, code and iteration count equal R's on R's `?nlm` examples and
+  seven more fits (`tests/differential/cases/nlm.R`).
+- **New: `attr(x, which) <- value` and `class(x) <- value`** (NULL removes).
+  Both were missing, so the common R idiom of attaching a gradient or a class
+  failed with "could not find function".
+
 ### optim is complete: SANN — 2026-12-03
 
 - **New: `optim(method = "SANN")`**, R's `samin`: Gaussian Markov kernel or

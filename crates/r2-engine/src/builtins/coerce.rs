@@ -1161,3 +1161,32 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
     }
 }
 pub(crate) fn bi_search(e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { for p in e.registry.search_path() { soutln!("{}", p); } Ok(RVal::Null) }
+
+/// `attr(x, which) <- value`: set (or, with NULL, remove) one attribute.
+pub(crate) fn bi_attr_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let mut v = gv(a, 0);
+    let which = val_to_str(&gv(a, 1));
+    let val = gn(a, "value").unwrap_or(RVal::Null);
+    if matches!(val, RVal::Null) {
+        if let RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Character(_, at) | RVal::Logical(_, at) = &mut v {
+            match which.as_str() {
+                "names" => at.names = None,
+                "class" => at.class = None,
+                "dim" => at.dim = None,
+                other => { at.custom.remove(&Arc::from(other)); }
+            }
+        }
+        return Ok(v);
+    }
+    set_one_attr(&mut v, &which, &val);
+    Ok(v)
+}
+
+/// `class(x) <- value` on a vector (NULL removes the class). R2 keeps one
+/// class name per vector: the first of `value`.
+pub(crate) fn bi_class_set(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let mut args = vec![EvalArg { name: None, value: gv(a, 0) }, EvalArg { name: None, value: rstr("class") }];
+    let val = match gn(a, "value") { Some(RVal::Character(v, _)) => v.first().cloned().flatten().map(|s| rstr(&s)).unwrap_or(RVal::Null), Some(o) => o, None => RVal::Null };
+    args.push(EvalArg { name: Some(Arc::from("value")), value: val });
+    bi_attr_set(e, &args, env)
+}
