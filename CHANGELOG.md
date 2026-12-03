@@ -33,8 +33,7 @@ development; that number was never released.)
 - **Times** (1e6 rows, 1000 groups, R 4.5.3): aggregate (formula) 51 vs 287
   ms; aggregate(by=) 44 vs 208; by 42 vs 56; tapply on integers 37 vs 54,
   on numbers 35 vs 46, on a factor 38 vs 39; rowsum 9 vs 15; factor() of
-  integers 7 vs 15. Still slower: tapply on a character vector, 144 vs 53
-  ms, because character vectors are not yet copy-on-write.
+  integers 7 vs 15. tapply on a character vector: see the next entry.
 - **Fixed:** `aggregate(v ~ g)` returned an EMPTY data frame for a factor
   `g`; multi-group rows came in the wrong order; numeric groups sorted as
   strings; group columns were always character; rows with NA were kept.
