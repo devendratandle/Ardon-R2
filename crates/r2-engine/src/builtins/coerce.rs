@@ -687,6 +687,10 @@ pub(crate) fn bi_transform(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
 pub(crate) fn bi_factor(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a, 0);
     let ordered = matches!(&x, RVal::Factor(f) if f.ordered);
+    // Default levels of a plain vector: code straight from the values (one
+    // pass over the data, labels formatted once per distinct value).
+    let fast = if gn(a, "levels").is_none() && !matches!(x, RVal::Factor(_)) { Factor::from_values(&x) } else { None };
+    let mut f = match fast { Some(f) => f, None => {
     let Some((labels, default_levels)) = factor_labels(&x) else {
         return err!(Type, "factor() not supported for {}", x.type_name());
     };
@@ -709,7 +713,8 @@ pub(crate) fn bi_factor(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
         (None, RVal::Factor(f)) => f.drop_unused().levels,
         (None, _) => default_levels,
     };
-    let mut f = Factor::with_levels(&labels, levels, ordered);
+    Factor::with_levels(&labels, levels, ordered)
+    } };
     if let Some(o) = gn(a, "ordered").and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()) {
         f.ordered = o;
     }

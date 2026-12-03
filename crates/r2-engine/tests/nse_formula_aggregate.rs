@@ -73,7 +73,8 @@ result$val
 
 #[test]
 fn aggregate_formula_multi_group() {
-    // y1 ~ g1 + g2 — composite grouping, sorted by (g1, g2).
+    // y1 ~ g1 + g2 — composite grouping in R's order: the FIRST grouping
+    // variable varies fastest, (a,x) (b,x) (a,y) (b,y).
     // combos: (a,x)=rows{1,5}->mean(1,5)=3; (a,y)=rows{2,6}->4;
     //         (b,x)=rows{3,7}->5; (b,y)=rows{4,8}->6.
     let script = r#"
@@ -88,7 +89,7 @@ result$y1
     match eval_last(script) {
         RVal::Numeric(v, _) => {
             let got: Vec<Option<f64>> = v.iter().copied().collect();
-            assert_eq!(got, vec![Some(3.0), Some(4.0), Some(5.0), Some(6.0)]);
+            assert_eq!(got, vec![Some(3.0), Some(5.0), Some(4.0), Some(6.0)]);
         }
         other => panic!("expected $y1 numeric, got {:?}", other),
     }

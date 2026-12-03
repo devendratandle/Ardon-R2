@@ -67,55 +67,35 @@ impl Engine {
             Some(e) => self.eval_in(e, env)?,
             None => return Err(R2Err { msg: "aggregate(): FUN is required".into(), kind: ErrKind::Runtime }),
         };
-        // Element-wise labels for each grouping factor.
-        let col_labels = |c: &RVal| -> Vec<String> {
-            match c {
-                RVal::Numeric(v, _) => v.iter().map(|x| x.map(|n| fmt_num(n)).unwrap_or_else(|| "NA".into())).collect(),
-                RVal::Integer(v, _) => v.iter().map(|x| x.map(|n| n.to_string()).unwrap_or_else(|| "NA".into())).collect(),
-                RVal::Character(v, _) => v.iter().map(|x| x.as_ref().map(|s| s.to_string()).unwrap_or_else(|| "NA".into())).collect(),
-                RVal::Logical(v, _) => v.iter().map(|x| match x { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect(),
-                _ => Vec::new(),
+        // Extra named arguments go to FUN (e.g. na.rm = TRUE).
+        let mut extra = Vec::new();
+        for a in args.iter().skip(1) {
+            if let Some(n) = &a.name {
+                if !matches!(n.as_ref(), "data" | "FUN" | "subset" | "na.action") {
+                    extra.push(EvalArg { name: Some(n.clone()), value: self.eval_in(&a.value, env)? });
+                }
+            }
+        }
+        // na.action = na.omit: a row with an NA (or NaN) in any response or
+        // grouping column leaves the model frame first.
+        let elem_na = |v: &RVal, i: usize| -> bool {
+            match v {
+                RVal::Numeric(x, _) => x.get(i).is_none_or(|z| z.is_none_or(f64::is_nan)),
+                RVal::Integer(x, _) => x.get(i).is_none_or(|z| z.is_none()),
+                RVal::Logical(x, _) => x.get(i).is_none_or(|z| z.is_none()),
+                RVal::Character(x, _) => x.get(i).is_none_or(|z| z.is_none()),
+                RVal::Factor(f) => f.codes.get(i).is_none_or(|z| z.is_none()),
+                _ => false,
             }
         };
-        let group_labels: Vec<Vec<String>> = groups.iter().map(|(_, c)| col_labels(c)).collect();
-        let nrow = group_labels.first().map(|v| v.len()).unwrap_or(0);
-        // Distinct group combinations (composite key per row).
-        let mut combos: Vec<Vec<String>> = Vec::new();
-        let mut row_combo: Vec<usize> = Vec::with_capacity(nrow);
-        for r in 0..nrow {
-            let key: Vec<String> = group_labels.iter()
-                .map(|g| g.get(r).cloned().unwrap_or_default()).collect();
-            match combos.iter().position(|c| *c == key) {
-                Some(p) => row_combo.push(p),
-                None => { combos.push(key); row_combo.push(combos.len() - 1); }
-            }
-        }
-        // Sort combos lexicographically by label tuple (R orders aggregate
-        // output by grouping levels).
-        let mut order: Vec<usize> = (0..combos.len()).collect();
-        order.sort_by(|&i, &j| combos[i].cmp(&combos[j]));
-        let mut rows_per_combo: Vec<Vec<usize>> = vec![Vec::new(); combos.len()];
-        for r in 0..nrow { rows_per_combo[row_combo[r]].push(r); }
-        // Build output: one column per grouping factor, then one column per
-        // response (real source names).
-        let mut out_cols: Vec<(Arc<str>, RVal)> = Vec::new();
-        for (gi, (gname, _)) in groups.iter().enumerate() {
-            let col: Vec<Character> = order.iter()
-                .map(|&ci| Some(Arc::from(combos[ci][gi].as_str()))).collect();
-            out_cols.push((gname.clone(), RVal::Character(col, Attrs::default())));
-        }
-        for (rname, rcol) in &responses {
-            let vals = self.as_reals(rcol)?;
-            let mut agg: Vec<Real> = Vec::with_capacity(order.len());
-            for &ci in &order {
-                let gv: Vec<Real> = rows_per_combo[ci].iter()
-                    .map(|&r| vals.get(r).copied().unwrap_or(None)).collect();
-                let res = self.call_fn(&f, &[EvalArg { name: None, value: RVal::Numeric(gv.into(), Attrs::default()) }], env)?;
-                agg.push(res.scalar_f64().unwrap_or(None));
-            }
-            out_cols.push((rname.clone(), RVal::Numeric(agg.into(), Attrs::default())));
-        }
-        Ok(RVal::DataFrame(DataFrame { columns: out_cols, row_names: None }))
+        let n = groups.first().map_or(0, |(_, v)| rval_length(v));
+        let keep: Vec<usize> = (0..n).filter(|&i| !responses.iter().chain(groups.iter()).any(|(_, v)| elem_na(v, i))).collect();
+        let trim = |cols: &[(Arc<str>, RVal)]| -> Vec<(Arc<str>, RVal)> {
+            if keep.len() == n { cols.to_vec() } else { cols.iter().map(|(k, v)| (k.clone(), r2_types::take(v, &keep))).collect() }
+        };
+        let (responses, groups) = (trim(&responses), trim(&groups));
+        // The same grouping block and core as aggregate(x, by, FUN).
+        r2_data::grouped::aggregate_core(self, &responses, &groups, &f, &extra, env)
     }
 
     /// boxplot(y ~ g, data = df): split the response by the grouping column

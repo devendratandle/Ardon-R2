@@ -351,7 +351,7 @@ pub(crate) fn bi_apply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     } // end #[allow(unreachable_code)] (Phase R.2 step 6)
 }
 
-pub(crate) fn bi_tapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::apply::bi_tapply(e, a, env);
+pub(crate) fn bi_tapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::grouped::bi_tapply(e, a, env);
     #[allow(unreachable_code)] {
     let x = e.as_reals(&gv(a,0))?;
     let index = to_string_vec(&gv(a,1));
@@ -409,7 +409,7 @@ pub(crate) fn bi_tapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<R
     } // end #[allow(unreachable_code)] (Phase R.2 step 6)
 }
 
-pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::apply::bi_aggregate(e, a, env);
+pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::grouped::bi_aggregate(e, a, env);
     #[allow(unreachable_code)] {
     let x = e.as_reals(&gv(a,0))?;
     let by = to_string_vec(&gn(a, "by").unwrap_or(gv(a, 1)));
@@ -631,4 +631,9 @@ pub(crate) fn bi_median(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     };
     Ok(rnum(m))
 }
-
+
+/// `by(data, INDICES, FUN, ...)` on the grouping block.
+pub(crate) fn bi_by(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { r2_data::grouped::bi_by(e, a, env) }
+
+/// `rowsum(x, group, ...)` on the grouping block.
+pub(crate) fn bi_rowsum(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_data::grouped::bi_rowsum(a) }

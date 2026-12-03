@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 548 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 550 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -416,15 +416,17 @@ regexpr(pat,x)      Find match position
 substring(x,first,last) Substring (vectorized first/last)
 ```
 
-## Apply Family (11)
+## Apply Family (13)
 ```
 mapply(FUN, ...)   Apply FUN element-wise over several vectors in parallel
 vapply(x,FUN,FUN.VALUE)   sapply with a declared result type and length
 sapply(x,fun)       Apply and simplify
 lapply(x,fun)       Apply and return list
 apply(x,margin,fun) Apply over matrix margins
-tapply(x,idx,fun)   Apply by groups
+tapply(x,idx,fun,...) Apply by groups as R: one factor (vector) or two (matrix); built-in reducers run on the accumulation block
 aggregate(x,by,fun) Aggregate by groups; formula form: aggregate(cbind(y1,y2) ~ g1+g2, data=df, FUN)
+by(data,INDICES,FUN,...) FUN per group (data rows for a data frame), printed as R prints a "by" object
+rowsum(x,group)     Column sums per group as R (rows named by the sorted groups)
 do.call(fun,args)   Call function with arg list
 Reduce(f,x,init)    Left-fold a binary function over x
 Filter(f,x)         Keep elements where f(x) is TRUE

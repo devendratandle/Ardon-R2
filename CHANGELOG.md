@@ -11,6 +11,29 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Group-wise statistics: one grouping block, faster than R — 2026-12-03
+
+- **New grouping block** (`r2_data::group`) under `tapply`, `aggregate`
+  (formula and `by = list(...)`), `by` and `rowsum`, with R's rules: groups
+  numbered with the first variable varying fastest, NA rows dropped, group
+  columns in their own type. When FUN is `mean`, `sum`, `length`, `min`,
+  `max`, `var`, `sd`, `median` or `prod`, it runs per group on the
+  accumulation block (R's values, no R call per group).
+- **Times** (1e6 rows, 1000 groups, R 4.5.3): aggregate (formula) 51 vs 287
+  ms; aggregate(by=) 44 vs 208; by 42 vs 56; tapply on integers 37 vs 54,
+  on numbers 35 vs 46, on a factor 38 vs 39; rowsum 9 vs 15; factor() of
+  integers 7 vs 15. Still slower: tapply on a character vector, 144 vs 53
+  ms, because character vectors are not yet copy-on-write.
+- **Fixed:** `aggregate(v ~ g)` returned an EMPTY data frame for a factor
+  `g`; multi-group rows came in the wrong order; numeric groups sorted as
+  strings; group columns were always character; rows with NA were kept.
+  `aggregate(x, by = list(...))` failed ("cannot group by list").
+- **New:** `by()` (R's print form), `rowsum()`, `tapply` over two factors (a
+  matrix), extra arguments to FUN (`na.rm = TRUE`). Integer and logical
+  vectors are copy-on-write too. `m[logical]` on a matrix is a mask (it read
+  TRUE/FALSE as positions 1/0). Matrix NA prints as NA.
+- Checked against R 4.5.3: `cases/grouping.R`, `output/grouping_print.R`.
+
 ### Copy-on-write values; RNG block; na.rm and order at R's speed — 2026-12-03
 
 - **Matrices and double vectors are shared copy-on-write, as in R.** A

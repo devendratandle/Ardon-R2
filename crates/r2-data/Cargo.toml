@@ -9,3 +9,4 @@ description = "Ardon-R2 data-handling domain crate (Phase R.2) — c, cbind, rbi
 r2-types  = { path = "../r2-types" }
 r2-kernel = { path = "../r2-kernel" }
 r2-oracle = { path = "../r2-oracle" }
+r2-arrow  = { path = "../r2-arrow" }

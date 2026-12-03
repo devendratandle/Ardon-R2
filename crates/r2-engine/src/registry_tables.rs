@@ -79,7 +79,7 @@ pub(crate) fn base_table() -> Vec<(&'static str, BuiltinFn)> {
         ("na.omit",bi_na_omit),("complete.cases",bi_complete_cases),
         ("is.null",bi_is_null),("ifelse",bi_ifelse),
         // apply family
-        ("apply",bi_apply),("tapply",bi_tapply),("aggregate",bi_aggregate),
+        ("apply",bi_apply),("tapply",bi_tapply),("aggregate",bi_aggregate),("by",bi_by),("rowsum",bi_rowsum),
         ("do.call",bi_do_call),
         // math
         ("log",bi_log),("exp",bi_exp),("ceiling",bi_ceiling),("floor",bi_floor),

@@ -610,7 +610,8 @@ impl fmt::Display for RVal {
                 let mut cells: Vec<Vec<String>> = Vec::with_capacity(m.ncol);
                 for c in 0..m.ncol {
                     let header = m.col_names.as_ref().and_then(|cn| cn.get(c)).map(|s| s.to_string()).unwrap_or(format!("[,{}]", c + 1));
-                    let col: Vec<Real> = (0..m.nrow).map(|r| Some(m.get(r, c))).collect();
+                    // A matrix keeps NA as NaN; show it as R shows NA.
+                    let col: Vec<Real> = (0..m.nrow).map(|r| { let v = m.get(r, c); if v.is_nan() { None } else { Some(v) } }).collect();
                     let strs: Vec<String> = format_reals(&col, print_digits(), 0).into_iter().take(max_rows)
                         .map(|s| s.trim_start().to_string()).collect();
                     let max_val = strs.iter().map(|s| s.len()).max().unwrap_or(1);

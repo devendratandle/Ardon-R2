@@ -313,6 +313,15 @@ impl Engine {
             ea.push(EvalArg { name: Some(Arc::from("title")),
                               value: rstr(&crate::formula::fmt_expr(&args[0].value)) });
         }
+        // `by(x, g, f)` headers its groups with the INDICES expression, as
+        // R's by.default does with deparse(substitute(INDICES)).
+        if matches!(func, Expr::Symbol(n) if n.as_ref() == "by") {
+            let idx = args.iter().find(|a| a.name.as_deref() == Some("INDICES"))
+                .or_else(|| args.iter().filter(|a| a.name.is_none()).nth(1));
+            if let Some(ix) = idx {
+                ea.push(EvalArg { name: Some(Arc::from("_index_expr")), value: rstr(&crate::formula::fmt_expr(&ix.value)) });
+            }
+        }
         let result = self.call_fn(&f, &ea, env);
         if pushed_nse { self.nse_stack.pop(); }
         result

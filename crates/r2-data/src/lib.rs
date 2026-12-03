@@ -32,6 +32,8 @@ pub mod concat;
 pub mod dplyr;
 pub mod summary;
 pub mod apply;
+pub mod group;
+pub mod grouped;
 pub mod table;
 pub mod meta;
 pub mod clean;

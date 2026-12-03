@@ -20,7 +20,6 @@
 
 use r2_oracle::Op;
 use r2_types::*;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 #[inline]
@@ -335,90 +334,11 @@ pub fn bi_apply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef)
     }
 }
 
-// ── tapply (split-by-index then apply) ──────────────────────────────
-
-/// `as.factor(index)` for the grouping functions: groups come in level
-/// order (sorted, like R) and NA keys belong to no group.
-fn group_factor(index: &RVal, what: &str) -> Result<Factor, R2Err> {
-    Factor::from_values(index).ok_or_else(|| R2Err {
-        msg: format!("{}: cannot group by {}", what, index.type_name()), kind: ErrKind::Type })
-}
-
-/// The elements of `x` in each level of `f`, one vector per level.
-fn group_values(x: &[Real], f: &Factor) -> Vec<Vec<Real>> {
-    let mut groups: Vec<Vec<Real>> = vec![Vec::new(); f.levels.len()];
-    for (i, c) in f.codes.iter().enumerate() {
-        if let Some(c) = c { groups[*c as usize].push(x.get(i).copied().unwrap_or(None)); }
-    }
-    groups
-}
-
-pub fn bi_tapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let x = nth_arg(a, 0).as_reals()?;
-    let index = group_factor(&nth_arg(a, 1), "tapply")?;
-    let func = nth_arg(a, 2);
-
-    // FUN runs on the non-empty groups only; an empty level is NA, as in R.
-    let groups = group_values(&x, &index);
-    let group_inputs: Vec<RVal> = groups.iter().filter(|g| !g.is_empty())
-        .map(|vals| RVal::Numeric(vals.clone().into(), Attrs::default())).collect();
-    let mut computed = map_items(ctx, &func, &group_inputs, env)?.into_iter();
-
-    let results: Vec<(Option<Arc<str>>, RVal)> = index.levels.into_iter().zip(groups.iter())
-        .map(|(key, vals)| (Some(key), if vals.is_empty() {
-            RVal::Logical(vec![None].into(), Attrs::default())
-        } else {
-            computed.next().unwrap_or(RVal::Null)
-        }))
-        .collect();
-    // Scalar results simplify to a vector named by the levels, as R's
-    // tapply returns a 1-d array; anything else stays a list.
-    let values: Vec<RVal> = results.iter().map(|(_, v)| v.clone()).collect();
-    if let Some(mut v) = simplify_scalars(&values)? {
-        let names: Vec<Arc<str>> = results.iter().map(|(k, _)| k.clone().unwrap_or_else(|| Arc::from(""))).collect();
-        if let RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) = &mut v {
-            at.names = Some(names);
-        }
-        return Ok(v);
-    }
-    Ok(RVal::list(results))
-}
-
-// ── aggregate ───────────────────────────────────────────────────────
+// tapply / aggregate / by / rowsum live in grouped.rs (the grouping block).
 
 #[inline]
 fn arg_named(a: &[EvalArg], name: &str) -> Option<RVal> {
-    a.iter().find(|ea| ea.name.as_ref().map(|n| n.as_ref()) == Some(name))
-        .map(|ea| ea.value.clone())
-}
-
-pub fn bi_aggregate<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let x = nth_arg(a, 0).as_reals()?;
-    let by = group_factor(&arg_named(a, "by").unwrap_or_else(|| nth_arg(a, 1)), "aggregate")?;
-    let func = arg_named(a, "FUN").unwrap_or_else(|| nth_arg(a, 2));
-
-    // Groups in level order; unlike tapply, empty levels are left out.
-    let groups: Vec<(Arc<str>, Vec<Real>)> = by.levels.iter().cloned()
-        .zip(group_values(&x, &by)).filter(|(_, g)| !g.is_empty()).collect();
-
-    let group_inputs: Vec<RVal> = groups.iter()
-        .map(|(_, vals)| RVal::Numeric(vals.clone().into(), Attrs::default())).collect();
-    let computed = map_items(ctx, &func, &group_inputs, env)?;
-
-    let mut group_names: Vec<Character> = Vec::with_capacity(groups.len());
-    let mut agg_values: Vec<Real> = Vec::with_capacity(groups.len());
-    for ((key, _), result) in groups.iter().zip(computed.into_iter()) {
-        group_names.push(Some(key.clone()));
-        if let Ok(v) = result.scalar_f64() { agg_values.push(v); } else { agg_values.push(None); }
-    }
-    let _ = HashMap::<u8, u8>::new(); // suppress unused-import if HashMap not used
-    Ok(RVal::DataFrame(DataFrame {
-        columns: vec![
-            (Arc::from("Group"), RVal::Character(group_names, Attrs::default())),
-            (Arc::from("Value"), RVal::Numeric(agg_values.into(), Attrs::default())),
-        ],
-        row_names: None,
-    }))
+    a.iter().find(|ea| ea.name.as_ref().map(|n| n.as_ref()) == Some(name)).map(|ea| ea.value.clone())
 }
 
 /// `do.call(func, list_of_args)` — Phase R.7.

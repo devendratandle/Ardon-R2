@@ -302,61 +302,59 @@ impl FromIterator<Single> for Singles {
 }
 
 // ── Ints — Phase F.6 storage wrapper ─────────────────────────────────
-// Mirrors `Reals`: `Vec<Integer>` + cached `Arc<ColumnarI32>`.
+// Mirrors `Reals`: `Vec<Integer>` + cached `Arc<ColumnarI32>`, both in one
+// cache shared by every clone (copy-on-write, as R).
 #[derive(Debug, Default)]
-pub struct Ints {
-    // Dual-form like `Reals`: EITHER view materialises lazily from the
-    // other. `from_dense_i32` (e.g. `1:n` ranges) skips the per-element
-    // Option boxing entirely until a caller demands `&[Integer]`.
+struct IntsCache {
     data: std::sync::OnceLock<Vec<Integer>>,
     columnar: std::sync::OnceLock<std::sync::Arc<r2_arrow::ColumnarI32>>,
 }
+impl Clone for IntsCache {
+    fn clone(&self) -> Self {
+        let c = IntsCache::default();
+        if let Some(v) = self.data.get() { let _ = c.data.set(v.clone()); }
+        if let Some(a) = self.columnar.get() { let _ = c.columnar.set(a.clone()); }
+        c
+    }
+}
+#[derive(Debug, Default, Clone)]
+pub struct Ints { c: Arc<IntsCache> }
 impl Ints {
     pub fn new(data: Vec<Integer>) -> Self {
-        let r = Ints { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        let _ = r.data.set(data);
-        r
+        let c = IntsCache::default();
+        let _ = c.data.set(data);
+        Ints { c: Arc::new(c) }
     }
     /// Dense, no-NA constructor (ranges, indices): columnar only.
     pub fn from_dense_i32(v: Vec<i32>) -> Self {
-        let r = Ints { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        let _ = r.columnar.set(std::sync::Arc::new(r2_arrow::ColumnarI32::from_vec(v)));
-        r
+        let c = IntsCache::default();
+        let _ = c.columnar.set(std::sync::Arc::new(r2_arrow::ColumnarI32::from_vec(v)));
+        Ints { c: Arc::new(c) }
     }
-    pub fn into_inner(mut self) -> Vec<Integer> {
-        if self.data.get().is_some() { self.data.take().unwrap() }
-        else if let Some(c) = self.columnar.get() { c.to_options() }
-        else { Vec::new() }
+    pub fn into_inner(self) -> Vec<Integer> {
+        match Arc::try_unwrap(self.c) {
+            Ok(mut c) => match c.data.take() { Some(v) => v, None => c.columnar.get().map(|a| a.to_options()).unwrap_or_default() },
+            Err(a) => match a.data.get() { Some(v) => v.clone(), None => a.columnar.get().map(|c| c.to_options()).unwrap_or_default() },
+        }
     }
     pub fn as_vec(&self) -> &Vec<Integer> {
-        self.data.get_or_init(|| match self.columnar.get() {
-            Some(c) => c.to_options(),
-            None => Vec::new(),
-        })
+        self.c.data.get_or_init(|| match self.c.columnar.get() { Some(c) => c.to_options(), None => Vec::new() })
     }
     pub fn columnar(&self) -> std::sync::Arc<r2_arrow::ColumnarI32> {
-        self.columnar.get_or_init(|| {
-            let boxed = self.data.get().map(|v| v.as_slice()).unwrap_or(&[]);
+        self.c.columnar.get_or_init(|| {
+            let boxed = self.c.data.get().map(|v| v.as_slice()).unwrap_or(&[]);
             std::sync::Arc::new(r2_arrow::ColumnarI32::from_option_slice(boxed))
         }).clone()
     }
     /// Length from whichever form is populated — no materialisation.
     pub fn len_fast(&self) -> usize {
-        if let Some(v) = self.data.get() { v.len() }
-        else if let Some(c) = self.columnar.get() { c.len() }
+        if let Some(v) = self.c.data.get() { v.len() }
+        else if let Some(c) = self.c.columnar.get() { c.len() }
         else { 0 }
     }
 }
-impl Clone for Ints {
-    fn clone(&self) -> Self {
-        let r = Ints { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        if let Some(v) = self.data.get() { let _ = r.data.set(v.clone()); }
-        if let Some(c) = self.columnar.get() { let _ = r.columnar.set(c.clone()); }
-        r
-    }
-}
 impl PartialEq for Ints {
-    fn eq(&self, other: &Self) -> bool { self.as_vec() == other.as_vec() }
+    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.c, &other.c) || self.as_vec() == other.as_vec() }
 }
 impl std::ops::Deref for Ints {
     type Target = [Integer];
@@ -364,17 +362,13 @@ impl std::ops::Deref for Ints {
 }
 impl std::ops::DerefMut for Ints {
     fn deref_mut(&mut self) -> &mut [Integer] {
-        // Mutation requires the boxed form. Materialise if needed, then
-        // invalidate the columnar cache.
-        if self.data.get().is_none() {
-            let v = match self.columnar.get() {
-                Some(c) => c.to_options(),
-                None => Vec::new(),
-            };
-            let _ = self.data.set(v);
+        let c = Arc::make_mut(&mut self.c);
+        if c.data.get().is_none() {
+            let v = match c.columnar.get() { Some(a) => a.to_options(), None => Vec::new() };
+            let _ = c.data.set(v);
         }
-        self.columnar = std::sync::OnceLock::new();
-        self.data.get_mut().unwrap()
+        c.columnar = std::sync::OnceLock::new();
+        c.data.get_mut().unwrap()
     }
 }
 impl From<Vec<Integer>> for Ints { fn from(v: Vec<Integer>) -> Self { Ints::new(v) } }
@@ -392,40 +386,44 @@ impl<I: std::slice::SliceIndex<[Integer]>> std::ops::Index<I> for Ints {
 }
 
 // ── Logicals — Phase F.6 storage wrapper ─────────────────────────────
-// Mirrors `Reals`: `Vec<Logical>` + cached `Arc<ColumnarBool>`.
+// Mirrors `Reals`: `Vec<Logical>` + cached `Arc<ColumnarBool>`, shared by
+// every clone (copy-on-write).
 #[derive(Debug, Default)]
-pub struct Logicals {
+struct LogicalsCache {
     data: Vec<Logical>,
     columnar: std::sync::OnceLock<std::sync::Arc<r2_arrow::ColumnarBool>>,
 }
-impl Logicals {
-    pub fn new(data: Vec<Logical>) -> Self { Logicals { data, columnar: std::sync::OnceLock::new() } }
-    pub fn into_inner(self) -> Vec<Logical> { self.data }
-    pub fn as_vec(&self) -> &Vec<Logical> { &self.data }
-    pub fn columnar(&self) -> std::sync::Arc<r2_arrow::ColumnarBool> {
-        self.columnar.get_or_init(|| {
-            std::sync::Arc::new(r2_arrow::ColumnarBool::from_option_slice(&self.data))
-        }).clone()
+impl Clone for LogicalsCache {
+    fn clone(&self) -> Self {
+        let c = LogicalsCache { data: self.data.clone(), columnar: std::sync::OnceLock::new() };
+        if let Some(a) = self.columnar.get() { let _ = c.columnar.set(a.clone()); }
+        c
     }
 }
-impl Clone for Logicals {
-    fn clone(&self) -> Self {
-        let r = Logicals { data: self.data.clone(), columnar: std::sync::OnceLock::new() };
-        if let Some(c) = self.columnar.get() { let _ = r.columnar.set(c.clone()); }
-        r
+#[derive(Debug, Default, Clone)]
+pub struct Logicals { c: Arc<LogicalsCache> }
+impl Logicals {
+    pub fn new(data: Vec<Logical>) -> Self { Logicals { c: Arc::new(LogicalsCache { data, columnar: std::sync::OnceLock::new() }) } }
+    pub fn into_inner(self) -> Vec<Logical> {
+        match Arc::try_unwrap(self.c) { Ok(c) => c.data, Err(a) => a.data.clone() }
+    }
+    pub fn as_vec(&self) -> &Vec<Logical> { &self.c.data }
+    pub fn columnar(&self) -> std::sync::Arc<r2_arrow::ColumnarBool> {
+        self.c.columnar.get_or_init(|| std::sync::Arc::new(r2_arrow::ColumnarBool::from_option_slice(&self.c.data))).clone()
     }
 }
 impl PartialEq for Logicals {
-    fn eq(&self, other: &Self) -> bool { self.data == other.data }
+    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.c, &other.c) || self.c.data == other.c.data }
 }
 impl std::ops::Deref for Logicals {
     type Target = [Logical];
-    fn deref(&self) -> &[Logical] { &self.data }
+    fn deref(&self) -> &[Logical] { &self.c.data }
 }
 impl std::ops::DerefMut for Logicals {
     fn deref_mut(&mut self) -> &mut [Logical] {
-        self.columnar = std::sync::OnceLock::new();
-        &mut self.data
+        let c = Arc::make_mut(&mut self.c);
+        c.columnar = std::sync::OnceLock::new();
+        &mut c.data
     }
 }
 impl From<Vec<Logical>> for Logicals { fn from(v: Vec<Logical>) -> Self { Logicals::new(v) } }

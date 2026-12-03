@@ -31,36 +31,106 @@ pub fn num_label(n: f64) -> String {
     if fixed.len() > sci.len() { sci } else { fixed }
 }
 
+/// A small fast hasher (multiply-rotate, as rustc's FxHash) for coding
+/// values into groups: no DoS concern here, and SipHash per element was
+/// most of the cost of factor() / tapply on a million keys.
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl std::hash::Hasher for Fx {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut c = bytes.chunks_exact(8);
+        for w in &mut c { self.write_u64(u64::from_le_bytes(w.try_into().unwrap())); }
+        let mut t = [0u8; 8];
+        let r = c.remainder();
+        t[..r.len()].copy_from_slice(r);
+        self.write_u64(u64::from_le_bytes(t) ^ ((r.len() as u64) << 56));
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) { self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95); }
+    #[inline]
+    fn write_u32(&mut self, i: u32) { self.write_u64(i as u64) }
+    #[inline]
+    fn write_i32(&mut self, i: i32) { self.write_u64(i as u32 as u64) }
+    #[inline]
+    fn write_u8(&mut self, i: u8) { self.write_u64(i as u64) }
+    #[inline]
+    fn write_usize(&mut self, i: usize) { self.write_u64(i as u64) }
+    fn finish(&self) -> u64 { self.0 }
+}
+
+type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
+
+/// A double as a hash key: 0 and -0 are one value, every NaN one value.
+#[inline]
+fn num_key(n: f64) -> u64 {
+    if n == 0.0 { 0 } else if n.is_nan() { f64::NAN.to_bits() } else { n.to_bits() }
+}
+
+/// One pass of provisional ids (first-seen order, one hash per element),
+/// then the distinct values ordered by `cmp` and labelled by `label`;
+/// values with equal labels share a level. Returns (codes, levels).
+fn code_values<T: Copy, K: std::hash::Hash + Eq>(v: &[Option<T>], key: impl Fn(T) -> K,
+    cmp: impl Fn(&T, &T) -> std::cmp::Ordering, label: impl Fn(T) -> String) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
+    let mut map: FxMap<K, u32> = FxMap::default();
+    let mut uniq: Vec<T> = Vec::new();
+    let prov: Vec<Option<u32>> = v.iter().map(|x| x.map(|t| {
+        *map.entry(key(t)).or_insert_with(|| { uniq.push(t); (uniq.len() - 1) as u32 })
+    })).collect();
+    let mut order: Vec<usize> = (0..uniq.len()).collect();
+    order.sort_unstable_by(|&a, &b| cmp(&uniq[a], &uniq[b]));
+    let mut remap = vec![0u32; uniq.len()];
+    let mut levels: Vec<Arc<str>> = Vec::new();
+    for &u in &order {
+        let l = label(uniq[u]);
+        if levels.last().map(|x| x.as_ref()) != Some(l.as_str()) { levels.push(Arc::from(l.as_str())); }
+        remap[u] = (levels.len() - 1) as u32;
+    }
+    (prov.into_iter().map(|p| p.map(|p| remap[p as usize])).collect(), levels)
+}
+
+/// Codes and levels of a double vector (NaN sorts last, is its own level).
+fn num_codes(v: &[Option<f64>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
+    code_values(v, num_key, |a, b| a.partial_cmp(b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan())), num_label)
+}
+
+/// Codes and levels of an integer vector.
+fn int_codes(v: &[Option<i32>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
+    code_values(v, |n| n, |a, b| a.cmp(b), |n| n.to_string())
+}
+
+/// Codes and levels of a character vector, levels in R's collation order.
+fn chr_codes(v: &[Option<Arc<str>>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
+    let mut map: FxMap<&str, u32> = FxMap::default();
+    let mut uniq: Vec<&Arc<str>> = Vec::new();
+    let prov: Vec<Option<u32>> = v.iter().map(|x| x.as_ref().map(|s| {
+        *map.entry(s.as_ref()).or_insert_with(|| { uniq.push(s); (uniq.len() - 1) as u32 })
+    })).collect();
+    let keys: Vec<_> = uniq.iter().map(|s| crate::collation_key(s)).collect();
+    let mut order: Vec<usize> = (0..uniq.len()).collect();
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    let mut remap = vec![0u32; uniq.len()];
+    let levels: Vec<Arc<str>> = order.iter().enumerate().map(|(i, &u)| { remap[u] = i as u32; uniq[u].clone() }).collect();
+    (prov.into_iter().map(|p| p.map(|p| remap[p as usize])).collect(), levels)
+}
+
+
 /// `as.character(x)` element by element, and the default levels
 /// `factor(x)` would give it. A factor's levels come back as they are
 /// (unused ones included). `None` for anything that is not an atomic
-/// vector or factor.
+/// vector or factor. Work is per distinct value: each label is formatted
+/// once and shared by its elements.
 pub fn factor_labels(x: &RVal) -> Option<(Vec<Option<Arc<str>>>, Vec<Arc<str>>)> {
-    let lab = |s: String| Arc::<str>::from(s.as_str());
     Some(match x {
-        RVal::Character(v, _) => {
-            let mut levels: Vec<Arc<str>> = v.iter().flatten().cloned().collect();
-            levels.sort_by_cached_key(|l| crate::collation_key(l));
-            levels.dedup();
-            (v.clone(), levels)
-        }
+        RVal::Character(v, _) => (v.clone(), chr_codes(v).1),
         RVal::Numeric(v, _) => {
-            let labels = v.iter().map(|x| x.map(|n| lab(num_label(n)))).collect();
-            let mut vals: Vec<f64> = v.iter().flatten().copied().collect();
-            // NaN is a value, not NA: it sorts last and is a level of its own.
-            vals.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan())));
-            // Labelling is monotone, so equal labels are adjacent (0 and -0,
-            // or two doubles that agree to 15 digits).
-            let mut levels: Vec<Arc<str>> = vals.into_iter().map(|n| lab(num_label(n))).collect();
-            levels.dedup();
-            (labels, levels)
+            let (codes, levels) = num_codes(v);
+            (codes.iter().map(|c| c.map(|c| levels[c as usize].clone())).collect(), levels)
         }
         RVal::Integer(v, _) => {
-            let labels = v.iter().map(|x| x.map(|n| lab(n.to_string()))).collect();
-            let mut vals: Vec<i32> = v.iter().flatten().copied().collect();
-            vals.sort_unstable();
-            vals.dedup();
-            (labels, vals.into_iter().map(|n| lab(n.to_string())).collect())
+            let (codes, levels) = int_codes(v);
+            (codes.iter().map(|c| c.map(|c| levels[c as usize].clone())).collect(), levels)
         }
         RVal::Logical(v, _) => {
             let tf = |b: bool| Arc::<str>::from(if b { "TRUE" } else { "FALSE" });
@@ -79,6 +149,13 @@ impl Factor {
     /// default (sorted) levels.
     pub fn from_values(x: &RVal) -> Option<Factor> {
         if let RVal::Factor(f) = x { return Some(f.clone()); }
+        // Numbers code straight from their values (no string per element).
+        match x {
+            RVal::Numeric(v, _) => { let (codes, levels) = num_codes(v); return Some(Factor { codes, levels, ordered: false }); }
+            RVal::Integer(v, _) => { let (codes, levels) = int_codes(v); return Some(Factor { codes, levels, ordered: false }); }
+            RVal::Character(v, _) => { let (codes, levels) = chr_codes(v); return Some(Factor { codes, levels, ordered: false }); }
+            _ => {}
+        }
         let (labels, levels) = factor_labels(x)?;
         Some(Factor::with_levels(&labels, levels, false))
     }

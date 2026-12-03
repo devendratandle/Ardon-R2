@@ -14,8 +14,16 @@ impl Engine {
             if let Some(i) = &idx[0] {
                 // 1D indexing of a Matrix → column-major linear access, returning a Numeric vector
                 if let RVal::Matrix(m) = obj {
-                    let pos = self.as_reals(i)?;
                     let total = m.nrow * m.ncol;
+                    // A logical index is a mask (recycled), not positions 0/1.
+                    let pos: Vec<Option<f64>> = match i {
+                        RVal::Logical(l, _) if !l.is_empty() => (0..total).filter_map(|k| match l[k % l.len()] {
+                            Some(true) => Some(Some((k + 1) as f64)),
+                            Some(false) => None,
+                            None => Some(None),
+                        }).collect(),
+                        _ => self.as_reals(i)?,
+                    };
                     let mut out = Vec::with_capacity(pos.len());
                     for p in &pos {
                         match p {
