@@ -1,8 +1,8 @@
 //! `optim` and `optimHess` on the layer-4 block (r2-numerics::optim), with
 //! R's signature, control list, checks, messages and result shape.
-//! Methods: "Nelder-Mead" (default), "BFGS", "CG", "L-BFGS-B" (bounds) and
-//! "Brent" (R's 1-D path, `optimize` on Brent's fmin). "SANN" is
-//! the next stage of the block.
+//! Methods: "Nelder-Mead" (default), "BFGS", "CG", "L-BFGS-B" (bounds),
+//! "Brent" (R's 1-D path, `optimize` on Brent's fmin) and "SANN" (on R's RNG
+//! stream, so set.seed gives R's path).
 
 use super::args::match_args;
 use crate::Engine;
@@ -45,6 +45,9 @@ impl Problem for RProblem<'_> {
         Some(self.call(&g, x).and_then(|v| v.as_reals()).map(|v| v.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()))
     }
     fn error(&self, msg: String) -> R2Err { rt(msg) }
+    fn norm_rand(&mut self) -> f64 { r2_stats::mt::c_norm() }
+    fn unif_rand(&mut self) -> f64 { r2_stats::mt::c_unif() }
+    fn has_gradient(&self) -> bool { self.gr.is_some() }
 }
 
 fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()) }
@@ -80,7 +83,9 @@ fn read_control(e: &mut Engine, ctl: Option<&RVal>, n: usize, method: Method) ->
             "factr" => c.factr = one()?,
             "pgtol" => c.pgtol = one()?,
             "warn.1d.NelderMead" => warn1d = one()? != 0.0,
-            "trace" | "REPORT" | "temp" | "tmax" => {}
+            "tmax" => c.tmax = one()?.max(0.0) as usize,
+            "temp" => c.temp = one()?,
+            "trace" | "REPORT" => {}
             other => unknown.push(other.to_string()),
         }
     }
@@ -130,7 +135,7 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
         "CG" => Some(Method::Cg),
         "L-BFGS-B" => Some(Method::Lbfgsb),
         "Brent" => None,
-        "SANN" => return Err(rt("optim: method \"SANN\" is not available yet in R2 (Nelder-Mead, BFGS, CG, L-BFGS-B and Brent are)")),
+        "SANN" => Some(Method::Sann),
         other => return Err(rt(format!("'arg' should be one of \"Nelder-Mead\", \"BFGS\", \"CG\", \"L-BFGS-B\", \"SANN\", \"Brent\" (got \"{other}\")"))),
     };
     // lower/upper recycled to length(par), as.double(rep_len(...)).
@@ -142,7 +147,7 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     let (lower, upper) = (bound("lower", f64::NEG_INFINITY)?, bound("upper", f64::INFINITY)?);
     // R: bounds with another method warn and switch to L-BFGS-B.
     if lower.iter().any(|&b| b > f64::NEG_INFINITY) || upper.iter().any(|&b| b < f64::INFINITY) {
-        if matches!(method, Some(Method::NelderMead | Method::Bfgs | Method::Cg)) {
+        if matches!(method, Some(Method::NelderMead | Method::Bfgs | Method::Cg | Method::Sann)) {
             e.warnings.push("Warning: bounds can only be used with method L-BFGS-B (or Brent)".into());
             method = Some(Method::Lbfgsb);
         }
@@ -157,7 +162,11 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env };
     let (par_out, value, counts, conv, message) = match method {
         Some(meth) => {
-            let r = r2_numerics::optim::optim(&mut prob, &par, meth, &ctl)?;
+            // SANN draws in a compiled section: R's GetRNGstate ... PutRNGstate
+            if meth == Method::Sann { r2_stats::mt::c_begin(); }
+            let r = r2_numerics::optim::optim(&mut prob, &par, meth, &ctl);
+            if meth == Method::Sann { if r.is_ok() { r2_stats::mt::c_end() } else { r2_stats::mt::c_abort() } }
+            let r = r?;
             (r.par, r.value, [Some(r.fncount as i32), r.grcount.map(|g| g as i32)], r.fail, r.message)
         }
         None => {

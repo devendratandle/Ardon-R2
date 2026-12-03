@@ -15,6 +15,11 @@ pub trait Problem {
     fn gradient(&mut self, x: &[f64]) -> Option<Result<Vec<f64>, Self::Error>>;
     /// Build the caller's error from one of R's messages.
     fn error(&self, msg: String) -> Self::Error;
+    /// R's norm_rand and unif_rand on the session stream (SANN only).
+    fn norm_rand(&mut self) -> f64 { f64::NAN }
+    fn unif_rand(&mut self) -> f64 { f64::NAN }
+    /// Whether `gradient` gives Some (without calling it).
+    fn has_gradient(&self) -> bool { false }
 }
 
 /// `optim`'s `control`, with R's defaults from [`Control::new`].
@@ -37,6 +42,9 @@ pub struct Control {
     pub pgtol: f64,
     pub lower: Vec<f64>,
     pub upper: Vec<f64>,
+    /// SANN: evaluations per temperature and the starting temperature.
+    pub tmax: usize,
+    pub temp: f64,
 }
 
 impl Control {
@@ -46,7 +54,7 @@ impl Control {
             fnscale: 1.0,
             parscale: vec![1.0; n],
             ndeps: vec![1e-3; n],
-            maxit: if method == Method::NelderMead { 500 } else { 100 },
+            maxit: match method { Method::NelderMead => 500, Method::Sann => 10000, _ => 100 },
             abstol: f64::NEG_INFINITY,
             reltol: f64::EPSILON.sqrt(),
             alpha: 1.0,
@@ -58,12 +66,14 @@ impl Control {
             pgtol: 0.0,
             lower: vec![f64::NEG_INFINITY; n],
             upper: vec![f64::INFINITY; n],
+            tmax: 10,
+            temp: 10.0,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Method { NelderMead, Bfgs, Cg, Lbfgsb }
+pub enum Method { NelderMead, Bfgs, Cg, Lbfgsb, Sann }
 
 /// What `optim` returns: `par`, `value`, `counts` and `convergence`.
 #[derive(Debug, Clone)]
@@ -456,6 +466,58 @@ fn cgmin<P: Problem>(s: &mut Scaled<P>, bvec: &mut [f64], ctl: &Control) -> Resu
     Ok((x, fmin, 0, funcount, gradcount))
 }
 
+/// `samin`: simulated annealing (R's SANN). Candidates from the default
+/// Gaussian Markov kernel p + scale t N(0,1) or, when the caller has a
+/// `gradient`, from that function (R's `gr` for SANN generates candidates).
+/// Returns (pb, yb); R reports maxit function evaluations.
+fn samin<P: Problem>(s: &mut Scaled<P>, pb: &mut [f64], ctl: &Control) -> Result<f64, P::Error> {
+    const E1: f64 = 1.7182818; // exp(1) - 1, as R writes it
+    let n = pb.len();
+    let mut yb = s.f(pb)?;
+    if n == 0 { return Ok(yb); }
+    if !yb.is_finite() { yb = BIG; }
+    let mut p = pb.to_vec();
+    let mut ptry = vec![0.0; n];
+    let mut y = yb;
+    let ti = ctl.temp;
+    let scale = 1.0 / ti;
+    let (maxit, tmax) = (ctl.maxit, ctl.tmax);
+    let mut its = 1usize;
+    while its < maxit {
+        let t = ti / ((its as f64) + E1).ln();
+        let mut k = 1;
+        while k <= tmax && its < maxit {
+            // genptry
+            let x = s.unscale(&p);
+            if s.p.has_gradient() && p.iter().any(|v| !v.is_finite()) {
+                return Err(s.p.error("non-finite value supplied by 'optim'".into()));
+            }
+            match s.p.gradient(&x) {
+                Some(g) => {
+                    let g = g?;
+                    if g.len() != n { return Err(s.p.error(format!("candidate point in 'optim' evaluated to length {} not {}", g.len(), n))); }
+                    for i in 0..n { ptry[i] = g[i] / s.ctl.parscale[i]; }
+                }
+                None => for i in 0..n { ptry[i] = p[i] + scale * t * s.p.norm_rand(); },
+            }
+            let mut ytry = s.f(&ptry)?;
+            if !ytry.is_finite() { ytry = BIG; }
+            let dy = ytry - y;
+            if dy <= 0.0 || s.p.unif_rand() < (-dy / t).exp() {
+                p.copy_from_slice(&ptry);
+                y = ytry;
+                if y <= yb {
+                    pb.copy_from_slice(&p);
+                    yb = y;
+                }
+            }
+            its += 1;
+            k += 1;
+        }
+    }
+    Ok(yb)
+}
+
 /// `optim(par, fn, gr, method, control)` on the block.
 pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) -> Result<Optimum, P::Error> {
     let mut q: Vec<f64> = par.iter().zip(&ctl.parscale).map(|(a, s)| a / s).collect();
@@ -481,6 +543,11 @@ pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) 
     let mut s = Scaled { p, ctl, usebounds: false };
     let (qmin, val, fail, fncount, grcount) = match method {
         Method::Lbfgsb => unreachable!("handled above"),
+        Method::Sann => {
+            let f = samin(&mut s, &mut q, ctl)?;
+            let fc = if q.is_empty() { 1 } else { ctl.maxit };
+            (q, f, 0, fc, None)
+        }
         Method::NelderMead => {
             let (x, f, fail, fc) = nmmin(&mut s, &mut q, ctl)?;
             (x, f, fail, fc, None)

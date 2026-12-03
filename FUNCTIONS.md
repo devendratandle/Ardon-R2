@@ -138,7 +138,7 @@ tensor(data,shape=)  n-dimensional array constructor
 uniroot(f,interval,...)  Root of f by Brent's method, as R (→ $root, $f.root, $iter, $estim.prec)
 integrate(f,lower,upper,...) Adaptive QUADPACK integral (dqags/dqagi, infinite limits) as R (→ $value, $abs.error)
 optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's method, as R (→ $minimum, $objective)
-optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, CG, L-BFGS-B (lower=, upper=), Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
+optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, CG, L-BFGS-B (lower=, upper=), SANN, Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
 optimHess(par,fn,gr,...) Numerical Hessian as R's optimHess (central differences of the gradient)
 ```
 

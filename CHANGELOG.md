@@ -11,6 +11,20 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### optim is complete: SANN — 2026-12-03
+
+- **New: `optim(method = "SANN")`**, R's `samin`: Gaussian Markov kernel or
+  a user candidate generator (`gr`), `maxit` (10000), `temp`, `tmax`, R's
+  counts. Under `set.seed` the annealing path, `par` and `value` are R's.
+- R's two random-number states are modelled: `.Random.seed`, which R-level
+  functions load and save, and the live table a compiled routine draws from
+  between GetRNGstate and PutRNGstate. An `rnorm` inside the candidate
+  generator reloads the seed exactly as in R, so even the stream after
+  `optim` returns is R's.
+- With this, every `optim` method R has (Nelder-Mead, BFGS, CG, L-BFGS-B,
+  SANN, Brent) runs on the `r2-numerics` block.
+- Checked against R 4.5.3 in `tests/differential/cases/optim_sann.R`.
+
 ### Building block: R's accumulations, to the bit and faster than R — 2026-12-03
 
 - **One block for every accumulation** (`r2_arrow::rsum`, layer 1): `sum`,

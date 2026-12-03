@@ -7,6 +7,7 @@
 //! sexp}.c (GPL-2 or later).
 
 use crate::rng::next_random;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 const N: usize = 624;
@@ -16,6 +17,7 @@ const UPPER: u32 = 0x8000_0000;
 const LOWER: u32 = 0x7fff_ffff;
 const I2_32M1: f64 = 2.328_306_437_080_797e-10; // 1 / (2^32 - 1)
 
+#[derive(Clone)]
 pub struct Mt { mt: [u32; N], mti: usize }
 
 impl Mt {
@@ -73,14 +75,73 @@ impl Mt {
 /// script without `set.seed` is reproducible too (R seeds from the clock).
 static STATE: Mutex<Option<Mt>> = Mutex::new(None);
 
-fn with<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
+/// Bumped by every R-level draw and by set.seed (see the C section below).
+static VERSION: AtomicU64 = AtomicU64::new(0);
+
+fn peek<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(|| Mt::from_seed(12345)))
 }
 
-pub fn set_seed(seed: i32) { *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Mt::from_seed(seed)); }
+fn with<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    peek(f)
+}
+
+pub fn set_seed(seed: i32) {
+    VERSION.fetch_add(1, Ordering::Relaxed);
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Mt::from_seed(seed));
+}
 pub fn unif_rand() -> f64 { with(Mt::unif) }
-pub fn digest() -> u64 { with(|m| m.digest()) }
+pub fn digest() -> u64 { peek(|m| m.digest()) }
+
+// ── A compiled routine's draws (R's GetRNGstate ... PutRNGstate) ──────
+//
+// R keeps two states: .Random.seed, which every R-level function loads and
+// saves, and the live C table. A routine such as optim's SANN loads the
+// table once and draws from it; an R-level draw in between (an `rnorm` in
+// the objective or the candidate generator) reloads .Random.seed into the
+// table, discarding the routine's draws since; the routine's final
+// PutRNGstate saves the table. STATE here is .Random.seed; C_LIVE the table
+// with the VERSION it was last synced at.
+
+static C_LIVE: Mutex<Option<(Mt, u64)>> = Mutex::new(None);
+
+/// GetRNGstate at the start of a compiled routine.
+pub fn c_begin() {
+    let m = peek(|m| m.clone());
+    *C_LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some((m, VERSION.load(Ordering::Relaxed)));
+}
+
+/// unif_rand inside the routine.
+pub fn c_unif() -> f64 {
+    let v = VERSION.load(Ordering::Relaxed);
+    let mut g = C_LIVE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((m, sync)) = g.as_mut() else { drop(g); return unif_rand() };
+    if *sync != v { *m = peek(|s| s.clone()); *sync = v; }
+    m.unif()
+}
+
+/// norm_rand inside the routine (inversion, as `norm_rand`).
+pub fn c_norm() -> f64 {
+    const BIG: f64 = 134_217_728.0;
+    let u = c_unif();
+    let u = (BIG * u).trunc() + c_unif();
+    crate::dist::qnorm_approx(u / BIG)
+}
+
+/// PutRNGstate at the end: the table becomes .Random.seed, unless R-level
+/// draws came after the routine's last draw (then they are already it).
+pub fn c_end() {
+    if let Some((m, sync)) = C_LIVE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if sync == VERSION.load(Ordering::Relaxed) {
+            *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
+        }
+    }
+}
+
+/// The routine stopped with an error: R never reaches PutRNGstate.
+pub fn c_abort() { C_LIVE.lock().unwrap_or_else(|e| e.into_inner()).take(); }
 
 /// A standard normal by inversion: two uniforms make a 2^27-scaled value,
 /// then qnorm (R's snorm.c, INVERSION).

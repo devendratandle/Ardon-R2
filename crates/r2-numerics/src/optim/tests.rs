@@ -91,3 +91,25 @@ fn conjugate_gradients() {
     ctl.cg_type = 4;
     assert_eq!(optim(&mut p, &[0.0, 0.0], Method::Cg, &ctl).unwrap_err(), "unknown 'type' in \"CG\" method of 'optim'");
 }
+
+/// SANN with a small deterministic generator: it must improve on the start
+/// and report R's counts (maxit, NA).
+#[test]
+fn simulated_annealing() {
+    struct Q { s: u64 }
+    impl Q {
+        fn u(&mut self) -> f64 { self.s = self.s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((self.s >> 11) as f64 + 0.5) / (1u64 << 53) as f64 }
+    }
+    impl Problem for Q {
+        type Error = String;
+        fn value(&mut self, x: &[f64]) -> Result<f64, String> { Ok((x[0] - 3.0).powi(2) + (x[1] + 1.0).powi(2)) }
+        fn gradient(&mut self, _: &[f64]) -> Option<Result<Vec<f64>, String>> { None }
+        fn error(&self, msg: String) -> String { msg }
+        fn unif_rand(&mut self) -> f64 { self.u() }
+        fn norm_rand(&mut self) -> f64 { let (a, b) = (self.u(), self.u()); (-2.0 * a.ln()).sqrt() * (6.283185307179586 * b).cos() }
+    }
+    let mut p = Q { s: 42 };
+    let r = optim(&mut p, &[0.0, 0.0], Method::Sann, &Control::new(2, Method::Sann)).unwrap();
+    assert!(r.value < 0.05, "{:?} {}", r.par, r.value);
+    assert_eq!((r.fncount, r.grcount, r.fail), (10000, None, 0));
+}
