@@ -173,12 +173,22 @@ impl ColumnarF64 {
         // R's long-double sum (rsum.rs): correctly rounded, R's last bit.
         if self.is_dense() { return Some(rsum::sum(self.values())); }
         if !na_rm { return None; }
-        let bits = self.valid_bits.as_ref().unwrap();
-        let mut s = rsum::Acc::default();
-        for i in 0..self.len {
-            if (bits[i / 8] >> (i % 8)) & 1 == 1 { s.add(self.values[i]); }
+        Some(rsum::sum_valid(&self.values[..self.len], self.valid_bits.as_ref().unwrap()))
+    }
+
+    /// The present (non-null) values in order: one pass, a byte of validity
+    /// at a time (whole bytes of present values copy straight through).
+    pub fn valid_values(&self) -> Vec<f64> {
+        let Some(bits) = self.valid_bits.as_ref() else { return self.values().to_vec() };
+        let mut out = Vec::with_capacity(self.len - self.null_count);
+        for (b, &byte) in bits.iter().enumerate() {
+            let lo = b * 8;
+            if lo >= self.len { break; }
+            let hi = (lo + 8).min(self.len);
+            if byte == 0xff && hi - lo == 8 { out.extend_from_slice(&self.values[lo..hi]); continue; }
+            for i in lo..hi { if (byte >> (i - lo)) & 1 == 1 { out.push(self.values[i]); } }
         }
-        Some(s.value())
+        out
     }
 
     /// Arithmetic mean, R's two-pass long-double form. With nulls and
@@ -187,8 +197,7 @@ impl ColumnarF64 {
         if self.len == 0 { return None; }
         if self.is_dense() { return Some(rsum::mean(self.values())); }
         if !na_rm { return None; }
-        let bits = self.valid_bits.as_ref().unwrap();
-        let kept: Vec<f64> = (0..self.len).filter(|&i| (bits[i / 8] >> (i % 8)) & 1 == 1).map(|i| self.values[i]).collect();
+        let kept = self.valid_values();
         if kept.is_empty() { None } else { Some(rsum::mean(&kept)) }
     }
 

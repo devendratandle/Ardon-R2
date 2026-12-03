@@ -962,7 +962,7 @@ impl RVal {
             RVal::Matrix(m) => {
                 // Already contiguous f64; treat as dense column. NaN entries
                 // are *valid values* in Matrix (same as r2-engine convention).
-                Some(r2_arrow::ColumnarF64::from_vec(m.data.clone()))
+                Some(r2_arrow::ColumnarF64::from_vec(m.data.to_vec()))
             }
             _ => None,
         }

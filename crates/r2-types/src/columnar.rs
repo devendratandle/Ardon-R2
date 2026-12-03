@@ -43,80 +43,90 @@ pub type Character = Option<Arc<str>>;
 /// materialises the `Vec<Option<f64>>` if it wasn't built yet. So legacy
 /// callers see no behavior change, only better performance on the paths
 /// that stay columnar end-to-end.
+/// The two cached forms, shared by every clone of a `Reals`.
 #[derive(Debug, Default)]
-pub struct Reals {
+struct RealsCache {
     data: std::sync::OnceLock<Vec<Real>>,
     columnar: std::sync::OnceLock<std::sync::Arc<r2_arrow::ColumnarF64>>,
+}
+
+impl Clone for RealsCache {
+    fn clone(&self) -> Self {
+        let c = RealsCache::default();
+        if let Some(v) = self.data.get() { let _ = c.data.set(v.clone()); }
+        if let Some(a) = self.columnar.get() { let _ = c.columnar.set(a.clone()); }
+        c
+    }
+}
+
+/// A double vector. Clones share one cache behind an `Arc` (R's
+/// copy-on-write): a variable read or an argument costs a pointer copy,
+/// and a columnar view built by one holder serves all of them. Mutation
+/// (`DerefMut`) copies first when the cache is shared.
+#[derive(Debug, Default, Clone)]
+pub struct Reals {
+    c: Arc<RealsCache>,
 }
 
 impl Reals {
     /// Build from a `Vec<Real>` (legacy boxed form). The columnar view
     /// materialises on first `.columnar()` call.
     pub fn new(data: Vec<Real>) -> Self {
-        let r = Reals { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        let _ = r.data.set(data);
-        r
+        let c = RealsCache::default();
+        let _ = c.data.set(data);
+        Reals { c: Arc::new(c) }
     }
 
     /// Build from a pre-computed `ColumnarF64` without materialising the
     /// boxed `Vec<Real>` form. The latter only gets built if a caller
     /// later accesses `&[Real]` via `Deref` / `iter()` / `as_vec()`.
-    /// This is the F.3 zero-conversion path used by the engine binary
-    /// fast path and any builtin that produces dense f64.
     pub fn from_columnar(col: r2_arrow::ColumnarF64) -> Self {
-        let r = Reals { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        let _ = r.columnar.set(std::sync::Arc::new(col));
-        r
+        let c = RealsCache::default();
+        let _ = c.columnar.set(std::sync::Arc::new(col));
+        Reals { c: Arc::new(c) }
     }
 
-    /// Build from a dense `Vec<f64>` with no nulls (the common case for
-    /// `rnorm`, `runif`, `seq`, etc. that produce no NAs by construction).
-    /// Skips the `Option<f64>` allocation entirely — the columnar form is
-    /// built as a tight memcpy of the dense `Vec<f64>`. The boxed
-    /// `Vec<Real>` view materialises only if a caller asks for `&[Real]`.
+    /// Build from a dense `Vec<f64>` with no nulls (no `Option` boxing).
     pub fn from_dense_f64(data: Vec<f64>) -> Self {
         Self::from_columnar(r2_arrow::ColumnarF64::from_vec(data))
     }
 
     /// Consume into a `Vec<Real>`, materialising from columnar if needed.
-    pub fn into_inner(mut self) -> Vec<Real> {
-        if self.data.get().is_some() {
-            self.data.take().unwrap()
-        } else if let Some(c) = self.columnar.get() {
-            c.to_options()
-        } else {
-            Vec::new()
+    pub fn into_inner(self) -> Vec<Real> {
+        match Arc::try_unwrap(self.c) {
+            Ok(mut c) => match c.data.take() {
+                Some(v) => v,
+                None => c.columnar.get().map(|a| a.to_options()).unwrap_or_default(),
+            },
+            Err(a) => match a.data.get() {
+                Some(v) => v.clone(),
+                None => a.columnar.get().map(|c| c.to_options()).unwrap_or_default(),
+            },
         }
     }
 
-    /// Get a reference to the boxed-form `Vec<Real>`, materialising if
-    /// only the columnar form is set. O(n) on the first call after
-    /// `from_columnar`; O(1) thereafter.
+    /// The boxed-form `Vec<Real>`, materialised (once, for all clones) if
+    /// only the columnar form is set.
     pub fn as_vec(&self) -> &Vec<Real> {
-        self.data.get_or_init(|| {
-            match self.columnar.get() {
-                Some(c) => c.to_options(),
-                None => Vec::new(),
-            }
+        self.c.data.get_or_init(|| match self.c.columnar.get() {
+            Some(c) => c.to_options(),
+            None => Vec::new(),
         })
     }
 
-    /// Get the cached `Arc<ColumnarF64>`, materialising from the boxed
-    /// form if only that is set. O(n) on first call; O(1) thereafter.
+    /// The cached `Arc<ColumnarF64>`, materialised (once, for all clones)
+    /// from the boxed form if only that is set.
     pub fn columnar(&self) -> std::sync::Arc<r2_arrow::ColumnarF64> {
-        self.columnar.get_or_init(|| {
-            match self.data.get() {
-                Some(v) => std::sync::Arc::new(r2_arrow::ColumnarF64::from_option_slice(v)),
-                None => std::sync::Arc::new(r2_arrow::ColumnarF64::from_vec(Vec::new())),
-            }
+        self.c.columnar.get_or_init(|| match self.c.data.get() {
+            Some(v) => std::sync::Arc::new(r2_arrow::ColumnarF64::from_option_slice(v)),
+            None => std::sync::Arc::new(r2_arrow::ColumnarF64::from_vec(Vec::new())),
         }).clone()
     }
 
-    /// Length without forcing materialisation of either form — answers
-    /// from whichever is already populated.
+    /// Length without forcing materialisation of either form.
     pub fn len_fast(&self) -> usize {
-        if let Some(v) = self.data.get() { v.len() }
-        else if let Some(c) = self.columnar.get() { c.len() }
+        if let Some(v) = self.c.data.get() { v.len() }
+        else if let Some(c) = self.c.columnar.get() { c.len() }
         else { 0 }
     }
 
@@ -125,24 +135,12 @@ impl Reals {
 
     /// True when the Arrow form is already cached — `.columnar()` is then
     /// O(1), so columnar kernels are profitable at ANY length (no repack).
-    pub fn has_columnar(&self) -> bool { self.columnar.get().is_some() }
-}
-
-impl Clone for Reals {
-    fn clone(&self) -> Self {
-        // Preserve whichever forms are already cached. Arc clone is cheap;
-        // the data Vec clones in O(n) if it was materialised.
-        let r = Reals { data: std::sync::OnceLock::new(), columnar: std::sync::OnceLock::new() };
-        if let Some(v) = self.data.get()     { let _ = r.data.set(v.clone()); }
-        if let Some(c) = self.columnar.get() { let _ = r.columnar.set(c.clone()); }
-        r
-    }
+    pub fn has_columnar(&self) -> bool { self.c.columnar.get().is_some() }
 }
 
 impl PartialEq for Reals {
     fn eq(&self, other: &Self) -> bool {
-        // Compare via boxed form for now; future could compare columnar.
-        self.as_vec() == other.as_vec()
+        Arc::ptr_eq(&self.c, &other.c) || self.as_vec() == other.as_vec()
     }
 }
 
@@ -153,20 +151,17 @@ impl std::ops::Deref for Reals {
 
 impl std::ops::DerefMut for Reals {
     fn deref_mut(&mut self) -> &mut [Real] {
-        // Mutation requires the boxed form. Materialise if needed.
-        if self.data.get().is_none() {
-            let v = match self.columnar.get() {
-                Some(c) => c.to_options(),
-                None => Vec::new(),
-            };
-            let _ = self.data.set(v);
+        // Copy-on-write: a shared cache is cloned before it changes.
+        let c = Arc::make_mut(&mut self.c);
+        if c.data.get().is_none() {
+            let v = match c.columnar.get() { Some(a) => a.to_options(), None => Vec::new() };
+            let _ = c.data.set(v);
         }
         // Mutating invalidates the columnar cache.
-        self.columnar = std::sync::OnceLock::new();
-        self.data.get_mut().unwrap()
+        c.columnar = std::sync::OnceLock::new();
+        c.data.get_mut().unwrap().as_mut_slice()
     }
 }
-
 impl From<Vec<Real>> for Reals {
     fn from(v: Vec<Real>) -> Self { Reals::new(v) }
 }

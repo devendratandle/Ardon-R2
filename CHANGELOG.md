@@ -11,6 +11,23 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Copy-on-write values; RNG block; na.rm and order at R's speed — 2026-12-03
+
+- **Matrices and double vectors are shared copy-on-write, as in R.** A
+  variable read or function argument used to copy every cell: reading a 1e7
+  matrix cost 35 ms (R: 0.05), a vector with NAs re-built its fast form on
+  every call. Now a read is a pointer copy and the first write copies.
+  `colSums` 9 vs R 13 ms, `rowSums` 12 vs 23, `colMeans` 9 vs 13,
+  `rowMeans` 12 vs 23 (1e7 cells).
+- **`na.rm = TRUE` paths** (1e6 values, 1% NA): `sum` 0.8 vs R 1.5 ms (a
+  masked SIMD sum over the Arrow validity bits, no copy), `mean` 4 vs 10,
+  `var` 5 vs 6.5. `order` uses a stable radix sort as R does: 46 vs 46 ms
+  (was 55). `sort` 58 vs 74, `merge` 20 vs 337 (numeric keys), 410 vs 2380
+  (character keys).
+- **RNG block** (`r2_stats::mt::RngSection`, `r2_numerics::random`): R's
+  GetRNGstate / PutRNGstate for any compiled routine that draws while it
+  calls R code; SANN is its first user.
+
 ### Building block: nlm; `attr<-` and `class<-` — 2026-12-03
 
 - **New: `nlm()`**, R's Dennis–Schnabel UNCMIN as R calls it (line search,

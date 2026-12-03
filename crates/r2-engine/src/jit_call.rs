@@ -75,7 +75,7 @@ fn num1(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) 
 /// A matrix of `like`'s shape and dimnames holding `data`.
 fn matrix_like(like: &Matrix, data: Vec<f64>) -> RVal {
     RVal::Matrix(Matrix {
-        data, nrow: like.nrow, ncol: like.ncol,
+        data: data.into(), nrow: like.nrow, ncol: like.ncol,
         col_names: like.col_names.clone(), row_names: like.row_names.clone(),
     })
 }

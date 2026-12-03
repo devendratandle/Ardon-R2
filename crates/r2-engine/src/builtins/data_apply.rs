@@ -27,7 +27,7 @@ use crate::err;
 // Returns (data, nrows). Matrix input contributes ncol columns of nrow rows.
 fn coerce_to_columns(v: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
     match v {
-        RVal::Matrix(m) => Ok((m.data.clone(), m.nrow, m.ncol)),
+        RVal::Matrix(m) => Ok((m.data.to_vec(), m.nrow, m.ncol)),
         RVal::Numeric(vs, _) => {
             let n = vs.len();
             let data: Vec<f64> = vs.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
@@ -88,7 +88,7 @@ pub(crate) fn bi_rbind(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     let mut blocks: Vec<(Vec<f64>, usize, usize)> = Vec::with_capacity(a.len());
     for arg in a {
         let (data, nrow, ncol) = match &arg.value {
-            RVal::Matrix(m) => (m.data.clone(), m.nrow, m.ncol),
+            RVal::Matrix(m) => (m.data.to_vec(), m.nrow, m.ncol),
             other => {
                 let (d, n, _) = coerce_to_columns(other)?;
                 // Vector → 1 row, n columns

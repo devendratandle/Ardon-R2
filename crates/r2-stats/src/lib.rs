@@ -235,6 +235,7 @@ macro_rules! reduce_builtin_legacy {
                         if let Some(f) = dense {
                             let col = v.columnar();
                             if col.is_dense() { return Ok(RVal::Numeric(vec![f(col.values())].into(), Attrs::default())); }
+                            if na_rm { return Ok(RVal::Numeric(vec![f(&col.valid_values())].into(), Attrs::default())); }
                         }
                         if na_rm {
                             let opts: Vec<Real> =

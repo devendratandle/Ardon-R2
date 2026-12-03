@@ -95,7 +95,7 @@ struct Rhs<'a> { data: Vec<f64>, nrow: usize, ncol: usize, source: &'a RVal }
 fn rhs<'a>(y: Option<&'a RVal>, n: usize) -> Result<Rhs<'a>, R2Err> {
     let Some(source) = y else { return fail("argument \"y\" is missing, with no default") };
     let (data, nrow, ncol) = match source {
-        RVal::Matrix(m) => (m.data.clone(), m.nrow, m.ncol),
+        RVal::Matrix(m) => (m.data.to_vec(), m.nrow, m.ncol),
         RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..) => {
             let d = reals(source)?;
             let len = d.len();
@@ -121,7 +121,7 @@ impl Rhs<'_> {
     fn finish(self) -> RVal {
         match self.source {
             RVal::Matrix(m) => RVal::Matrix(Matrix {
-                data: self.data, nrow: m.nrow, ncol: m.ncol,
+                data: self.data.into(), nrow: m.nrow, ncol: m.ncol,
                 col_names: m.col_names.clone(), row_names: m.row_names.clone(),
             }),
             RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => RVal::Numeric(
@@ -218,7 +218,7 @@ fn coef(q: &Qr<'_>, y: &Rhs<'_>) -> Result<RVal, R2Err> {
     });
     Ok(match y.source {
         RVal::Matrix(m) => RVal::Matrix(Matrix {
-            data: out, nrow: p, ncol: y.ncol, col_names: m.col_names.clone(), row_names: names,
+            data: out.into(), nrow: p, ncol: y.ncol, col_names: m.col_names.clone(), row_names: names,
         }),
         _ => RVal::Numeric(
             out.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect(),
@@ -255,7 +255,7 @@ fn r_factor(m: &Matrix, rows: usize) -> Matrix {
         for i in 0..rows.min(j + 1) { data[j * rows + i] = m.data[j * m.nrow + i]; }
     }
     Matrix {
-        data, nrow: rows, ncol: m.ncol, col_names: m.col_names.clone(),
+        data: data.into(), nrow: rows, ncol: m.ncol, col_names: m.col_names.clone(),
         row_names: m.row_names.as_ref().map(|r| r[..rows].to_vec()),
     }
 }
@@ -283,7 +283,7 @@ pub fn bi_qr_x(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let r = r_factor(q.m, n);
     let mut res = if cols < p {
         Matrix {
-            data: r.data[..cols * n].to_vec(), nrow: n, ncol: cols,
+            data: r.data[..cols * n].to_vec().into(), nrow: n, ncol: cols,
             col_names: r.col_names.as_ref().map(|c| c[..cols].to_vec()), row_names: r.row_names.clone(),
         }
     } else if cols > p {

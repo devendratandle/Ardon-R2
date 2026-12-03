@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// Used by both cbind (vector→1col) and rbind (vector→1row).
 pub(crate) fn coerce_to_columns(v: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
     match v {
-        RVal::Matrix(m) => Ok((m.data.clone(), m.nrow, m.ncol)),
+        RVal::Matrix(m) => Ok((m.data.to_vec(), m.nrow, m.ncol)),
         RVal::Numeric(vs, _) => {
             let n = vs.len();
             let data: Vec<f64> = vs.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
@@ -125,7 +125,7 @@ pub fn bi_rbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for (i, arg) in a.iter().enumerate() {
         match &arg.value {
             RVal::Null => {}
-            RVal::Matrix(m) => blocks.push((m.data.clone(), m.nrow, m.ncol)),
+            RVal::Matrix(m) => blocks.push((m.data.to_vec(), m.nrow, m.ncol)),
             other => if let Some(d) = recycled(other, ncol, "rbind", "columns", i)? { blocks.push((d, 1, ncol)); },
         }
     }
@@ -191,7 +191,7 @@ pub fn bi_cbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
         };
         let (data, ncol) = match &arg.value {
             RVal::Null => continue,
-            RVal::Matrix(m) => (m.data.clone(), m.ncol),
+            RVal::Matrix(m) => (m.data.to_vec(), m.ncol),
             other => match recycled(other, nrow, "cbind", "rows", i)? { Some(d) => (d, 1), None => continue },
         };
         if names.is_some() { any_names = true; }
@@ -237,7 +237,7 @@ mod tests {
             RVal::Matrix(m) => {
                 assert_eq!(m.nrow, 3);
                 assert_eq!(m.ncol, 2);
-                assert_eq!(m.data, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+                assert_eq!(*m.data, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
             }
             other => panic!("expected Matrix, got {:?}", other.type_name()),
         }
@@ -253,7 +253,7 @@ mod tests {
         match bi_rbind(&[vector(&[1.0, 2.0]), vector(&[3.0, 4.0, 5.0])]).unwrap() {
             RVal::Matrix(m) => {
                 assert_eq!((m.nrow, m.ncol), (2, 3));
-                assert_eq!(m.data, vec![1.0, 3.0, 2.0, 4.0, 1.0, 5.0]);
+                assert_eq!(*m.data, vec![1.0, 3.0, 2.0, 4.0, 1.0, 5.0]);
             }
             other => panic!("expected a matrix, got {}", other.type_name()),
         }

@@ -12,7 +12,7 @@ fn run(script: &str) -> Vec<f64> {
         last = e.eval(&ex).unwrap_or_else(|err| panic!("{script}: {}", err.msg));
     }
     match last {
-        RVal::Matrix(m) => m.data,
+        RVal::Matrix(m) => m.data.into_vec(),
         v => v.as_reals().unwrap().iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
     }
 }

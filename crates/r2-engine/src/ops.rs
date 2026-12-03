@@ -58,7 +58,7 @@ impl Engine {
             if let Some((nr, nc)) = mat_dims {
                 let to_data = |e: &mut Self, v: &RVal| -> Result<Vec<f64>, R2Err> {
                     Ok(match v {
-                        RVal::Matrix(m) => m.data.clone(),
+                        RVal::Matrix(m) => m.data.to_vec(),
                         other => e.as_reals(other)?.into_iter()
                             .map(|o| o.unwrap_or(f64::NAN)).collect(),
                     })

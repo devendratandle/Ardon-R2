@@ -9,9 +9,44 @@ use std::sync::Arc;
 // Stored column-major (like R/Fortran) for BLAS compatibility.
 // ═══════════════════════════════════════════════════════════════════════
 
+/// A matrix's cells, shared copy-on-write as R shares them: a variable read
+/// or a function argument clones the handle, not the cells; the first
+/// write while another holder exists copies (Arc::make_mut). Reads deref
+/// to the Vec, so `m.data[i]`, `&m.data[a..b]`, `m.data.iter()` are as before.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cells(Arc<Vec<f64>>);
+
+impl Cells {
+    /// The cells as an owned Vec (no copy when this is the only holder).
+    pub fn into_vec(self) -> Vec<f64> { Arc::try_unwrap(self.0).unwrap_or_else(|a| (*a).clone()) }
+}
+
+impl std::ops::Deref for Cells {
+    type Target = Vec<f64>;
+    fn deref(&self) -> &Vec<f64> { &self.0 }
+}
+
+impl std::ops::DerefMut for Cells {
+    fn deref_mut(&mut self) -> &mut Vec<f64> { Arc::make_mut(&mut self.0) }
+}
+
+impl FromIterator<f64> for Cells {
+    fn from_iter<I: IntoIterator<Item = f64>>(it: I) -> Cells { Cells(Arc::new(it.into_iter().collect())) }
+}
+
+impl From<Vec<f64>> for Cells {
+    fn from(v: Vec<f64>) -> Cells { Cells(Arc::new(v)) }
+}
+
+impl<'a> IntoIterator for &'a Cells {
+    type Item = &'a f64;
+    type IntoIter = std::slice::Iter<'a, f64>;
+    fn into_iter(self) -> Self::IntoIter { self.0.iter() }
+}
+
 #[derive(Debug, Clone)]
 pub struct Matrix {
-    pub data: Vec<f64>,     // column-major storage, no NA (use NaN for missing)
+    pub data: Cells,        // column-major storage, no NA (use NaN for missing)
     pub nrow: usize,
     pub ncol: usize,
     pub col_names: Option<Vec<Arc<str>>>,
@@ -21,7 +56,7 @@ pub struct Matrix {
 impl Matrix {
     pub fn new(data: Vec<f64>, nrow: usize, ncol: usize) -> Self {
         assert_eq!(data.len(), nrow * ncol, "data length must equal nrow * ncol");
-        Matrix { data, nrow, ncol, col_names: None, row_names: None }
+        Matrix { data: data.into(), nrow, ncol, col_names: None, row_names: None }
     }
 
     pub fn zeros(nrow: usize, ncol: usize) -> Self {
@@ -88,7 +123,7 @@ impl Matrix {
 
     /// Scalar multiplication — uses r2-linalg dscal kernel
     pub fn scale(&self, s: f64) -> Matrix {
-        let mut data = self.data.clone();
+        let mut data = self.data.to_vec();
         r2_linalg::dscal(s, &mut data);
         Matrix::new(data, self.nrow, self.ncol)
     }

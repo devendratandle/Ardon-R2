@@ -98,6 +98,25 @@ mod avx {
         (hs, ls, done)
     }
 
+    /// [`sum`] continuing from given lanes (xs a multiple of eight long).
+    #[target_feature(enable = "avx")]
+    pub(super) unsafe fn sum_into(hs: &mut [f64; 8], ls: &mut [f64; 8], xs: &[f64]) {
+        let p = xs.as_ptr();
+        let z = _mm256_setzero_pd();
+        let (mut h0, mut h1) = (_mm256_loadu_pd(hs.as_ptr()), _mm256_loadu_pd(hs.as_ptr().add(4)));
+        let (mut l0, mut l1) = (_mm256_loadu_pd(ls.as_ptr()), _mm256_loadu_pd(ls.as_ptr().add(4)));
+        let mut i = 0;
+        while i < xs.len() {
+            step(&mut h0, &mut l0, _mm256_loadu_pd(p.add(i)), z);
+            step(&mut h1, &mut l1, _mm256_loadu_pd(p.add(i + 4)), z);
+            i += 8;
+        }
+        _mm256_storeu_pd(hs.as_mut_ptr(), h0);
+        _mm256_storeu_pd(hs.as_mut_ptr().add(4), h1);
+        _mm256_storeu_pd(ls.as_mut_ptr(), l0);
+        _mm256_storeu_pd(ls.as_mut_ptr().add(4), l1);
+    }
+
     #[target_feature(enable = "avx")]
     pub(super) unsafe fn sum(xs: &[f64]) -> Lanes {
         let n8 = xs.len() / 8 * 8;
@@ -166,4 +185,43 @@ pub(super) fn scalar_parts(xs: &[f64], s: f64, ys: &[f64]) -> (f64, f64, f64) {
     let b = finish([0.0; 8], [0.0; 8], 0, xs.len(), |i| two_sum(xs[i], -s)).value();
     let c = finish([0.0; 8], [0.0; 8], 0, xs.len(), |i| ((xs[i] - s) * (ys[i] - s), 0.0)).value();
     (a, b, c)
+}
+
+/// Σ of the present values: `bits` is Arrow validity (bit i of byte i/8).
+/// Runs of fully present bytes go through the eight lanes as in [`sum2`]
+/// (element j of a run to lane j mod 8, runs start on byte boundaries);
+/// a byte with an NA steps only its present lanes. No copy of the data.
+pub(super) fn sum2_masked(xs: &[f64], bits: &[u8]) -> Acc {
+    let n = xs.len();
+    let (mut hs, mut ls) = ([0.0_f64; 8], [0.0_f64; 8]);
+    let nb = n / 8;
+    let mut b = 0;
+    while b < nb {
+        if bits[b] == 0xff {
+            let start = b;
+            while b < nb && bits[b] == 0xff { b += 1; }
+            run_into(&mut hs, &mut ls, &xs[start * 8..b * 8]);
+        } else {
+            let byte = bits[b];
+            for k in 0..8 { if (byte >> k) & 1 == 1 { step(&mut hs[k], &mut ls[k], xs[b * 8 + k], 0.0); } }
+            b += 1;
+        }
+    }
+    for i in nb * 8..n {
+        if (bits[i / 8] >> (i % 8)) & 1 == 1 { step(&mut hs[i - nb * 8], &mut ls[i - nb * 8], xs[i], 0.0); }
+    }
+    let mut a = Acc::part(hs[0], ls[0]);
+    for k in 1..8 { a.merge(Acc::part(hs[k], ls[k])); }
+    a
+}
+
+/// Continue the eight lanes over `xs` (a multiple of eight long).
+fn run_into(hs: &mut [f64; 8], ls: &mut [f64; 8], xs: &[f64]) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx() {
+        // SAFETY: AVX is present (checked above).
+        unsafe { avx::sum_into(hs, ls, xs) };
+        return;
+    }
+    for c in xs.chunks_exact(8) { for k in 0..8 { step(&mut hs[k], &mut ls[k], c[k], 0.0); } }
 }

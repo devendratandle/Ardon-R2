@@ -176,24 +176,14 @@ fn order_numeric(key: &SortCol, decreasing: bool, na_last: NaLast) -> Vec<usize>
         };
         match v { Some(v) => pairs.push((v, i)), None => missing.push(i) }
     }
-    if decreasing {
-        pairs.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    } else {
-        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    }
-    // total_cmp orders -0.0 before 0.0; R treats them as equal, so restore
-    // position order within a run of zeros.
-    let mut idx: Vec<usize> = Vec::with_capacity(n);
-    let mut k = 0;
-    while k < pairs.len() {
-        if pairs[k].0 == 0.0 {
-            let start = k;
-            while k < pairs.len() && pairs[k].0 == 0.0 { k += 1; }
-            let mut zeros: Vec<usize> = pairs[start..k].iter().map(|p| p.1).collect();
-            zeros.sort_unstable();
-            idx.extend(zeros);
-        } else { idx.push(pairs[k].1); k += 1; }
-    }
+    // R's radix order: stable, ties keep their positions. -0 and 0 are
+    // equal in R, so -0 is keyed as 0.
+    let mut keyed: Vec<(u64, usize)> = pairs.iter().map(|&(v, i)| {
+        let k = order_key(if v == 0.0 { 0.0 } else { v });
+        (if decreasing { !k } else { k }, i)
+    }).collect();
+    radix_sort(&mut keyed);
+    let mut idx: Vec<usize> = keyed.into_iter().map(|(_, i)| i).collect();
     match na_last {
         NaLast::Remove => {}
         NaLast::Last => idx.extend(missing),
@@ -202,6 +192,43 @@ fn order_numeric(key: &SortCol, decreasing: bool, na_last: NaLast) -> Vec<usize>
     idx
 }
 
+
+/// A double as an unsigned key in the same order (NaN never reaches here):
+/// positives flip the sign bit, negatives flip every bit.
+#[inline]
+fn order_key(v: f64) -> u64 {
+    let b = v.to_bits();
+    if b >> 63 == 1 { !b } else { b ^ (1 << 63) }
+}
+
+/// Stable LSD radix sort of (key, position) pairs by key: 11-bit digits,
+/// all six histograms in one pass, a pass skipped when every key has the
+/// same digit there (the high digits of doubles in a narrow range).
+fn radix_sort(v: &mut Vec<(u64, usize)>) {
+    const BITS: u32 = 11;
+    const PASSES: usize = 6; // 66 >= 64 bits
+    const B: usize = 1 << BITS;
+    let n = v.len();
+    if n < 2 { return; }
+    let mut hist = vec![[0usize; B]; PASSES];
+    for &(k, _) in v.iter() {
+        for (p, h) in hist.iter_mut().enumerate() { h[((k >> (BITS as usize * p)) as usize) & (B - 1)] += 1; }
+    }
+    let mut tmp: Vec<(u64, usize)> = vec![(0, 0); n];
+    for (p, h) in hist.iter().enumerate() {
+        if h.iter().any(|&c| c == n) { continue; } // one digit value: nothing moves
+        let mut pos = [0usize; B];
+        let mut s = 0;
+        for d in 0..B { pos[d] = s; s += h[d]; }
+        let shift = BITS as usize * p;
+        for &e in v.iter() {
+            let d = ((e.0 >> shift) as usize) & (B - 1);
+            tmp[pos[d]] = e;
+            pos[d] += 1;
+        }
+        std::mem::swap(v, &mut tmp);
+    }
+}
 /// `x[idx]` for an atomic vector or factor, keeping its type and
 /// reordering its names. Other attributes are dropped, as R's `sort`
 /// and `unique` do.

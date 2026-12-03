@@ -92,7 +92,7 @@ pub(crate) fn bi_solve(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 /// blocked triangular solves.
 fn lu_solve(m: &Matrix, b: &[f64], nrhs: usize) -> Result<Vec<f64>, R2Err> {
     let fail = |e: r2_linalg::LinalgError| R2Err { msg: format!("solve: {}", e), kind: ErrKind::Runtime };
-    let mut lu = m.data.clone();
+    let mut lu = m.data.to_vec();
     let ipiv = r2_linalg::dgetrf(m.nrow, &mut lu).map_err(fail)?;
     r2_linalg::dgetrs(m.nrow, &lu, &ipiv, b, nrhs).map_err(fail)
 }
@@ -131,7 +131,7 @@ fn triangular_solve(e: &mut Engine, a: &[EvalArg], default_upper: bool, who: &st
     if k == 0 || k > n { return err!(Runtime, "{}: 'k' out of range", who); }
 
     // Leading k×k block of r (column-major).
-    let rsub: Vec<f64> = if k == n { r.data.clone() } else {
+    let rsub: Vec<f64> = if k == n { r.data.to_vec() } else {
         let mut s = vec![0.0; k * k];
         for c in 0..k { for row in 0..k { s[c * k + row] = r.data[c * n + row]; } }
         s
@@ -589,7 +589,7 @@ pub(crate) fn bi_scale(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     let center = gn(a,"center").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
     let do_scale = gn(a,"scale").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
     let (m, n) = (mat.nrow, mat.ncol);
-    let mut x = mat.data.clone();
+    let mut x = mat.data.to_vec();
     let means = mat.col_means();
     for c in 0..n {
         let col_start = c * m;

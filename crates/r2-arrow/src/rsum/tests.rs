@@ -80,3 +80,15 @@ fn scalar_path_gives_avx_bits() {
     assert_eq!(b.to_bits(), correction(&xs, s).value().to_bits());
     assert_eq!(c.to_bits(), cross(&xs, &xs, s, s).value().to_bits());
 }
+
+/// The masked sum (validity bits, no copy) equals the sum of the values
+/// present, for patterns with full bytes, partial bytes and a tail.
+#[test]
+fn masked_sum_matches_filtered() {
+    let n: usize = 1003;
+    let xs: Vec<f64> = (0..n).map(|i| ((i * 7919) % 1000) as f64 * 0.37e-3 + 1e8 * ((i % 3) as f64 - 1.0)).collect();
+    let mut bits = vec![0u8; n.div_ceil(8)];
+    for i in 0..n { if i % 17 != 3 && !(200..264).contains(&i) { bits[i / 8] |= 1 << (i % 8); } }
+    let kept: Vec<f64> = (0..n).filter(|&i| (bits[i / 8] >> (i % 8)) & 1 == 1).map(|i| xs[i]).collect();
+    assert_eq!(sum_valid(&xs, &bits), sum(&kept));
+}

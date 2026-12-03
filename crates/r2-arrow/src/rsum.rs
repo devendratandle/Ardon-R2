@@ -92,6 +92,10 @@ pub fn acc_slice(xs: &[f64]) -> Acc { simd::sum2(xs) }
 /// R's `sum(x)` for doubles.
 pub fn sum(xs: &[f64]) -> f64 { acc_slice(xs).value() }
 
+/// R's `sum(x, na.rm = TRUE)` over Arrow storage: the values present per
+/// the validity bits, summed in place (no copy).
+pub fn sum_valid(xs: &[f64], bits: &[u8]) -> f64 { simd::sum2_masked(xs, bits).value() }
+
 /// R's `mean(x)`: s = sum/n, then s + sum(x - s)/n, both sums accurate
 /// (each x - s is taken exactly). NaN for n = 0.
 pub fn mean(xs: &[f64]) -> f64 {

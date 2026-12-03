@@ -59,7 +59,7 @@ pub(crate) fn bi_internal(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
         }
         "cholesky" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal cholesky: need matrix") };
-            let mut data = m.data.clone();
+            let mut data = m.data.to_vec();
             r2_linalg::dpotrf(m.nrow, &mut data)
                 .map_err(|e| R2Err{msg:format!("{}", e),kind:ErrKind::Runtime})?;
             Ok(RVal::Matrix(Matrix::new(data, m.nrow, m.ncol)))
