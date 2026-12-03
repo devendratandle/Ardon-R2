@@ -11,6 +11,32 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: optim (Nelder–Mead, BFGS, Hessian); last-bit parity — 2026-12-03
+
+- **New: `optim()` and `optimHess()`**, ported line for line from R's
+  `optim.c` into the `r2-numerics` block crate: Nelder–Mead (default), BFGS
+  (with `gr` or R's finite differences) and Brent (one parameter, through the
+  `optimize` block). R's `control` (`fnscale`, `parscale`, `ndeps`, `maxit`,
+  `abstol`, `reltol`, `alpha`, `beta`, `gamma`), `hessian = TRUE`, `...`,
+  names from `par`, R's messages. On R's own `?optim` examples `par`, `value`
+  AND the function/gradient counts equal R's. CG, L-BFGS-B (bounds) and SANN
+  are the next stage; asking for them, or for bounds, says so.
+- **Fixed: `sum()` and `mean()` differed from R in the last bit.** R sums in
+  long double; R2 summed in double. Both now accumulate in double-double (a
+  new L1 block, `r2_arrow::rsum`) and round once, and `mean` is R's two-pass
+  form: `sum(dnorm(..., log = TRUE))` now equals R to the bit, which is what
+  lets an optimiser follow R's path. Speed is R's (1e7 values: sum 14 ms,
+  mean 29 ms; R 14 and 26). A genuine NaN in a large vector is NaN again (it
+  read as NA).
+- **Fixed: `round(2.675, 2)` gave 2.68**; R 4 gives 2.67 (the double 2.675 is
+  2.67499999...). `round` is R's `fround` now.
+- **Fixed: `format(x, digits = 17)`, `print(x, digits = 17)` and
+  `sprintf("%.17g")` stopped at 16 digits**; they give R's 17.
+- Known: R2's own `exp` is within 0.51 ulp but not always correctly rounded
+  (R uses the platform libm). One such ulp changes a backtracking step in an
+  `optim` MLE that goes through `exp`: same answer, one evaluation fewer.
+- Checked against R 4.5.3: `cases/optim.R`, `cases/numeric_bits.R`.
+
 ### glm matches R at separation; logLik, AIC, BIC, nobs — 2026-12-03
 
 - **Fixed: logistic `glm` on separated or near-separated data** differed from

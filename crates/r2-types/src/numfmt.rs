@@ -16,6 +16,16 @@ fn scientific(x: f64, digits: i32) -> (bool, i32, i32, bool) {
     if x == 0.0 { return (false, 0, 1, false); }
     let neg = x < 0.0;
     let r = x.abs();
+    if digits > 15 {
+        // R (format.c): past DBL_DIG, scaling by 10^kp in double drops the
+        // last digit, so take them from an exact "%.*e" instead.
+        let s = format!("{:.*e}", (digits - 1) as usize, r);
+        let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+        let kpower: i32 = exp.parse().unwrap_or(0);
+        let ds: Vec<u8> = mant.bytes().filter(|b| b.is_ascii_digit()).collect();
+        let nsig = ds.iter().rposition(|&b| b != b'0').map_or(1, |j| j as i32 + 1);
+        return (neg, kpower, nsig, false);
+    }
     let mut kp = r.log10().floor() as i32 - digits + 1;
     // r scaled to exactly `digits` digits before the decimal point
     let mut r_prec = r / 10f64.powi(kp);

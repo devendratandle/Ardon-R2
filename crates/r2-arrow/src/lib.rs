@@ -170,31 +170,26 @@ impl Default for ColumnarF64 {
 impl ColumnarF64 {
     /// Sum of values. With nulls and `na_rm=false`, returns `None`.
     pub fn sum(&self, na_rm: bool) -> Option<f64> {
-        if self.is_dense() { return Some(self.values().iter().sum()); }
+        // R's long-double sum (rsum.rs): correctly rounded, R's last bit.
+        if self.is_dense() { return Some(rsum::sum(self.values())); }
         if !na_rm { return None; }
         let bits = self.valid_bits.as_ref().unwrap();
-        let mut s = 0.0;
+        let mut s = rsum::Acc::default();
         for i in 0..self.len {
-            if (bits[i / 8] >> (i % 8)) & 1 == 1 { s += self.values[i]; }
+            if (bits[i / 8] >> (i % 8)) & 1 == 1 { s.add(self.values[i]); }
         }
-        Some(s)
+        Some(s.value())
     }
 
-    /// Arithmetic mean. With nulls and `na_rm=false`, returns `None`.
-    /// Empty column ⇒ `None`.
+    /// Arithmetic mean, R's two-pass long-double form. With nulls and
+    /// `na_rm=false`, returns `None`. Empty column ⇒ `None`.
     pub fn mean(&self, na_rm: bool) -> Option<f64> {
         if self.len == 0 { return None; }
-        if self.is_dense() {
-            return Some(self.values().iter().sum::<f64>() / self.len as f64);
-        }
+        if self.is_dense() { return Some(rsum::mean(self.values())); }
         if !na_rm { return None; }
         let bits = self.valid_bits.as_ref().unwrap();
-        let mut s = 0.0;
-        let mut n = 0usize;
-        for i in 0..self.len {
-            if (bits[i / 8] >> (i % 8)) & 1 == 1 { s += self.values[i]; n += 1; }
-        }
-        if n == 0 { None } else { Some(s / n as f64) }
+        let kept: Vec<f64> = (0..self.len).filter(|&i| (bits[i / 8] >> (i % 8)) & 1 == 1).map(|i| self.values[i]).collect();
+        if kept.is_empty() { None } else { Some(rsum::mean(&kept)) }
     }
 
     /// Minimum value, NA-aware.
@@ -258,6 +253,7 @@ impl ColumnarF64 {
 
 #[cfg(feature = "mmap")]
 mod mmap_impl;
+pub mod rsum;
 
 #[cfg(feature = "mmap")]
 pub use mmap_impl::{MmapColumnar, MmapWriter, write_packed_f64};

@@ -8,4 +8,5 @@ description = "Ardon-R2 backend-dispatched compute kernels (reduction, map, scan
 [dependencies]
 r2-oracle = { path = "../r2-oracle" }
 r2-memory = { path = "../r2-memory" }
+r2-arrow = { path = "../r2-arrow" }
 rayon = "1.10"

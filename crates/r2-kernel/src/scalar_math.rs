@@ -135,9 +135,64 @@ pub fn trigamma(x: f64) -> f64 {
     r + (ix + 0.5 * x2 + series)
 }
 
+/// R's `round(x, digits)` (nmath/fround.c, R >= 4.0.0): of the two decimal
+/// candidates floor(x 10^d)/10^d and ceil(x 10^d)/10^d, the one nearer to
+/// the DOUBLE x, ties to the even last digit. So round(2.675, 2) is 2.67:
+/// the double 2.675 is 2.67499999999999982..., and multiplying by 100 and
+/// rounding (the old way) rounds the product, not x.
+pub fn fround(x: f64, digits: f64) -> f64 {
+    const MAX_DIGITS: f64 = 308.0;
+    if x.is_nan() || digits.is_nan() { return x + digits; }
+    if !x.is_finite() || digits > MAX_DIGITS + 15.0 || x == 0.0 { return x; }
+    if digits < -MAX_DIGITS { return 0.0; }
+    if digits == 0.0 { return x.round_ties_even(); }
+    let dig = (digits + 0.5).floor() as i32;
+    let (sgn, x) = if x < 0.0 { (-1.0, -x) } else { (1.0, x) };
+    // logb(x): the binary exponent; M_LOG10_2 = log10(2)
+    let logb = x.log2().floor();
+    if dig as f64 + (logb + 0.5) * std::f64::consts::LOG10_2 > 15.0 { return sgn * x; }
+    let (i10, xd, xu) = if dig as f64 <= MAX_DIGITS {
+        let pow10 = powi10(dig);
+        let x10 = pow10 * x;
+        let i10 = x10.floor();
+        (i10, i10 / pow10, x10.ceil() / pow10)
+    } else {
+        let p10 = powi10(dig - MAX_DIGITS as i32);
+        let pow10 = powi10(MAX_DIGITS as i32);
+        let x10 = (pow10 * x) * p10;
+        let i10 = x10.floor();
+        (i10, i10 / pow10 / p10, x10.ceil() / pow10 / p10)
+    };
+    let (du, dd) = (xu - x, x - xd);
+    sgn * if du < dd || (du == dd && i10 % 2.0 == 1.0) { xu } else { xd }
+}
+
+/// R_pow_di(10, n): repeated squaring, as R does (exact for |n| <= 22).
+fn powi10(n: i32) -> f64 {
+    let (mut x, mut k, mut r) = (10.0_f64, n.unsigned_abs(), 1.0_f64);
+    while k > 0 {
+        if k & 1 == 1 { r *= x; }
+        k >>= 1;
+        if k > 0 { x *= x; }
+    }
+    if n < 0 { 1.0 / r } else { r }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fround_is_r4() {
+        assert_eq!(fround(2.675, 2.0), 2.67);
+        assert_eq!(fround(0.15, 1.0), 0.1);   // 0.1499999999999999944...
+        assert_eq!(fround(0.25, 1.0), 0.2);   // exact tie: even
+        assert_eq!(fround(0.35, 1.0), 0.3);   // 0.34999999999999997779...
+        assert_eq!(fround(-2.5, 0.0), -2.0);
+        assert_eq!(fround(1234.5678, -2.0), 1200.0);
+        assert_eq!(fround(1e300, 2.0), 1e300);
+        assert!(fround(f64::NAN, 1.0).is_nan());
+    }
 
     #[test]
     fn exact_points() {

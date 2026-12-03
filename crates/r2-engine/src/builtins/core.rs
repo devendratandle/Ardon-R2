@@ -354,7 +354,7 @@ pub(crate) fn bi_sqrt(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     super::core::math1(e, a, r2_kernel::MapOp::Sqrt)
 }
 // R rounds half to EVEN (IEC 60559 banker's rounding): round(2.5)=2, round(3.5)=4.
-pub(crate) fn bi_round(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { let v = e.as_reals(&gv(a,0))?; let d = if a.len() > 1 { e.scalar_f64(&gv(a,1))?.unwrap_or(0.0) } else { 0.0 } as i32; let f = 10f64.powi(d); let out: Vec<Option<f64>> = v.into_iter().map(|x| x.map(|n| (n*f).round_ties_even()/f)).collect(); Ok(math1_wrap(&gv(a,0), out)) }
+pub(crate) fn bi_round(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { let v = e.as_reals(&gv(a,0))?; let d = if a.len() > 1 { e.scalar_f64(&gv(a,1))?.unwrap_or(0.0) } else { 0.0 }; let out: Vec<Option<f64>> = v.into_iter().map(|x| x.map(|n| r2_kernel::scalar_math::fround(n, d))).collect(); Ok(math1_wrap(&gv(a,0), out)) }
 pub(crate) fn bi_sort(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_data::order::bi_sort(a) }
 pub(crate) fn bi_rev(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { match &gv(a,0) {
     RVal::Numeric(v,_)   => Ok(RVal::Numeric(v.iter().rev().cloned().collect(), Attrs::default())),

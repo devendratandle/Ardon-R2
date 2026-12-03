@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 543 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 545 Built-in Functions and Operators
 
 ## Core (84)
 ```
@@ -93,7 +93,7 @@ match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received
 ```
 
-## Math (48)
+## Math (50)
 ```
 abs(x)      Absolute value          sqrt(x)     Square root
 round(x,n)  Round to n digits       log(x)      Natural log
@@ -138,6 +138,8 @@ tensor(data,shape=)  n-dimensional array constructor
 uniroot(f,interval,...)  Root of f by Brent's method, as R (→ $root, $f.root, $iter, $estim.prec)
 integrate(f,lower,upper,...) Adaptive QUADPACK integral (dqags/dqagi, infinite limits) as R (→ $value, $abs.error)
 optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's method, as R (→ $minimum, $objective)
+optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
+optimHess(par,fn,gr,...) Numerical Hessian as R's optimHess (central differences of the gradient)
 ```
 
 ## Statistics (91)

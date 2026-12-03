@@ -34,6 +34,18 @@ pub trait ReduceBackend: Send + Sync {
     fn reduce(&self, op: ReduceOp, data: &[Option<f64>]) -> Option<f64>;
 }
 
+/// The values, or `None` (NA) if any is missing.
+fn dense(data: &[Option<f64>]) -> Option<Vec<f64>> { data.iter().copied().collect() }
+
+/// A parallel double-double sum; `None` if any value is NA. A real NaN
+/// stays NaN (it used to be mistaken for NA).
+fn par_acc(data: &[Option<f64>]) -> Option<r2_arrow::rsum::Acc> {
+    use r2_arrow::rsum::Acc;
+    data.par_chunks(1 << 14)
+        .map(|c| c.iter().try_fold(Acc::default(), |mut a, x| { a.add((*x)?); Some(a) }))
+        .try_reduce(Acc::default, |mut a, b| { a.merge(b); Some(a) })
+}
+
 // ── Serial backend ───────────────────────────────────────────────────
 
 pub struct SerialBackend;
@@ -42,10 +54,11 @@ impl ReduceBackend for SerialBackend {
     fn reduce(&self, op: ReduceOp, data: &[Option<f64>]) -> Option<f64> {
         let n = data.len();
         match op {
-            ReduceOp::Sum => data.iter().try_fold(0.0_f64, |acc, x| x.map(|v| acc + v)),
+            // R's long-double sum and two-pass mean (r2_arrow::rsum).
+            ReduceOp::Sum => dense(data).map(|d| r2_arrow::rsum::sum(&d)),
             ReduceOp::Mean => {
                 if n == 0 { return None; }
-                data.iter().try_fold(0.0_f64, |acc, x| x.map(|v| acc + v)).map(|s| s / n as f64)
+                dense(data).map(|d| r2_arrow::rsum::mean(&d))
             }
             ReduceOp::Min => {
                 if n == 0 { return None; }
@@ -121,14 +134,18 @@ impl ReduceBackend for RayonBackend {
     fn reduce(&self, op: ReduceOp, data: &[Option<f64>]) -> Option<f64> {
         let n = data.len();
         match op {
-            ReduceOp::Sum => {
-                let s: f64 = data.par_iter().map(|x| x.unwrap_or(f64::NAN)).sum();
-                if s.is_nan() { None } else { Some(s) }
-            }
+            // Chunks accumulate in double-double and merge exactly, so the
+            // split points (work stealing) cannot change the rounded result.
+            ReduceOp::Sum => par_acc(data).map(|a| a.value()),
             ReduceOp::Mean => {
                 if n == 0 { return None; }
-                let s: f64 = data.par_iter().map(|x| x.unwrap_or(f64::NAN)).sum();
-                if s.is_nan() { None } else { Some(s / n as f64) }
+                let s = par_acc(data)?.value() / n as f64;
+                if !s.is_finite() { return Some(s); }
+                // NAs were ruled out by par_acc, so every value is present.
+                let t = data.par_chunks(1 << 14)
+                    .map(|c| { let d: Vec<f64> = c.iter().map(|x| x.unwrap_or(f64::NAN)).collect(); r2_arrow::rsum::correction(&d, s) })
+                    .reduce(r2_arrow::rsum::Acc::default, |mut a, b| { a.merge(b); a });
+                Some(s + t.value() / n as f64)
             }
             ReduceOp::Min => {
                 if n == 0 { return None; }

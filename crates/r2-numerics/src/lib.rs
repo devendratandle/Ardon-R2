@@ -8,6 +8,7 @@
 //! own error.
 
 pub mod brent;
+pub mod optim;
 pub mod quadpack;
 
 pub use brent::{fmin, zeroin, Zero};
