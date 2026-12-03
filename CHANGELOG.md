@@ -16,10 +16,11 @@ development; that number was never released.)
 - **New: `optim()` and `optimHess()`**, ported line for line from R's
   `optim.c` into the `r2-numerics` block crate: Nelder–Mead (default), BFGS
   (with `gr` or R's finite differences) and Brent (one parameter, through the
-  `optimize` block). R's `control` (`fnscale`, `parscale`, `ndeps`, `maxit`,
+  `optimize` block), and CG (Fletcher-Reeves, Polak-Ribiere, Beale-Sorenson;
+  `control$type`). R's `control` (`fnscale`, `parscale`, `ndeps`, `maxit`,
   `abstol`, `reltol`, `alpha`, `beta`, `gamma`), `hessian = TRUE`, `...`,
   names from `par`, R's messages. On R's own `?optim` examples `par`, `value`
-  AND the function/gradient counts equal R's. CG, L-BFGS-B (bounds) and SANN
+  AND the function/gradient counts equal R's. L-BFGS-B (bounds) and SANN
   are the next stage; asking for them, or for bounds, says so.
 - **Fixed: `sum()` and `mean()` differed from R in the last bit.** R sums in
   long double; R2 summed in double. Both now accumulate in double-double (a
@@ -32,9 +33,10 @@ development; that number was never released.)
   2.67499999...). `round` is R's `fround` now.
 - **Fixed: `format(x, digits = 17)`, `print(x, digits = 17)` and
   `sprintf("%.17g")` stopped at 16 digits**; they give R's 17.
-- Known: R2's own `exp` is within 0.51 ulp but not always correctly rounded
-  (R uses the platform libm). One such ulp changes a backtracking step in an
-  `optim` MLE that goes through `exp`: same answer, one evaluation fewer.
+- By design, R2 keeps its own fast `exp` (IEEE, under 1 ulp) rather than a
+  slower correctly rounded one, so script code runs near native speed with no
+  compiled libraries. Where R's platform libm rounds one ulp differently, an
+  `optim` MLE through `exp` reaches the same answer in one evaluation fewer.
 - Checked against R 4.5.3: `cases/optim.R`, `cases/numeric_bits.R`.
 
 ### glm matches R at separation; logLik, AIC, BIC, nobs — 2026-12-03

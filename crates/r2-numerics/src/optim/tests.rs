@@ -74,3 +74,20 @@ fn bad_start_and_maxit() {
     ctl.maxit = 20;
     assert_eq!(optim(&mut p, &[-1.2, 1.0], Method::NelderMead, &ctl).unwrap().fail, 1);
 }
+
+/// CG on a convex quadratic reaches the minimum; an unknown type is R's error.
+#[test]
+fn conjugate_gradients() {
+    for t in 1..=3 {
+        let mut p = Fun::<_, NoGr> { f: |x: &[f64]| (x[0] - 1.0).powi(2) + 4.0 * (x[1] + 2.0).powi(2), g: None };
+        let mut ctl = Control::new(2, Method::Cg);
+        ctl.cg_type = t;
+        ctl.maxit = 500;
+        let r = optim(&mut p, &[3.0, 3.0], Method::Cg, &ctl).unwrap();
+        assert!((r.par[0] - 1.0).abs() < 1e-3 && (r.par[1] + 2.0).abs() < 1e-3, "type {t}: {:?}", r.par);
+    }
+    let mut p = Fun::<_, NoGr> { f: rosen, g: None };
+    let mut ctl = Control::new(2, Method::Cg);
+    ctl.cg_type = 4;
+    assert_eq!(optim(&mut p, &[0.0, 0.0], Method::Cg, &ctl).unwrap_err(), "unknown 'type' in \"CG\" method of 'optim'");
+}

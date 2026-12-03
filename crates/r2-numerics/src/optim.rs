@@ -29,6 +29,8 @@ pub struct Control {
     pub alpha: f64,
     pub beta: f64,
     pub gamma: f64,
+    /// CG update: 1 Fletcher-Reeves, 2 Polak-Ribiere, 3 Beale-Sorenson.
+    pub cg_type: i32,
 }
 
 impl Control {
@@ -44,12 +46,13 @@ impl Control {
             alpha: 1.0,
             beta: 0.5,
             gamma: 2.0,
+            cg_type: 1,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Method { NelderMead, Bfgs }
+pub enum Method { NelderMead, Bfgs, Cg }
 
 /// What `optim` returns: `par`, `value`, `counts` and `convergence`.
 #[derive(Debug, Clone)]
@@ -339,6 +342,97 @@ fn vmmin<P: Problem>(s: &mut Scaled<P>, b: &mut [f64], ctl: &Control) -> Result<
     Ok((fmin, if iter < maxit { 0 } else { 1 }, funcount, gradcount))
 }
 
+/// `cgmin`: conjugate gradients with R's line search and quadratic
+/// interpolation step. Returns (x, fmin, fail, fncount, grcount); x is R's
+/// `X`, the point of the last gradient evaluation.
+fn cgmin<P: Problem>(s: &mut Scaled<P>, bvec: &mut [f64], ctl: &Control) -> Result<(Vec<f64>, f64, i32, usize, usize), P::Error> {
+    let n = bvec.len();
+    let mut x = bvec.to_vec();
+    if ctl.maxit == 0 { let f = s.f(bvec)?; return Ok((x, f, 0, 0, 0)); }
+    if !(1..=3).contains(&ctl.cg_type) { return Err(s.p.error("unknown 'type' in \"CG\" method of 'optim'".into())); }
+    let (mut c, mut g, mut t) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let setstep = 1.7;
+    let cyclimit = n;
+    let tol = ctl.reltol * n as f64 * ctl.reltol.sqrt();
+    let mut f = s.f(bvec)?;
+    if !f.is_finite() { return Err(s.p.error("Function cannot be evaluated at initial parameters".into())); }
+    let mut fmin = f;
+    let mut funcount = 1;
+    let mut gradcount = 0;
+    let mut steplength = 1.0; // persists across cycles, as in R
+    loop {
+        for i in 0..n {
+            t[i] = 0.0;
+            c[i] = 0.0;
+        }
+        let mut cycle = 0;
+        let mut oldstep = 1.0;
+        let mut count = 0;
+        let mut g1;
+        loop {
+            cycle += 1;
+            count += 1;
+            gradcount += 1;
+            if gradcount > ctl.maxit { return Ok((x, fmin, 1, funcount, gradcount)); }
+            s.gr(bvec, &mut g)?;
+            g1 = 0.0;
+            let mut g2 = 0.0;
+            for i in 0..n {
+                x[i] = bvec[i];
+                match ctl.cg_type {
+                    1 => { g1 += g[i] * g[i]; g2 += c[i] * c[i]; }
+                    2 => { g1 += g[i] * (g[i] - c[i]); g2 += c[i] * c[i]; }
+                    _ => { g1 += g[i] * (g[i] - c[i]); g2 += t[i] * (g[i] - c[i]); }
+                }
+                c[i] = g[i];
+            }
+            if g1 > tol {
+                let g3 = if g2 > 0.0 { g1 / g2 } else { 1.0 };
+                let mut gradproj = 0.0;
+                for i in 0..n {
+                    t[i] = t[i] * g3 - g[i];
+                    gradproj += t[i] * g[i];
+                }
+                steplength = oldstep;
+                let mut accpoint = false;
+                loop {
+                    count = 0;
+                    for i in 0..n {
+                        bvec[i] = x[i] + steplength * t[i];
+                        if RELTEST + x[i] == RELTEST + bvec[i] { count += 1; }
+                    }
+                    if count < n {
+                        f = s.f(bvec)?;
+                        funcount += 1;
+                        accpoint = f.is_finite() && f <= fmin + gradproj * steplength * ACCTOL;
+                        if !accpoint { steplength *= STEPREDN; } else { fmin = f; }
+                    }
+                    if count == n || accpoint { break; }
+                }
+                if count < n {
+                    let mut newstep = 2.0 * (f - fmin - gradproj * steplength);
+                    if newstep > 0.0 {
+                        newstep = -(gradproj * steplength * steplength / newstep);
+                        for i in 0..n { bvec[i] = x[i] + newstep * t[i]; }
+                        fmin = f;
+                        f = s.f(bvec)?;
+                        funcount += 1;
+                        if f < fmin {
+                            fmin = f;
+                        } else {
+                            for i in 0..n { bvec[i] = x[i] + steplength * t[i]; }
+                        }
+                    }
+                }
+            }
+            oldstep = (setstep * steplength).min(1.0);
+            if !(count != n && g1 > tol && cycle != cyclimit) { break; }
+        }
+        if !(cycle != 1 || (count != n && g1 > tol && fmin > ctl.abstol)) { break; }
+    }
+    Ok((x, fmin, 0, funcount, gradcount))
+}
+
 /// `optim(par, fn, gr, method, control)` on the block.
 pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) -> Result<Optimum, P::Error> {
     let mut q: Vec<f64> = par.iter().zip(&ctl.parscale).map(|(a, s)| a / s).collect();
@@ -351,6 +445,10 @@ pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) 
         Method::Bfgs => {
             let (f, fail, fc, gc) = vmmin(&mut s, &mut q, ctl)?;
             (q, f, fail, fc, Some(gc))
+        }
+        Method::Cg => {
+            let (x, f, fail, fc, gc) = cgmin(&mut s, &mut q, ctl)?;
+            (x, f, fail, fc, Some(gc))
         }
     };
     let par = qmin.iter().zip(&ctl.parscale).map(|(a, s)| a * s).collect();

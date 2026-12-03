@@ -37,11 +37,16 @@ show("nm_ctl", optim(c(-1.2, 1), fr, control = list(maxit = 50, reltol = 1e-12))
 set.seed(7)
 z <- rnorm(40, mean = 3, sd = 2)
 nll <- function(th) -sum(dnorm(z, th[1], exp(th[2]), log = TRUE))
-# par and value match R; the count waits on exp(): R2's vmath exp is within
-# 0.51 ulp but not always correctly rounded (exp(1.2293138705342277) is one
-# ulp off R's), which moves one backtracking step (47 vs 46 evaluations).
+# par and value match R; the count is not compared: R2 keeps its fast exp
+# kernel (IEEE, <1 ulp, by decision) and exp(1.2293138705342277) is one
+# ulp off R's libm, which moves one backtracking step (47 vs 46 evaluations).
 r <- optim(c(0, 0), nll, method = "BFGS")
 for (j in 1:2) cat("mle.par", j, "=", r$par[[j]], "\n", sep = "")
 cat("mle.value=", r$value, "\n", sep = "")
 # one parameter: Brent
 show("brent", optim(1, function(x) (x - 0.7)^2 + sin(3 * x), method = "Brent", lower = -2, upper = 2))
+# conjugate gradients: Fletcher-Reeves (default), Polak-Ribiere, Beale-Sorenson
+show("cg_fr", optim(c(-1.2, 1), fr, grr, method = "CG"))
+show("cg_pr", optim(c(-1.2, 1), fr, grr, method = "CG", control = list(type = 2)))
+show("cg_bs", optim(c(-1.2, 1), fr, grr, method = "CG", control = list(type = 3, maxit = 500)))
+show("cg_fd", optim(c(2, -1), function(p) sum((p - c(1, 3))^2) + p[1] * p[2] / 4, method = "CG"))

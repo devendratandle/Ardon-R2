@@ -1,7 +1,7 @@
 //! `optim` and `optimHess` on the layer-4 block (r2-numerics::optim), with
 //! R's signature, control list, checks, messages and result shape.
-//! Methods: "Nelder-Mead" (default), "BFGS", and "Brent" (R's 1-D path,
-//! which is `optimize` on Brent's fmin). "CG", "L-BFGS-B" and "SANN" are
+//! Methods: "Nelder-Mead" (default), "BFGS", "CG", and "Brent" (R's 1-D path,
+//! which is `optimize` on Brent's fmin). "L-BFGS-B" and "SANN" are
 //! the next stage of the block.
 
 use super::args::match_args;
@@ -72,7 +72,8 @@ fn read_control(e: &mut Engine, ctl: Option<&RVal>, n: usize, method: Method) ->
             "alpha" => c.alpha = one()?,
             "beta" => c.beta = one()?,
             "gamma" => c.gamma = one()?,
-            "trace" | "REPORT" | "type" | "lmm" | "factr" | "pgtol" | "temp" | "tmax" | "warn.1d.NelderMead" => {}
+            "type" => c.cg_type = one()? as i32,
+            "trace" | "REPORT" | "lmm" | "factr" | "pgtol" | "temp" | "tmax" | "warn.1d.NelderMead" => {}
             other => unknown.push(other.to_string()),
         }
     }
@@ -116,8 +117,9 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     let method = match method_name.as_str() {
         "Nelder-Mead" => Some(Method::NelderMead),
         "BFGS" => Some(Method::Bfgs),
+        "CG" => Some(Method::Cg),
         "Brent" => None,
-        "CG" | "L-BFGS-B" | "SANN" => return Err(rt(format!("optim: method \"{method_name}\" is not available yet in R2 (Nelder-Mead, BFGS and Brent are)"))),
+        "L-BFGS-B" | "SANN" => return Err(rt(format!("optim: method \"{method_name}\" is not available yet in R2 (Nelder-Mead, BFGS, CG and Brent are)"))),
         other => return Err(rt(format!("'arg' should be one of \"Nelder-Mead\", \"BFGS\", \"CG\", \"L-BFGS-B\", \"SANN\", \"Brent\" (got \"{other}\")"))),
     };
     let ctl = read_control(e, m.get("control"), n, method.unwrap_or(Method::Bfgs))?;
