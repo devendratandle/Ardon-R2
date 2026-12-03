@@ -19,7 +19,7 @@ use crate::{gn, gv, val_to_str};
 
 #[inline]
 fn rstr(s: &str) -> RVal {
-    RVal::Character(vec![Some(Arc::from(s))], Attrs::default())
+    RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default())
 }
 #[inline]
 fn rnum(x: f64) -> RVal {
@@ -396,7 +396,7 @@ pub fn bi_save_plot(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let display = abs.to_string_lossy();
     let clean = display.strip_prefix(r"\\?\").unwrap_or(&display);
     soutln!("Plot saved to {}", clean);
-    Ok(RVal::Character(vec![Some(Arc::from(clean))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(Arc::from(clean))].into(), Attrs::default()))
 }
 
 #[cfg(test)]

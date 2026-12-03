@@ -70,7 +70,7 @@ impl Engine {
                 let Expr::Symbol(name) = &args[0].value else { return Ok(None) };
                 let ea = vec![
                     EvalArg { name: None, value: self.eval_in(&args[0].value, env)? },
-                    EvalArg { name: Some(Arc::from("dnn")), value: RVal::Character(vec![Some(name.clone())], Attrs::default()) },
+                    EvalArg { name: Some(Arc::from("dnn")), value: RVal::Character(vec![Some(name.clone())].into(), Attrs::default()) },
                 ];
                 self.call_fn(&RVal::BuiltinFn(Arc::from("table")), &ea, env)?
             }

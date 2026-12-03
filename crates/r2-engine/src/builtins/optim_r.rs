@@ -188,7 +188,7 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
         (Some(Arc::from("value")), rnum(value)),
         (Some(Arc::from("counts")), RVal::Integer(counts.to_vec().into(), Attrs { names: counts_names, ..Default::default() })),
         (Some(Arc::from("convergence")), RVal::Integer(vec![Some(conv)].into(), Attrs::default())),
-        (Some(Arc::from("message")), match message { Some(s) => RVal::Character(vec![Some(Arc::from(s.as_str()))], Attrs::default()), None => RVal::Null }),
+        (Some(Arc::from("message")), match message { Some(s) => RVal::Character(vec![Some(Arc::from(s.as_str()))].into(), Attrs::default()), None => RVal::Null }),
     ];
     if hessian {
         let h = r2_numerics::optim::optimhess(&mut prob, &par_out, &ctl)?;

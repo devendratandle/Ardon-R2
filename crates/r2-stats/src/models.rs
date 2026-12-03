@@ -46,7 +46,7 @@ fn rint(n: i32) -> RVal { RVal::Integer(vec![Some(n)].into(), Attrs::default()) 
 
 #[inline]
 fn rstr(s: &str) -> RVal {
-    RVal::Character(vec![Some(Arc::from(s))], Attrs::default())
+    RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default())
 }
 
 fn val_to_str(v: &RVal) -> String {
@@ -266,7 +266,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some((yname, yk, d)) = crate::terms::formula_frame(a)? {
         let s = crate::terms::sequential_ss(&yk, &d.cols, &d.assign, d.terms.len(), d.intercept);
         let mut t = crate::terms::table(&d.terms, &s);
-        t.push((Arc::from("response"), RVal::Character(vec![Some(Arc::from(yname.as_str()))], Attrs::default())));
+        t.push((Arc::from("response"), RVal::Character(vec![Some(Arc::from(yname.as_str()))].into(), Attrs::default())));
         fields.insert(Arc::from(".anova"), RVal::list(t.into_iter().map(|(k, v)| (Some(k), v)).collect()));
     }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("lm"), fields }))
@@ -434,7 +434,7 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if family == "poisson" && fitted.iter().any(|&m| m < eps10) {
         warns.push(Some(Arc::from("glm.fit: fitted rates numerically 0 occurred")));
     }
-    if !warns.is_empty() { fields.insert(Arc::from(".warnings"), RVal::Character(warns, Attrs::default())); }
+    if !warns.is_empty() { fields.insert(Arc::from(".warnings"), RVal::Character(warns.into(), Attrs::default())); }
     fields.insert(Arc::from("df.null"), rint((n - 1) as i32));
     fields.insert(Arc::from("family"), rstr(&family));
     fields.insert(Arc::from("df"), rint((n - rank) as i32));
@@ -1067,7 +1067,7 @@ mod tests {
             (Some(Arc::from("~rhs")),
                 RVal::list(vec![(Some(Arc::from(treat_name)), treat)])),
             (Some(Arc::from("~class")),
-                RVal::Character(vec![Some(Arc::from("formula"))], Attrs::default())),
+                RVal::Character(vec![Some(Arc::from("formula"))].into(), Attrs::default())),
             (Some(Arc::from("~error")),
                 RVal::list(vec![(Some(Arc::from(subj_name)), subj)])),
         ])

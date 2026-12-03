@@ -80,7 +80,7 @@ pub fn aov_strata(items: &[(Option<Arc<str>>, RVal)], a: &[EvalArg]) -> Result<R
         let tab = RVal::list(t.into_iter().map(|(k, v)| (Some(k), v)).collect());
         fields.insert(key, RVal::list(vec![(None, tab)]));
     }
-    fields.insert(Arc::from("strata"), RVal::Character(order, Default::default()));
+    fields.insert(Arc::from("strata"), RVal::Character(order.into(), Default::default()));
     if let Some(c) = a.iter().find(|x| x.name.as_deref() == Some("_call")) { fields.insert(Arc::from("call"), c.value.clone()); }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("aovlist"), fields }))
 }

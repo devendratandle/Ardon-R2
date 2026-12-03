@@ -47,7 +47,7 @@ pub(crate) fn bi_deparse(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
         RVal::Lang(expr) => deparse(&expr),
         other => format!("{}", other),
     };
-    Ok(RVal::Character(vec![Some(Arc::from(s.as_str()))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(Arc::from(s.as_str()))].into(), Attrs::default()))
 }
 
 /// `parse(text=)` — parse R source into language object(s). A single

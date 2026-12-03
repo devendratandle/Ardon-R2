@@ -190,7 +190,7 @@ pub fn table(terms: &[String], s: &Sequential) -> Vec<(Arc<str>, RVal)> {
     vec![
         (Arc::from("Df"), num(df)), (Arc::from("Sum Sq"), num(ss)), (Arc::from("Mean Sq"), num(ms)),
         (Arc::from("F value"), num(f)), (Arc::from("Pr(>F)"), num(p)),
-        (Arc::from("row.names"), RVal::Character(rows, Default::default())),
+        (Arc::from("row.names"), RVal::Character(rows.into(), Default::default())),
     ]
 }
 

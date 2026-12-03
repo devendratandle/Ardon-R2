@@ -495,7 +495,7 @@ pub fn bi_manova(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Design info. `term` names the stats row of summary(fit), as R's.
     if let RVal::List(items, _) = &rhs {
         if let Some(name) = items.iter().filter_map(|(n, _)| n.as_ref()).find(|s| !s.starts_with('~')) {
-            fields.insert(Arc::from("term"), RVal::Character(vec![Some(name.clone())], Attrs::default()));
+            fields.insert(Arc::from("term"), RVal::Character(vec![Some(name.clone())].into(), Attrs::default()));
         }
     }
     fields.insert(Arc::from("n"), rnum(nf));

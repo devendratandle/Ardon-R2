@@ -48,7 +48,7 @@ pub fn bi_c(args: &[EvalArg]) -> Result<RVal, R2Err> {
                 },
             }
         }
-        return Ok(RVal::Character(s, names_of(args)));
+        return Ok(RVal::Character(s.into(), names_of(args)));
     }
     // R's c() type hierarchy: logical < integer < double. Preserve the
     // narrowest type so `c(TRUE,FALSE)` stays logical (which()/all() need
@@ -212,7 +212,7 @@ mod tests {
     fn c_promotes_to_character_when_any_string() {
         let a = vec![
             evarg(RVal::Numeric(vec![Some(1.0), Some(2.0)].into(), Attrs::default())),
-            evarg(RVal::Character(vec![Some(Arc::from("hi"))], Attrs::default())),
+            evarg(RVal::Character(vec![Some(Arc::from("hi"))].into(), Attrs::default())),
         ];
         let r = bi_c(&a).unwrap();
         match r {

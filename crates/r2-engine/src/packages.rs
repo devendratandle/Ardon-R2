@@ -128,7 +128,7 @@ pub(crate) fn bi_lib_paths(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     if a.is_empty() {
         // Get: show current paths
         let paths: Vec<Character> = e.lib_paths.iter().map(|p| Some(Arc::from(p.as_str()))).collect();
-        Ok(RVal::Character(paths, Attrs::default()))
+        Ok(RVal::Character(paths.into(), Attrs::default()))
     } else {
         // Set: update paths
         match &gv(a, 0) {

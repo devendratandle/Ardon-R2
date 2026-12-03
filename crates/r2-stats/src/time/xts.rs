@@ -29,7 +29,7 @@ pub fn xts_attrs(nrow: usize, ncol: usize, index: Vec<f64>, index_class: &str, c
     a.dim = Some(vec![nrow, ncol]);
     a.custom.insert(Arc::from("index"), RVal::Numeric(Reals::from_dense_f64(index), Attrs::default()));
     a.custom.insert(Arc::from("index.class"), RVal::Character(
-        vec![Some(Arc::from(index_class))], Attrs::default()));
+        vec![Some(Arc::from(index_class))].into(), Attrs::default()));
     if let Some(cn) = col_names {
         a.names = Some(cn);
     }

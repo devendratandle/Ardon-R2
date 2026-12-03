@@ -63,7 +63,7 @@ pub(crate) fn bi_readline(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
     let _ = stdin.lock().read_line(&mut line);
     let trimmed = line.trim_end_matches(|c| c == '\n' || c == '\r').to_string();
     Ok(RVal::Character(
-        vec![Some(std::sync::Arc::from(trimmed.as_str()))],
+        vec![Some(std::sync::Arc::from(trimmed.as_str()))].into(),
         Attrs::default(),
     ))
 }
@@ -212,7 +212,7 @@ fn deserialize_rval(s: &str) -> Option<RVal> {
         }
         'C' => {
             let vals: Vec<Character> = data.split('\t').map(|s| if s == "NA" { None } else { Some(Arc::from(s)) }).collect();
-            Some(RVal::Character(vals, Attrs::default()))
+            Some(RVal::Character(vals.into(), Attrs::default()))
         }
         'L' => {
             let vals: Vec<Logical> = data.split(',').map(|s| match s { "T" => Some(true), "F" => Some(false), _ => None }).collect();

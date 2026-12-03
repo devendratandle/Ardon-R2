@@ -329,7 +329,7 @@ pub(crate) fn escape_xml(s: &str) -> String {
 
 #[inline]
 fn rstr(s: &str) -> RVal {
-    RVal::Character(vec![Some(std::sync::Arc::from(s))], Attrs::default())
+    RVal::Character(vec![Some(std::sync::Arc::from(s))].into(), Attrs::default())
 }
 
 /// `plot(x [, y], main=, xlab=, ylab=)` — scatter into the device.

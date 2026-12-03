@@ -385,14 +385,14 @@ pub(crate) fn bi_install_packages(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -
             return err!(Runtime, "install.packages(): downloading remote .zip is not yet supported. \
                 Download manually then pass the local path.");
         }
-        let zip_args = vec![make_arg(RVal::Character(vec![Some(std::sync::Arc::from(path.as_str()))], Attrs::default()))];
+        let zip_args = vec![make_arg(RVal::Character(vec![Some(std::sync::Arc::from(path.as_str()))].into(), Attrs::default()))];
         return bi_install_from_zip(e, &zip_args, env);
     }
 
     if is_github_shorthand || is_git || is_url {
         // Reuse install.from.github for the heavy lifting. Pass through
         // subdir and ref if present.
-        let mut gh_args = vec![make_arg(RVal::Character(vec![Some(std::sync::Arc::from(path.as_str()))], Attrs::default()))];
+        let mut gh_args = vec![make_arg(RVal::Character(vec![Some(std::sync::Arc::from(path.as_str()))].into(), Attrs::default()))];
         for arg_name in &["ref", "subdir"] {
             if let Some(x) = a.iter().find(|x| x.name.as_deref() == Some(*arg_name)) {
                 gh_args.push(EvalArg { name: Some(std::sync::Arc::from(*arg_name)), value: x.value.clone() });

@@ -39,7 +39,7 @@ pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
         _ if report.is_empty() => return Ok(r),
         _ => (Arc::from("summary"), HashMap::new()),
     };
-    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))], Attrs::default()));
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
     Ok(RVal::TypeInstance(TypeInstance { type_name, fields }))
 }
 

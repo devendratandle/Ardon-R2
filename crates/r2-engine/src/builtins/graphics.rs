@@ -16,7 +16,7 @@ use r2_types::{Attrs, EnvRef, EvalArg, R2Err, RVal};
 use crate::Engine;
 
 #[inline] fn rstr(s: &str) -> RVal {
-    RVal::Character(vec![Some(Arc::from(s))], Attrs::default())
+    RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default())
 }
 #[inline] fn rnums(v: &[f64]) -> RVal {
     RVal::Numeric(v.iter().map(|x| Some(*x)).collect::<Vec<_>>().into(), Attrs::default())

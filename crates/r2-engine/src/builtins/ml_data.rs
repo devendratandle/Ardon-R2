@@ -234,7 +234,7 @@ pub(crate) fn bi_kappa(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 // length) STREAM over the memory map — so files LARGER THAN RAM work with
 // bounded memory (the OS demand-pages). Verified on an 8 GB > RAM file.
 
-fn rstr_(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+fn rstr_(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
 pub(crate) fn bi_mmap_write(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let x: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
@@ -868,7 +868,7 @@ pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
             let vals: Vec<Character> = col_vals.iter().map(|s| {
                 if na_strings.contains(&s.as_str()) { None } else { Some(Arc::from(s.as_str())) }
             }).collect();
-            columns.push((name, RVal::Character(vals, Attrs::default())));
+            columns.push((name, RVal::Character(vals.into(), Attrs::default())));
         }
     }
 
@@ -1161,5 +1161,5 @@ pub(crate) fn bi_make_names(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
     };
     let unique = gn(a, "unique").and_then(|v| match v { RVal::Logical(b, _) => b.first().copied().flatten(), _ => None }).unwrap_or(false);
     let out: Vec<Character> = r2_io::make_names(&xs, unique).into_iter().map(|s| Some(Arc::from(s.as_str()))).collect();
-    Ok(RVal::Character(out, Attrs::default()))
+    Ok(RVal::Character(out.into(), Attrs::default()))
 }

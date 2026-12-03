@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn table_counts_character_levels() {
         let xs = RVal::Character(
-            vec![Some(Arc::from("a")), Some(Arc::from("b")), Some(Arc::from("a"))],
+            vec![Some(Arc::from("a")), Some(Arc::from("b")), Some(Arc::from("a"))].into(),
             Attrs::default(),
         );
         let r = bi_table(&[evarg(xs)]).unwrap();

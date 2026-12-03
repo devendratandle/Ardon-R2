@@ -117,7 +117,7 @@ mod tests {
         b.insert("x".into(), num(&[4.0, 8.0, 15.5]));
         b.insert("m".into(), num(&[18.0]));
         b.insert(".hidden".into(), num(&[1.0]));
-        b.insert("s".into(), RVal::Character(vec![Some("a".into()), None], Attrs::default()));
+        b.insert("s".into(), RVal::Character(vec![Some("a".into()), None].into(), Attrs::default()));
         b.insert("d".into(), RVal::DataFrame(DataFrame { columns: vec![("a".into(), num(&[1.0, 2.0]))], row_names: None }));
         let rows = env_rows(&b);
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();

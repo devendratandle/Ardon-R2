@@ -23,7 +23,7 @@ pub(crate) fn bi_integer(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 }
 pub(crate) fn bi_character(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let n = e.scalar_f64(&gv(a,0)).ok().flatten().unwrap_or(0.0).max(0.0) as usize;
-    Ok(RVal::Character(vec![Some(Arc::from("")); n], Attrs::default()))
+    Ok(RVal::Character(vec![Some(Arc::from("")); n].into(), Attrs::default()))
 }
 pub(crate) fn bi_logical(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let n = e.scalar_f64(&gv(a,0)).ok().flatten().unwrap_or(0.0).max(0.0) as usize;
@@ -602,10 +602,10 @@ pub(crate) fn bi_list_meta(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         None => std::sync::Arc::from(""),
     };
     let mut fields: HashMap<Arc<str>, RVal> = HashMap::new();
-    fields.insert(Arc::from("kinds"),       RVal::Character(kinds, Attrs::default()));
+    fields.insert(Arc::from("kinds"),       RVal::Character(kinds.into(), Attrs::default()));
     fields.insert(Arc::from("lens"),        RVal::Integer(lens.into(), Attrs::default()));
     fields.insert(Arc::from("total_work"),  RVal::Integer(vec![Some(meta.total_work as i32)].into(), Attrs::default()));
-    fields.insert(Arc::from("homogeneous"), RVal::Character(vec![Some(homog)], Attrs::default()));
+    fields.insert(Arc::from("homogeneous"), RVal::Character(vec![Some(homog)].into(), Attrs::default()));
     Ok(RVal::list(fields.into_iter().map(|(k, v)| (Some(k), v)).collect()))
 }
 
@@ -650,7 +650,7 @@ pub(crate) fn bi_subset(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
         let filtered = match col {
             RVal::Numeric(v, _)   => RVal::Numeric(pick(v, &mask).into(), Attrs::default()),
             RVal::Integer(v, _)   => RVal::Integer(pick(v, &mask).into(), Attrs::default()).into(),
-            RVal::Character(v, _) => RVal::Character(pick(v, &mask), Attrs::default()).into(),
+            RVal::Character(v, _) => RVal::Character(pick(v, &mask).into(), Attrs::default()).into(),
             RVal::Logical(v, _)   => RVal::Logical(pick(v, &mask).into(), Attrs::default()).into(),
             _ => col.clone().into(),
         };
@@ -830,7 +830,7 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                         let n: Vec<f64> = e.as_reals(col).unwrap_or_default().into_iter().filter_map(|x| x).collect();
                         if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n) }
                     }
-                    RVal::Character(vals, _) => ColData::Char(vals.clone()),
+                    RVal::Character(vals, _) => ColData::Char(vals.to_vec()),
                     other => ColData::Other(other.type_name()),
                 };
                 prepped.push(item);

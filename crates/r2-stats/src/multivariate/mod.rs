@@ -40,7 +40,7 @@ fn gn(a: &[EvalArg], name: &str) -> Option<RVal> {
 #[inline]
 fn rnum(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) }
 #[inline]
-fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
 /// Coerce an RVal into a row-major (n × p) f64 matrix. Accepts
 /// `RVal::Matrix` directly; for `RVal::Numeric` or a `List` of column

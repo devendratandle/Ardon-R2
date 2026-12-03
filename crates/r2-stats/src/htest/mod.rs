@@ -54,7 +54,7 @@ fn named(v: &[f64], names: &[&str]) -> RVal {
 }
 
 #[inline]
-fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
 #[inline]
 fn runtime_err(msg: String) -> R2Err { R2Err { msg, kind: ErrKind::Runtime } }
@@ -88,7 +88,7 @@ mod test_suite {
         RVal::list(vec![
             (Some(Arc::from("~lhs")), lhs),
             (Some(Arc::from("~rhs")), rhs),
-            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))], Attrs::default())),
+            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))].into(), Attrs::default())),
         ])
     }
 

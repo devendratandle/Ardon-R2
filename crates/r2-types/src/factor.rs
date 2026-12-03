@@ -123,7 +123,7 @@ fn chr_codes(v: &[Option<Arc<str>>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
 /// once and shared by its elements.
 pub fn factor_labels(x: &RVal) -> Option<(Vec<Option<Arc<str>>>, Vec<Arc<str>>)> {
     Some(match x {
-        RVal::Character(v, _) => (v.clone(), chr_codes(v).1),
+        RVal::Character(v, _) => (v.to_vec(), chr_codes(v).1),
         RVal::Numeric(v, _) => {
             let (codes, levels) = num_codes(v);
             (codes.iter().map(|c| c.map(|c| levels[c as usize].clone())).collect(), levels)

@@ -16,7 +16,7 @@ use crate::{gn, gv};
 #[inline]
 fn rchar(v: Vec<String>) -> RVal {
     let inner: Vec<Option<Arc<str>>> = v.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect();
-    RVal::Character(inner, Attrs::default())
+    RVal::Character(inner.into(), Attrs::default())
 }
 
 #[inline]

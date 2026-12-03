@@ -39,7 +39,7 @@ pub fn read_csv_to_dataframe(content: &str, header: bool) -> Result<DataFrame, S
             let strs: Vec<Character> = col_data.iter().map(|s| {
                 if s == "NA" { None } else { Some(Arc::from(s.as_str())) }
             }).collect();
-            columns.push((name, RVal::Character(strs, Attrs::default())));
+            columns.push((name, RVal::Character(strs.into(), Attrs::default())));
         }
     }
     Ok(DataFrame { columns, row_names: None })

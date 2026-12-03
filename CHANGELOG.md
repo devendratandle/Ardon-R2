@@ -11,6 +11,17 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Character vectors are copy-on-write — 2026-12-03
+
+- `RVal::Character` holds its elements in a shared `Strs` (an `Arc`'d
+  vector, copied on first write) like every other vector type now. Reading
+  a 1e6-element character variable cost 49 ms (one refcount per string);
+  it is 0.1 ms (R: 0.2). `tapply` over a character grouping vector: 73 ms,
+  was 144 (R: 53-59). The rest of that gap is R's string interning (R hashes
+  a pointer; R2 reads each string), a separate design question.
+- Purely mechanical: no R-visible change; the full test battery and the R
+  differential suite (61/61) are unchanged.
+
 ### Group-wise statistics: one grouping block, faster than R — 2026-12-03
 
 - **New grouping block** (`r2_data::group`) under `tapply`, `aggregate`

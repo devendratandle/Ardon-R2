@@ -134,7 +134,7 @@ mod tests {
         let df = RVal::DataFrame(DataFrame { columns: vec![
             ("x".into(), RVal::Numeric(vec![Some(1.5), Some(10.0), None].into(), Attrs::default())),
             ("g".into(), RVal::Factor(Factor { codes: vec![Some(0), Some(1), None], levels: vec!["lo".into(), "hi".into()], ordered: false })),
-            ("s".into(), RVal::Character(vec![Some("a fairly long label".into()), None, Some("b".into())], Attrs::default())),
+            ("s".into(), RVal::Character(vec![Some("a fairly long label".into()), None, Some("b".into())].into(), Attrs::default())),
         ], row_names: None });
         let g = DataGrid::from_value(&df).unwrap();
         assert_eq!((g.nrow(), g.ncol()), (3, 3));
@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn wide_text_is_cut_to_the_column_limit() {
         let long = "x".repeat(100);
-        let g = DataGrid::from_value(&RVal::Character(vec![Some(long.as_str().into())], Attrs::default())).unwrap();
+        let g = DataGrid::from_value(&RVal::Character(vec![Some(long.as_str().into())].into(), Attrs::default())).unwrap();
         assert_eq!(g.width(0), MAX_W);
         assert_eq!(g.cell(0, 0).chars().count(), MAX_W);
         assert!(g.cell(0, 0).ends_with('…'));

@@ -250,7 +250,7 @@ pub(crate) fn bi_llm_generate(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Res
         None => Err(format!("unknown model handle {}", id)),
     }).map_err(|e| R2Err { msg: format!("llm.generate: {}", e), kind: ErrKind::Runtime })?;
     let text = tok.decode(&out.iter().map(|&i| i as u32).collect::<Vec<_>>());
-    Ok(RVal::Character(vec![Some(std::sync::Arc::from(text.as_str()))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(std::sync::Arc::from(text.as_str()))].into(), Attrs::default()))
 }
 
 /// `llm.save(model, dir)` — write `model.json` + `model.safetensors`.
@@ -265,7 +265,7 @@ pub(crate) fn bi_llm_save(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     // would decode against the wrong table and generate nonsense.
     std::fs::write(std::path::Path::new(&dir).join(TOKENIZER_FILE), tokenizer_for(id).to_tokenizer_json())
         .map_err(|e| R2Err { msg: format!("llm.save: {}", e), kind: ErrKind::Runtime })?;
-    Ok(RVal::Character(vec![Some(std::sync::Arc::from(dir.as_str()))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(std::sync::Arc::from(dir.as_str()))].into(), Attrs::default()))
 }
 
 /// The tokenizer saved beside a model. Only a pure byte-level model can do
@@ -332,7 +332,7 @@ pub(crate) fn bi_llm_info(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         (Some("ctx".into()), as_num(cfg.max_seq as f64)),
         (Some("vocab".into()), as_num(cfg.vocab as f64)),
         (Some("mode".into()), RVal::Character(
-            vec![Some(std::sync::Arc::from(if serving { "serving" } else { "training" }))],
+            vec![Some(std::sync::Arc::from(if serving { "serving" } else { "training" }))].into(),
             Attrs::default())),
     ];
     Ok(RVal::list(items))

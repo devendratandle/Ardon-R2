@@ -239,7 +239,7 @@ impl Engine {
             let item = match &iv {
                 RVal::Integer(v, _) => RVal::Integer(vec![v[k]].into(), Attrs::default()),
                 RVal::Numeric(v, _) => RVal::Numeric(vec![v[k]].into(), Attrs::default()),
-                RVal::Character(v, _) => RVal::Character(vec![v[k].clone()], Attrs::default()),
+                RVal::Character(v, _) => RVal::Character(vec![v[k].clone()].into(), Attrs::default()),
                 RVal::List(v, _) => v[k].1.clone(),
                 RVal::DataFrame(df) => df.columns[k].1.clone(),
                 _ => unreachable!(),

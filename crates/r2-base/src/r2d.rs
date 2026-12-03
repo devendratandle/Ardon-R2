@@ -241,7 +241,7 @@ fn read_column(c: &mut Cur, dtype: u8, n_rows: usize) -> Result<RVal, R2Err> {
         }
         DTYPE_CHARACTER => {
             let chars = read_character_payload(c, n_rows)?;
-            Ok(RVal::Character(chars, Attrs::default()))
+            Ok(RVal::Character(chars.into(), Attrs::default()))
         }
         other => Err(err(format!("r2d: unknown dtype {}", other))),
     }
@@ -341,7 +341,7 @@ mod tests {
             columns: vec![
                 (Arc::from("i"), RVal::Integer(Ints::new(ints), Attrs::default())),
                 (Arc::from("l"), RVal::Logical(Logicals::new(logs), Attrs::default())),
-                (Arc::from("s"), RVal::Character(chars, Attrs::default())),
+                (Arc::from("s"), RVal::Character(chars.into(), Attrs::default())),
             ],
             row_names: Some(vec![Arc::from("r1"), Arc::from("r2"), Arc::from("r3"), Arc::from("r4")]),
         };

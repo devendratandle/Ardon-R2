@@ -197,7 +197,7 @@ fn columns_from_rows(raw_cols: &[Vec<String>], col_names: &[String]) -> Vec<(Arc
             let strs: Vec<Character> = col_data.iter()
                 .map(|s| if s == "NA" { None } else { Some(Arc::from(s.as_str())) })
                 .collect();
-            columns.push((name, RVal::Character(strs, Attrs::default())));
+            columns.push((name, RVal::Character(strs.into(), Attrs::default())));
         }
     }
     columns
@@ -509,7 +509,7 @@ pub fn bi_list_files(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
     files.sort();
-    Ok(RVal::Character(files, Attrs::default()))
+    Ok(RVal::Character(files.into(), Attrs::default()))
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -555,7 +555,7 @@ mod tests {
     fn evarg_named(name: &str, v: RVal) -> EvalArg {
         EvalArg { name: Some(Arc::from(name)), value: v }
     }
-    fn ch(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+    fn ch(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
     fn tmp_path(suffix: &str) -> std::path::PathBuf {
         let p = std::env::temp_dir().join(format!("r2io_test_{}_{}", std::process::id(), suffix));
@@ -645,7 +645,7 @@ mod tests {
         let df = DataFrame {
             columns: vec![
                 (Arc::from("name"), RVal::Character(
-                    vec![Some(Arc::from("contains,comma")), Some(Arc::from("contains\"quote"))],
+                    vec![Some(Arc::from("contains,comma")), Some(Arc::from("contains\"quote"))].into(),
                     Attrs::default())),
                 (Arc::from("n"), RVal::Numeric(
                     Reals::new(vec![Some(1.0), Some(2.0)]),
@@ -707,7 +707,7 @@ mod tests {
         let df = DataFrame {
             columns: vec![
                 (Arc::from("a"), RVal::Numeric(vec![Some(1.0), Some(2.0)].into(), Attrs::default())),
-                (Arc::from("b"), RVal::Character(vec![Some(Arc::from("x")), Some(Arc::from("y"))], Attrs::default())).into(),
+                (Arc::from("b"), RVal::Character(vec![Some(Arc::from("x")), Some(Arc::from("y"))].into(), Attrs::default())).into(),
             ],
             row_names: None,
         };

@@ -37,7 +37,7 @@ fn gn(args: &[EvalArg], name: &str) -> Option<RVal> {
 
 #[inline]
 fn rstr(s: &str) -> RVal {
-    RVal::Character(vec![Some(Arc::from(s))], Attrs::default())
+    RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default())
 }
 
 /// Mirrors `r2_engine::val_to_str` — flat scalar/vector renderer used by
@@ -123,7 +123,7 @@ pub fn bi_substr(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let take = stop.saturating_sub(start.saturating_sub(1));
         Arc::from(s.chars().skip(start.saturating_sub(1)).take(take).collect::<String>().as_str())
     })).collect();
-    Ok(RVal::Character(out, Attrs::default()))
+    Ok(RVal::Character(out.into(), Attrs::default()))
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -238,7 +238,7 @@ pub fn bi_gsub(a: &[EvalArg]) -> Result<RVal, R2Err> {
         };
         Arc::from(out.as_str())
     })).collect();
-    Ok(RVal::Character(result, Attrs::default()))
+    Ok(RVal::Character(result.into(), Attrs::default()))
 }
 
 pub fn bi_sub(a: &[EvalArg]) -> Result<RVal, R2Err> {
@@ -264,7 +264,7 @@ pub fn bi_sub(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 };
                 Arc::from(out.as_str())
             })).collect();
-            Ok(RVal::Character(result, Attrs::default()))
+            Ok(RVal::Character(result.into(), Attrs::default()))
         }
         _ => Err(type_err("sub() needs character input")),
     }
@@ -317,7 +317,7 @@ pub fn bi_gregexpr(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let fixed = fixed_arg(a);
     let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
     let texts: Vec<Character> = match &gv(a, 1) {
-        RVal::Character(v, _) => v.clone(),
+        RVal::Character(v, _) => v.to_vec(),
         _ => return Err(type_err("gregexpr() needs character")),
     };
     let items: Vec<(Option<Arc<str>>, RVal)> = texts.iter().map(|t| {
@@ -347,7 +347,7 @@ pub fn bi_gregexpr(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// result (a list of integer-position vectors with `match.length`).
 pub fn bi_regmatches(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let texts: Vec<Character> = match &gv(a, 0) {
-        RVal::Character(v, _) => v.clone(),
+        RVal::Character(v, _) => v.to_vec(),
         _ => return Err(type_err("regmatches() needs character text")),
     };
     match &gv(a, 1) {
@@ -370,7 +370,7 @@ pub fn bi_regmatches(a: &[EvalArg]) -> Result<RVal, R2Err> {
                     }
                     _ => Vec::new(),
                 };
-                (None, RVal::Character(parts, Attrs::default()))
+                (None, RVal::Character(parts.into(), Attrs::default()))
             }).collect();
             Ok(RVal::list(out))
         }
@@ -382,7 +382,7 @@ pub fn bi_strsplit(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // R's strsplit returns a LIST (one character vector per input string).
     // An empty separator splits into individual characters.
     let strings: Vec<Character> = match &gv(a, 0) {
-        RVal::Character(v, _) => v.clone(),
+        RVal::Character(v, _) => v.to_vec(),
         _ => return Err(type_err("strsplit needs character")),
     };
     let split = match &gv(a, 1) {
@@ -395,7 +395,7 @@ pub fn bi_strsplit(a: &[EvalArg]) -> Result<RVal, R2Err> {
             Some(st) => st.split(split.as_str()).map(|p| Some(Arc::from(p))).collect(),
             None => vec![None],
         };
-        (None, RVal::Character(parts, Attrs::default()))
+        (None, RVal::Character(parts.into(), Attrs::default()))
     }).collect();
     Ok(RVal::list(items))
 }
@@ -431,7 +431,7 @@ fn paste_impl(a: &[EvalArg], default_sep: &str) -> Result<RVal, R2Err> {
         .filter(|v| !v.is_empty())
         .collect();
     if cols.is_empty() {
-        return Ok(match collapse { Some(_) => rstr(""), None => RVal::Character(Vec::new(), Attrs::default()) });
+        return Ok(match collapse { Some(_) => rstr(""), None => RVal::Character(Default::default(), Attrs::default()) });
     }
     let maxlen = cols.iter().map(|c| c.len()).max().unwrap_or(0);
     let out: Vec<String> = (0..maxlen).map(|i| {
@@ -666,7 +666,7 @@ pub fn bi_sprintf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     let args: Vec<RVal> = a.iter().skip(1).map(|x| x.value.clone()).collect();
     let lens: Vec<usize> = std::iter::once(fmts.len()).chain(args.iter().map(sp_len)).collect();
-    if lens.contains(&0) { return Ok(RVal::Character(Vec::new(), Attrs::default())); }
+    if lens.contains(&0) { return Ok(RVal::Character(Default::default(), Attrs::default())); }
     let n = *lens.iter().max().unwrap_or(&1);
     let mut out = Vec::with_capacity(n);
     for k in 0..n {
@@ -675,7 +675,7 @@ pub fn bi_sprintf(a: &[EvalArg]) -> Result<RVal, R2Err> {
             None => None,
         });
     }
-    Ok(RVal::Character(out, Attrs::default()))
+    Ok(RVal::Character(out.into(), Attrs::default()))
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -705,7 +705,7 @@ pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, 
 mod tests {
     use super::*;
 
-    fn ch(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+    fn ch(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
     fn chs(v: &[&str]) -> RVal {
         RVal::Character(v.iter().map(|s| Some(Arc::from(*s))).collect(), Attrs::default())
     }
@@ -732,7 +732,7 @@ mod tests {
         assert_eq!(sp(vec![chs(&["%g", "<%g>"]), num(&[1.0])]).len(), 2, "the format vector counts too");
         assert_eq!(sp(vec![ch("%s%g"), chs(&["a", "b"]), num(&[1.0, 2.0, 3.0, 4.0])]).len(), 4, "recycled to the longest");
         assert!(sp(vec![ch("%g"), num(&[])]).is_empty(), "a zero-length argument gives character(0)");
-        let na_fmt = RVal::Character(vec![None], Attrs::default());
+        let na_fmt = RVal::Character(vec![None].into(), Attrs::default());
         assert_eq!(sp(vec![na_fmt, num(&[1.0])]), ["<NA>"], "an NA format gives NA");
         assert!(bi_sprintf(&[evarg(ch("%d")), evarg(num(&[3.5]))]).is_err(), "%d of a fractional number");
         assert!(bi_sprintf(&[evarg(ch("%f")), evarg(ch("a"))]).is_err(), "%f of a string");

@@ -256,7 +256,7 @@ pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     match &v {
         RVal::Numeric(vs, _)   => Ok(RVal::Numeric(expand(vs, each, times, lengthout).into(), Attrs::default())),
         RVal::Integer(vs, _)   => Ok(RVal::Integer(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
-        RVal::Character(vs, _) => Ok(RVal::Character(expand(vs, each, times, lengthout), Attrs::default())).into(),
+        RVal::Character(vs, _) => Ok(RVal::Character(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
         RVal::Logical(vs, _)   => Ok(RVal::Logical(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
         _ => err!(Runtime, "rep() not supported for {}", v.type_name()).into(),
     }
@@ -387,7 +387,7 @@ pub(crate) fn class_names(v: &RVal) -> Vec<String> {
 /// Coerce any value to a character vector, element-wise.
 pub(crate) fn str_vec(v: &RVal) -> Vec<Option<Arc<str>>> {
     match v {
-        RVal::Character(cv, _) => cv.clone(),
+        RVal::Character(cv, _) => cv.to_vec(),
         RVal::Numeric(nv, _) => nv.iter().copied().map(|x| x.map(|n| Arc::from(fmt_f64(n).as_str()))).collect(),
         RVal::Integer(iv, _) => iv.iter().copied().map(|x| x.map(|n| Arc::from(n.to_string().as_str()))).collect(),
         RVal::Logical(lv, _) => lv.iter().copied().map(|x| x.map(|b| Arc::from(if b { "TRUE" } else { "FALSE" }))).collect(),
@@ -530,7 +530,7 @@ pub(crate) fn bi_append(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
         let xs = str_vec(&x); let vs = str_vec(&vals);
         let pos = after.map(|f| f as usize).unwrap_or(xs.len()).min(xs.len());
         let mut out = xs[..pos].to_vec(); out.extend(vs); out.extend_from_slice(&xs[pos..]);
-        Ok(RVal::Character(out, Attrs::default()))
+        Ok(RVal::Character(out.into(), Attrs::default()))
     } else {
         let xs = e.as_reals(&x)?; let vs = e.as_reals(&vals)?;
         let pos = after.map(|f| f as usize).unwrap_or(xs.len()).min(xs.len());
@@ -549,7 +549,7 @@ pub(crate) fn bi_unlist(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     if has_chr {
         let mut out: Vec<Option<Arc<str>>> = Vec::new();
         for l in &leaves { out.extend(str_vec(l)); }
-        Ok(RVal::Character(out, Attrs::default()))
+        Ok(RVal::Character(out.into(), Attrs::default()))
     } else {
         let mut out: Vec<Option<f64>> = Vec::new();
         for l in &leaves { out.extend(e.as_reals(l)?); }
@@ -568,7 +568,7 @@ pub(crate) fn bi_cut(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     let out: Vec<Option<Arc<str>>> = xs.into_iter().map(|o| o.and_then(|x| {
         (0..br.len()-1).find(|&i| x > br[i] && x <= br[i+1]).map(|i| labels[i].clone())
     })).collect();
-    Ok(RVal::Character(out, Attrs::default()))
+    Ok(RVal::Character(out.into(), Attrs::default()))
 }
 
 // ── Tier-1 functional / control builtins ───────────────────────────
@@ -580,7 +580,7 @@ pub(crate) fn elements(v: &RVal) -> Vec<RVal> {
         RVal::List(items, _) => items.iter().map(|(_, x)| x.clone()).collect(),
         RVal::Numeric(nv, _) => nv.iter().copied().map(|o| RVal::Numeric(vec![o].into(), Attrs::default())).collect(),
         RVal::Integer(iv, _) => iv.iter().copied().map(|o| RVal::Integer(vec![o].into(), Attrs::default())).collect(),
-        RVal::Character(cv, _) => cv.iter().cloned().map(|o| RVal::Character(vec![o], Attrs::default())).collect(),
+        RVal::Character(cv, _) => cv.iter().cloned().map(|o| RVal::Character(vec![o].into(), Attrs::default())).collect(),
         RVal::Logical(lv, _) => lv.iter().copied().map(|o| RVal::Logical(vec![o].into(), Attrs::default())).collect(),
         other => vec![other.clone()],
     }
@@ -759,7 +759,7 @@ pub(crate) fn bi_substring(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
             Arc::from(sub.as_str())
         })
     }).collect();
-    Ok(RVal::Character(out, Attrs::default()))
+    Ok(RVal::Character(out.into(), Attrs::default()))
 }
 pub(crate) fn bi_read_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let path = val_to_str(&gv(a,0));
@@ -769,7 +769,7 @@ pub(crate) fn bi_read_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result
     if let Some(n) = e.scalar_f64(&gv(a,1)).ok().flatten() {
         if n >= 0.0 { lines.truncate(n as usize); }
     }
-    Ok(RVal::Character(lines, Attrs::default()))
+    Ok(RVal::Character(lines.into(), Attrs::default()))
 }
 pub(crate) fn bi_write_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let text = str_vec(&gv(a,0));

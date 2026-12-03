@@ -62,7 +62,7 @@ pub fn bi_acf(a: &[EvalArg]) -> Result<RVal, R2Err> {
         (Some(Arc::from("acf")),    RVal::Numeric(out.into(),  Attrs::default())),
         (Some(Arc::from("lag")),    RVal::Numeric(lags.into(), Attrs::default())),
         (Some(Arc::from("n.used")), RVal::Numeric(vec![Some(n as f64)].into(), Attrs::default())),
-        (Some(Arc::from("type")),   RVal::Character(vec![Some(Arc::from(kind.as_str()))], Attrs::default())),
+        (Some(Arc::from("type")),   RVal::Character(vec![Some(Arc::from(kind.as_str()))].into(), Attrs::default())),
     ]))
 }
 
@@ -106,7 +106,7 @@ pub fn bi_pacf(a: &[EvalArg]) -> Result<RVal, R2Err> {
         (Some(Arc::from("acf")),    RVal::Numeric(Reals::from_dense_f64(pacf_vals), Attrs::default())),
         (Some(Arc::from("lag")),    RVal::Numeric(Reals::from_dense_f64(lags), Attrs::default())),
         (Some(Arc::from("n.used")), RVal::Numeric(vec![Some(n as f64)].into(), Attrs::default())),
-        (Some(Arc::from("type")),   RVal::Character(vec![Some(Arc::from("partial"))], Attrs::default())),
+        (Some(Arc::from("type")),   RVal::Character(vec![Some(Arc::from("partial"))].into(), Attrs::default())),
     ]))
 }
 
@@ -205,7 +205,7 @@ pub fn bi_decompose(a: &[EvalArg]) -> Result<RVal, R2Err> {
         (Some(Arc::from("trend")),    to_ts(trend)),
         (Some(Arc::from("random")),   to_ts(random)),
         (Some(Arc::from("figure")),   RVal::Numeric(Reals::from_dense_f64(figure), Attrs::default())),
-        (Some(Arc::from("type")),     RVal::Character(vec![Some(Arc::from(kind.as_str()))], Attrs::default())),
+        (Some(Arc::from("type")),     RVal::Character(vec![Some(Arc::from(kind.as_str()))].into(), Attrs::default())),
     ]))
 }
 
@@ -258,9 +258,9 @@ pub fn bi_periodicity(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _                      => "yearly",
     };
     Ok(RVal::list(vec![
-        (Some(Arc::from("scale")),   RVal::Character(vec![Some(Arc::from(label))], Attrs::default())),
+        (Some(Arc::from("scale")),   RVal::Character(vec![Some(Arc::from(label))].into(), Attrs::default())),
         (Some(Arc::from("frequency")), RVal::Numeric(vec![Some(median)].into(), Attrs::default())),
-        (Some(Arc::from("units")),   RVal::Character(vec![Some(Arc::from(if idx_class == "Date" { "days" } else { "secs" }))], Attrs::default())),
+        (Some(Arc::from("units")),   RVal::Character(vec![Some(Arc::from(if idx_class == "Date" { "days" } else { "secs" }))].into(), Attrs::default())),
     ]))
 }
 

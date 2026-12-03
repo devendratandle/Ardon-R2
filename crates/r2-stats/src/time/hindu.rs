@@ -194,11 +194,11 @@ pub fn bi_tithi(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let short = format!("{}-{}", if tithi_idx < 15 { "shu" } else { "kru" }, TITHI_SHORT[tithi_idx]);
     Ok(RVal::list(vec![
         (Some(Arc::from("tithi")),   RVal::Numeric(vec![Some(tithi_idx as f64 + 1.0)].into(), Attrs::default())),
-        (Some(Arc::from("name")),    RVal::Character(vec![Some(Arc::from(name))], Attrs::default())),
-        (Some(Arc::from("short")),   RVal::Character(vec![Some(Arc::from(short.as_str()))], Attrs::default())),
-        (Some(Arc::from("paksha")),  RVal::Character(vec![Some(Arc::from(paksha))], Attrs::default())),
-        (Some(Arc::from("masa")),    RVal::Character(vec![Some(Arc::from(MASA_NAMES[masa_idx]))], Attrs::default())),
-        (Some(Arc::from("masa.short")), RVal::Character(vec![Some(Arc::from(MASA_SHORT[masa_idx]))], Attrs::default())),
+        (Some(Arc::from("name")),    RVal::Character(vec![Some(Arc::from(name))].into(), Attrs::default())),
+        (Some(Arc::from("short")),   RVal::Character(vec![Some(Arc::from(short.as_str()))].into(), Attrs::default())),
+        (Some(Arc::from("paksha")),  RVal::Character(vec![Some(Arc::from(paksha))].into(), Attrs::default())),
+        (Some(Arc::from("masa")),    RVal::Character(vec![Some(Arc::from(MASA_NAMES[masa_idx]))].into(), Attrs::default())),
+        (Some(Arc::from("masa.short")), RVal::Character(vec![Some(Arc::from(MASA_SHORT[masa_idx]))].into(), Attrs::default())),
         (Some(Arc::from("adhik")),   RVal::Logical(vec![Some(adhik)].into(), Attrs::default())),
         (Some(Arc::from("elong")),   RVal::Numeric(vec![Some(elong)].into(), Attrs::default())),
     ]))
@@ -269,11 +269,11 @@ pub fn bi_hnc_date(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::list(vec![
         (Some(Arc::from("saka.year")), RVal::Numeric(vec![Some(saka_year as f64)].into(), Attrs::default())),
         (Some(Arc::from("masa")),      RVal::Numeric(vec![Some(masa_num as f64)].into(),  Attrs::default())),
-        (Some(Arc::from("masa.name")), RVal::Character(vec![Some(Arc::from(MASA_NAMES[masa_idx]))], Attrs::default())),
+        (Some(Arc::from("masa.name")), RVal::Character(vec![Some(Arc::from(MASA_NAMES[masa_idx]))].into(), Attrs::default())),
         (Some(Arc::from("adhik")),     RVal::Logical(vec![Some(adhik)].into(), Attrs::default())),
         (Some(Arc::from("paksha")),    RVal::Numeric(vec![Some(paksha as f64)].into(), Attrs::default())),
         (Some(Arc::from("tithi")),     RVal::Numeric(vec![Some(tithi_num as f64)].into(), Attrs::default())),
-        (Some(Arc::from("formatted")), RVal::Character(vec![Some(Arc::from(formatted.as_str()))], Attrs::default())),
+        (Some(Arc::from("formatted")), RVal::Character(vec![Some(Arc::from(formatted.as_str()))].into(), Attrs::default())),
     ]))
 }
 
@@ -309,10 +309,10 @@ pub fn bi_hindu_date(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let formatted = format!("{}-{} ({} Paksha {}) {} Saka", saka_year, masa, paksha, tithi_name, tithi_num);
     Ok(RVal::list(vec![
         (Some(Arc::from("saka.year")), RVal::Numeric(vec![Some(saka_year as f64)].into(), Attrs::default())),
-        (Some(Arc::from("masa")),      RVal::Character(vec![Some(Arc::from(masa))], Attrs::default())),
-        (Some(Arc::from("paksha")),    RVal::Character(vec![Some(Arc::from(paksha))], Attrs::default())),
+        (Some(Arc::from("masa")),      RVal::Character(vec![Some(Arc::from(masa))].into(), Attrs::default())),
+        (Some(Arc::from("paksha")),    RVal::Character(vec![Some(Arc::from(paksha))].into(), Attrs::default())),
         (Some(Arc::from("tithi")),     RVal::Numeric(vec![Some(tithi_num as f64)].into(), Attrs::default())),
-        (Some(Arc::from("tithi.name")),RVal::Character(vec![Some(Arc::from(tithi_name))], Attrs::default())),
-        (Some(Arc::from("formatted")), RVal::Character(vec![Some(Arc::from(formatted.as_str()))], Attrs::default())),
+        (Some(Arc::from("tithi.name")),RVal::Character(vec![Some(Arc::from(tithi_name))].into(), Attrs::default())),
+        (Some(Arc::from("formatted")), RVal::Character(vec![Some(Arc::from(formatted.as_str()))].into(), Attrs::default())),
     ]))
 }

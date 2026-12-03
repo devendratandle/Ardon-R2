@@ -67,7 +67,7 @@ impl Atoms {
             RVal::Logical(x, _) => Atoms::Lgl(x.to_vec()),
             RVal::Integer(x, _) => Atoms::Int(x.to_vec()),
             RVal::Numeric(..) | RVal::Single(..) => Atoms::Num(v.as_reals().ok()?),
-            RVal::Character(x, _) => Atoms::Chr(x.clone()),
+            RVal::Character(x, _) => Atoms::Chr(x.to_vec()),
             // A factor value contributes its codes, as R's `[<-` does.
             RVal::Factor(f) => Atoms::Int(f.codes.iter().map(|c| c.map(|c| c as i32 + 1)).collect()),
             _ => return None,
@@ -113,7 +113,7 @@ impl Atoms {
             Atoms::Lgl(v) => RVal::Logical(v.into(), attrs),
             Atoms::Int(v) => RVal::Integer(v.into(), attrs),
             Atoms::Num(v) => RVal::Numeric(v.into(), attrs),
-            Atoms::Chr(v) => RVal::Character(v, attrs),
+            Atoms::Chr(v) => RVal::Character(v.into(), attrs),
         }
     }
 }

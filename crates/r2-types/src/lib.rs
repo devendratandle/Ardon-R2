@@ -351,7 +351,7 @@ pub enum RVal {
     /// when mixed; pure Single + Single stays in f32.
     Single(Singles, Attrs),
     Integer(Ints, Attrs),
-    Character(Vec<Character>, Attrs),
+    Character(Strs, Attrs),
     Logical(Logicals, Attrs),
     Raw(Vec<u8>, Attrs),
 
@@ -401,7 +401,7 @@ pub fn rval_length(v: &RVal) -> usize {
 
 pub fn rnum(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) }
 pub fn rint(x: i32) -> RVal { RVal::Integer(vec![Some(x)].into(), Attrs::default()) }
-pub fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+pub fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 pub fn rbool(b: bool) -> RVal { RVal::Logical(vec![Some(b)].into(), Attrs::default()) }
 pub fn rna() -> RVal { RVal::Numeric(vec![None].into(), Attrs::default()) }
 // Columnar-first: dense f64 slices have no NAs by construction, so build
@@ -928,7 +928,7 @@ impl RVal {
         match self {
             RVal::Integer(v, _) => Ok(v.iter().map(|x| RVal::Integer(vec![*x].into(), Attrs::default())).collect()),
             RVal::Numeric(v, _) => Ok(v.iter().map(|x| RVal::Numeric(vec![*x].into(), Attrs::default())).collect()),
-            RVal::Character(v, _) => Ok(v.iter().map(|x| RVal::Character(vec![x.clone()], Attrs::default())).collect()),
+            RVal::Character(v, _) => Ok(v.iter().map(|x| RVal::Character(vec![x.clone()].into(), Attrs::default())).collect()),
             RVal::List(v, _) => Ok(v.iter().map(|(_, val)| val.clone()).collect()),
             // A data.frame iterates over its COLUMNS (R's list-like semantics),
             // so lapply/sapply/Map fold over columns, not cells.

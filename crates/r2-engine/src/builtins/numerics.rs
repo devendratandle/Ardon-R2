@@ -144,7 +144,7 @@ pub(crate) fn bi_integrate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
     fields.insert(Arc::from("value"), rnum(res.value));
     fields.insert(Arc::from("abs.error"), rnum(res.abs_error));
     fields.insert(Arc::from("subdivisions"), RVal::Integer(vec![Some(res.subdivisions as i32)].into(), Default::default()));
-    fields.insert(Arc::from("message"), RVal::Character(vec![Some(Arc::from(msg))], Default::default()));
-    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))], Default::default()));
+    fields.insert(Arc::from("message"), RVal::Character(vec![Some(Arc::from(msg))].into(), Default::default()));
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Default::default()));
     Ok(RVal::TypeInstance(r2_types::TypeInstance { type_name: Arc::from("integrate"), fields }))
 }

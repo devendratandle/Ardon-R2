@@ -78,7 +78,7 @@ pub(crate) fn bi_file_path(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         .map(|x| r2_types::factor_labels(&x.value).map(|(l, _)| l.into_iter().map(|s| s.map_or("NA".into(), |s| s.to_string())).collect()).unwrap_or_default())
         .collect();
     let sep = gn(a, "fsep").map(|v| val_to_str(&v)).unwrap_or_else(|| "/".into());
-    if parts.iter().any(|p| p.is_empty()) { return Ok(RVal::Character(Vec::new(), Attrs::default())); }
+    if parts.iter().any(|p| p.is_empty()) { return Ok(RVal::Character(Default::default(), Attrs::default())); }
     let n = parts.iter().map(|p| p.len()).max().unwrap_or(0);
     Ok(RVal::Character((0..n).map(|i| {
         let s = parts.iter().map(|p| p[i % p.len()].as_str()).collect::<Vec<_>>().join(&sep);

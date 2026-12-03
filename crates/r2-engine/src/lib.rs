@@ -373,7 +373,7 @@ impl Engine {
         // Typed missing values (`NA` itself is a logical literal).
         base.set(Arc::from("NA_real_"), RVal::Numeric(vec![None].into(), Attrs::default()));
         base.set(Arc::from("NA_integer_"), RVal::Integer(vec![None].into(), Attrs::default()));
-        base.set(Arc::from("NA_character_"), RVal::Character(vec![None], Attrs::default()));
+        base.set(Arc::from("NA_character_"), RVal::Character(vec![None].into(), Attrs::default()));
         e
     }
 
@@ -431,7 +431,7 @@ impl Engine {
     pub(crate) fn scalar_f64(&self, obj: &RVal) -> Result<Real, R2Err> { obj.scalar_f64() }
     pub(crate) fn truthy(&self, obj: &RVal) -> Result<bool, R2Err> { match obj { RVal::Logical(v,_) => v.first().copied().flatten().ok_or(R2Err{msg:"NA where TRUE/FALSE needed".into(),kind:ErrKind::Runtime}), RVal::Numeric(v,_) => v.first().copied().flatten().map(|n| n!=0.0).ok_or(R2Err{msg:"NA where TRUE/FALSE needed".into(),kind:ErrKind::Runtime}), _ => err!(Type,"cannot coerce {} to logical",obj.type_name()) } }
     fn vals_eq(&self, a: &RVal, b: &RVal) -> bool { match (a,b) { (RVal::Numeric(a,_),RVal::Numeric(b,_)) => a==b, (RVal::Character(a,_),RVal::Character(b,_)) => a==b, (RVal::Integer(a,_),RVal::Integer(b,_)) => a==b, _ => false } }
-    pub(crate) fn to_items(&self, obj: &RVal) -> Result<Vec<RVal>, R2Err> { match obj { RVal::Integer(v,_) => Ok(v.iter().map(|x| RVal::Integer(vec![*x].into(),Attrs::default())).collect()), RVal::Numeric(v,_) => Ok(v.iter().map(|x| RVal::Numeric(vec![*x].into(),Attrs::default())).collect()), RVal::Character(v,_) => Ok(v.iter().map(|x| RVal::Character(vec![x.clone()],Attrs::default())).collect()), RVal::List(v, _) => Ok(v.iter().map(|(_,val)| val.clone()).collect()), RVal::DataFrame(df) => Ok(df.columns.iter().map(|(_,val)| val.clone()).collect()), _ => err!(Runtime,"cannot iterate over {}",obj.type_name()) } }
+    pub(crate) fn to_items(&self, obj: &RVal) -> Result<Vec<RVal>, R2Err> { match obj { RVal::Integer(v,_) => Ok(v.iter().map(|x| RVal::Integer(vec![*x].into(),Attrs::default())).collect()), RVal::Numeric(v,_) => Ok(v.iter().map(|x| RVal::Numeric(vec![*x].into(),Attrs::default())).collect()), RVal::Character(v,_) => Ok(v.iter().map(|x| RVal::Character(vec![x.clone()].into(),Attrs::default())).collect()), RVal::List(v, _) => Ok(v.iter().map(|(_,val)| val.clone()).collect()), RVal::DataFrame(df) => Ok(df.columns.iter().map(|(_,val)| val.clone()).collect()), _ => err!(Runtime,"cannot iterate over {}",obj.type_name()) } }
     pub fn drain_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
 
     /// Insert into the correct scope: the current call frame (inside a
@@ -1026,7 +1026,7 @@ pub(crate) fn bi_explain(_e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Resul
             out.push('\n');
             out.push_str(hint);
         }
-        return Ok(RVal::Character(vec![Some(Arc::from(out.as_str()))], Attrs::default()));
+        return Ok(RVal::Character(vec![Some(Arc::from(out.as_str()))].into(), Attrs::default()));
     }
     // Data → size + architecture + how the Oracle will dispatch work on it.
     let hw = r2_oracle::hw();
@@ -1098,7 +1098,7 @@ pub(crate) fn bi_explain(_e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Resul
         s.push_str(&format!("method — matrix multiply:            {mmb}\n"));
     }
     s.push_str("(parallel ≈ that many cores faster than serial; the Oracle picks per data size)");
-    Ok(RVal::Character(vec![Some(Arc::from(s.as_str()))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(Arc::from(s.as_str()))].into(), Attrs::default()))
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1122,7 +1122,7 @@ pub(crate) fn bi_mclapply(e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Resul
     let elems: Vec<RVal> = match &x {
         RVal::Numeric(v, _)   => v.iter().map(|o| RVal::Numeric(vec![*o].into(), Attrs::default())).collect(),
         RVal::Integer(v, _)   => v.iter().map(|o| RVal::Integer(vec![*o].into(), Attrs::default())).collect(),
-        RVal::Character(v, _) => v.iter().map(|o| RVal::Character(vec![o.clone()], Attrs::default())).collect(),
+        RVal::Character(v, _) => v.iter().map(|o| RVal::Character(vec![o.clone()].into(), Attrs::default())).collect(),
         RVal::Logical(v, _)   => v.iter().map(|o| RVal::Logical(vec![*o].into(), Attrs::default())).collect(),
         RVal::List(items, _)     => items.iter().map(|(_, val)| val.clone()).collect(),
         _ => return err!(Runtime, "mclapply: x must be a vector or list"),

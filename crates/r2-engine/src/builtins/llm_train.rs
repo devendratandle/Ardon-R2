@@ -349,7 +349,7 @@ pub(crate) fn bi_llm_save_adapter(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) ->
         Some(Slot::Serving(_)) => err!(Runtime, "{}: this handle has no adapters", ctx),
         None => err!(Runtime, "{}: unknown model handle {}", ctx, id),
     })?;
-    Ok(RVal::Character(vec![Some(std::sync::Arc::from(dir.as_str()))], Attrs::default()))
+    Ok(RVal::Character(vec![Some(std::sync::Arc::from(dir.as_str()))].into(), Attrs::default()))
 }
 
 /// `llm.load.adapter(base, adapter, lr=)` — the model saved in `base` with the

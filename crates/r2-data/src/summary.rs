@@ -55,7 +55,7 @@ fn summary_dataframe(df: &DataFrame) {
                     .into_iter().filter_map(|x| x).collect();
                 if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n) }
             }
-            RVal::Character(vals, _) => ColData::Char(vals.clone()),
+            RVal::Character(vals, _) => ColData::Char(vals.to_vec()),
             other => ColData::Other(other.type_name()),
         };
         prepped.push(item);

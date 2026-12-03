@@ -39,7 +39,7 @@ fn gn(a: &[EvalArg], name: &str) -> Option<RVal> {
 #[inline]
 fn rnum(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) }
 #[inline]
-fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))], Attrs::default()) }
+fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
 /// Unwrap a column wrapped as `List([(name, value)])` (the engine's
 /// resolve_formula_term output) into the bare value.
@@ -684,7 +684,7 @@ mod tests {
         RVal::list(vec![
             (Some(Arc::from("~lhs")), y),
             (Some(Arc::from("~rhs")), RVal::list(vec![(Some(Arc::from("x")), x)])),
-            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))], Attrs::default())),
+            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))].into(), Attrs::default())),
             (Some(Arc::from("~random_intercept")), RVal::list(vec![(Some(Arc::from("g")), group)])),
         ])
     }
@@ -740,7 +740,7 @@ mod tests {
         let formula_no_re = RVal::list(vec![
             (Some(Arc::from("~lhs")), y),
             (Some(Arc::from("~rhs")), RVal::list(vec![(Some(Arc::from("x")), x)])),
-            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))], Attrs::default())),
+            (Some(Arc::from("~class")), RVal::Character(vec![Some(Arc::from("formula"))].into(), Attrs::default())),
         ]);
         let r = bi_lmer(&[evarg(formula_no_re)]);
         assert!(r.is_err(), "lmer without (1|g) should error");

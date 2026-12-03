@@ -148,7 +148,7 @@ mod tests {
         DataFrame {
             columns: vec![
                 (Arc::from("x"), RVal::Numeric(vec![Some(1.0), Some(2.0), Some(3.0)].into(), Attrs::default())),
-                (Arc::from("y"), RVal::Character(vec![Some(Arc::from("a")), Some(Arc::from("b")), Some(Arc::from("c"))], Attrs::default())).into(),
+                (Arc::from("y"), RVal::Character(vec![Some(Arc::from("a")), Some(Arc::from("b")), Some(Arc::from("c"))].into(), Attrs::default())).into(),
             ],
             row_names: None,
         }
@@ -175,7 +175,7 @@ mod tests {
     fn select_picks_named_columns() {
         let args = vec![
             EvalArg { name: None, value: RVal::DataFrame(df_2col()) },
-            EvalArg { name: None, value: RVal::Character(vec![Some(Arc::from("y"))], Attrs::default()) },
+            EvalArg { name: None, value: RVal::Character(vec![Some(Arc::from("y"))].into(), Attrs::default()) },
         ];
         match bi_select(&args).unwrap() {
             RVal::DataFrame(d) => {

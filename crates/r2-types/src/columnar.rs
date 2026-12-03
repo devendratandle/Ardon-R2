@@ -10,6 +10,52 @@ pub type Integer = Option<i32>;
 pub type Real = Option<f64>;
 pub type Character = Option<Arc<str>>;
 
+/// A character vector's elements, shared copy-on-write as R shares them: a
+/// variable read or function argument clones the handle, not a million
+/// string refcounts; the first write while another holder exists copies
+/// (`Arc::make_mut`). Reads deref to the `Vec`, so `v[i]`, `v.iter()`,
+/// `v.len()`, `&v[a..b]` work as on a `Vec<Character>`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Strs(Arc<Vec<Character>>);
+
+impl Strs {
+    /// The elements as an owned Vec (no copy when this is the only holder).
+    pub fn into_vec(self) -> Vec<Character> { Arc::try_unwrap(self.0).unwrap_or_else(|a| (*a).clone()) }
+}
+
+impl std::ops::Deref for Strs {
+    type Target = Vec<Character>;
+    fn deref(&self) -> &Vec<Character> { &self.0 }
+}
+
+impl std::ops::DerefMut for Strs {
+    fn deref_mut(&mut self) -> &mut Vec<Character> { Arc::make_mut(&mut self.0) }
+}
+
+impl From<Vec<Character>> for Strs {
+    fn from(v: Vec<Character>) -> Strs { Strs(Arc::new(v)) }
+}
+
+impl FromIterator<Character> for Strs {
+    fn from_iter<I: IntoIterator<Item = Character>>(it: I) -> Strs { Strs(Arc::new(it.into_iter().collect())) }
+}
+
+impl<'a> IntoIterator for &'a Strs {
+    type Item = &'a Character;
+    type IntoIter = std::slice::Iter<'a, Character>;
+    fn into_iter(self) -> Self::IntoIter { self.0.iter() }
+}
+
+impl IntoIterator for Strs {
+    type Item = Character;
+    type IntoIter = std::vec::IntoIter<Character>;
+    fn into_iter(self) -> Self::IntoIter { self.into_vec().into_iter() }
+}
+
+impl PartialEq<Vec<Character>> for Strs {
+    fn eq(&self, other: &Vec<Character>) -> bool { *self.0 == *other }
+}
+
 // ── Reals — Phase F.3 storage wrapper ────────────────────────────────
 //
 // Transparent wrapper over `Vec<Real>` that ALSO caches a

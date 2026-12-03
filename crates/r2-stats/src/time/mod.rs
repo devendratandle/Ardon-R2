@@ -266,14 +266,14 @@ pub fn bi_format_time(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let out: Vec<Character> = days.iter()
                 .map(|x| x.map(|d| Arc::from(format_date(d, &fmt).as_str())))
                 .collect();
-            Ok(RVal::Character(out, Attrs::default()))
+            Ok(RVal::Character(out.into(), Attrs::default()))
         }
         (RVal::Numeric(secs, _), Some("POSIXct")) => {
             let fmt = fmt.unwrap_or_else(|| "%Y-%m-%d %H:%M:%S".into());
             let out: Vec<Character> = secs.iter()
                 .map(|x| x.map(|s| Arc::from(format_posixct(s, &fmt).as_str())))
                 .collect();
-            Ok(RVal::Character(out, Attrs::default()))
+            Ok(RVal::Character(out.into(), Attrs::default()))
         }
         _ => Err(R2Err {
             msg: "format(): object has no Date/POSIXct class".into(),
@@ -335,7 +335,7 @@ pub fn bi_difftime(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut attrs = Attrs::default();
     attrs.class = Some(Arc::from("difftime"));
     attrs.custom.insert(Arc::from("units"), RVal::Character(
-        vec![Some(Arc::from(units.as_str()))], Attrs::default()));
+        vec![Some(Arc::from(units.as_str()))].into(), Attrs::default()));
     Ok(RVal::Numeric(out.into(), attrs))
 }
 

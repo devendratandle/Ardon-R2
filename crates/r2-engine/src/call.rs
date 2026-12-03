@@ -53,7 +53,7 @@ impl Engine {
             match r {
                 Ok(RVal::TypeInstance(mut inst)) if !report.is_empty() => {
                     inst.fields.insert(Arc::from(".report"),
-                        RVal::Character(vec![Some(Arc::from(report.as_str()))], Attrs::default()));
+                        RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
                     Ok(RVal::TypeInstance(inst))
                 }
                 // anything else: the text goes out as it always did
@@ -84,7 +84,7 @@ impl Engine {
             .filter(|p| !p.dots && !func_env.contains(p.name.as_ref()))
             .map(|p| Some(p.name.clone())).collect();
         if !unsupplied.is_empty() {
-            func_env.set(Arc::from(".missing"), RVal::Character(unsupplied, Attrs::default()));
+            func_env.set(Arc::from(".missing"), RVal::Character(unsupplied.into(), Attrs::default()));
         }
         self.frames.push(func_env.clone());
         for p in cl.params.iter().filter(|p| !p.dots) {

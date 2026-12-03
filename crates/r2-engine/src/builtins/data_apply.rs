@@ -213,7 +213,7 @@ pub(crate) fn bi_ifelse(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
             Some(false) => no.get(i % nl).cloned().flatten(),
             None => None,
         }).collect();
-        return Ok(RVal::Character(result, Attrs::default()));
+        return Ok(RVal::Character(result.into(), Attrs::default()));
     }
 
     let yes = e.as_reals(&yes_val)?;
@@ -232,7 +232,7 @@ pub(crate) fn bi_ifelse(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 /// String view of a branch value for `ifelse` (character result path).
 fn ifelse_char_vec(v: &RVal) -> Vec<Character> {
     match v {
-        RVal::Character(c, _) => c.clone(),
+        RVal::Character(c, _) => c.to_vec(),
         RVal::Factor(f) => f.codes.iter()
             .map(|c| c.and_then(|i| f.levels.get(i as usize).cloned())).collect(),
         RVal::Logical(l, _) => l.iter().map(|x| x.map(|b| Arc::from(if b { "TRUE" } else { "FALSE" }))).collect(),
@@ -467,7 +467,7 @@ pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
 
     Ok(RVal::DataFrame(DataFrame {
         columns: vec![
-            (Arc::from("Group"), RVal::Character(group_names, Attrs::default())),
+            (Arc::from("Group"), RVal::Character(group_names.into(), Attrs::default())),
             (Arc::from("Value"), RVal::Numeric(agg_values.into(), Attrs::default())),
         ],
         row_names: None,

@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn strings_are_escaped_and_lists_nest() {
-        let s = RVal::Character(vec![Some("a\"b\n".into()), None], Attrs::default());
+        let s = RVal::Character(vec![Some("a\"b\n".into()), None].into(), Attrs::default());
         assert_eq!(value(&s), "{\"type\":\"character\",\"length\":2,\"values\":[\"a\\\"b\\n\",null]}");
         let l = RVal::list(vec![(Some("x".into()), RVal::Null), (None, RVal::Null)]);
         assert_eq!(value(&l), "{\"type\":\"list\",\"length\":2,\"items\":[{\"name\":\"x\",\"value\":{\"type\":\"NULL\"}},{\"name\":null,\"value\":{\"type\":\"NULL\"}}]}");

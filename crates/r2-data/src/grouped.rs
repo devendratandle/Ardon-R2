@@ -176,7 +176,7 @@ pub fn bi_by<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef) ->
         report.push_str(&format!("{}\n", v));
         if g.factors.len() == 1 { fields.insert(g.factors[0].levels[codes[0] as usize].clone(), v); }
     }
-    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))], Attrs::default()));
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("by"), fields }))
 }
 
