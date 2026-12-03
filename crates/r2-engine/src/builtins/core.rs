@@ -507,6 +507,10 @@ pub(crate) fn bi_setdiff(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 /// `x %in% y` — element-wise membership test, returns a logical vector.
 pub(crate) fn bi_in(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a,0); let y = gv(a,1);
+    // R: x %in% table is match(x, table, nomatch = 0) > 0, hashed.
+    if let Some(pos) = r2_types::match_positions(&x, &y) {
+        return Ok(RVal::Logical(pos.into_iter().map(|p| Some(p.is_some())).collect::<Vec<_>>().into(), Attrs::default()));
+    }
     let chr = matches!(x, RVal::Character(..)|RVal::Factor(..)) || matches!(y, RVal::Character(..)|RVal::Factor(..));
     if chr {
         let xs = str_vec(&x);
@@ -765,7 +769,7 @@ pub(crate) fn bi_read_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result
     let path = val_to_str(&gv(a,0));
     let content = r2_io::read_text_file(&path, r2_io::encoding_arg(a).as_deref())
         .map_err(|err| R2Err { msg: format!("readLines: {}", err.msg), kind: ErrKind::Runtime })?;
-    let mut lines: Vec<Option<Arc<str>>> = content.lines().map(|l| Some(Arc::from(l))).collect();
+    let mut lines: Vec<Option<Arc<str>>> = content.lines().map(|l| Some(r2_types::intern(l))).collect();
     if let Some(n) = e.scalar_f64(&gv(a,1)).ok().flatten() {
         if n >= 0.0 { lines.truncate(n as usize); }
     }
@@ -786,3 +790,14 @@ pub(crate) fn bi_write_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
     Ok(RVal::Null)
 }
 
+
+/// `match(x, table, nomatch = NA_integer_)`: first positions (1-based) by
+/// hashing (r2_types::match_positions: pooled strings by pointer).
+pub(crate) fn bi_match(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let x = gn(a, "x").unwrap_or_else(|| a.iter().filter(|e| e.name.is_none()).next().map(|e| e.value.clone()).unwrap_or(RVal::Null));
+    let table = gn(a, "table").unwrap_or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| e.value.clone()).unwrap_or(RVal::Null));
+    let nomatch = gn(a, "nomatch").and_then(|v| v.scalar_f64().ok().flatten()).map(|v| v as i32);
+    let pos = r2_types::match_positions(&x, &table)
+        .ok_or_else(|| R2Err { msg: "'match' requires vector arguments".into(), kind: ErrKind::Runtime })?;
+    Ok(RVal::Integer(pos.into_iter().map(|p| p.map(|i| (i + 1) as i32).or(nomatch)).collect::<Vec<_>>().into(), Attrs::default()))
+}

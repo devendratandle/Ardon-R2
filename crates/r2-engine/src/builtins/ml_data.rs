@@ -866,7 +866,7 @@ pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
             columns.push((name, RVal::Numeric(vals.into(), Attrs::default())));
         } else {
             let vals: Vec<Character> = col_vals.iter().map(|s| {
-                if na_strings.contains(&s.as_str()) { None } else { Some(Arc::from(s.as_str())) }
+                if na_strings.contains(&s.as_str()) { None } else { Some(r2_types::intern(s)) }
             }).collect();
             columns.push((name, RVal::Character(vals.into(), Attrs::default())));
         }

@@ -4,7 +4,7 @@
 //! and equality they use live in `r2_types::sort`, shared with factor
 //! levels and the grouping functions.
 
-use r2_types::{duplicated_mask, elem_keys, order_indices, take, Attrs, ElemKey, ErrKind, EvalArg, Logical, NaLast, R2Err, RVal, Real, SortCol};
+use r2_types::{order_indices, take, Attrs, ErrKind, EvalArg, Logical, NaLast, R2Err, RVal, Real, SortCol};
 
 #[inline]
 fn first_arg(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
@@ -33,21 +33,19 @@ fn type_err(what: &str, v: &RVal) -> R2Err {
     R2Err { msg: format!("{}() not supported for {}", what, v.type_name()), kind: ErrKind::Type }
 }
 
-fn keys_of(what: &str, v: &RVal) -> Result<Vec<ElemKey>, R2Err> {
-    elem_keys(v).ok_or_else(|| type_err(what, v))
-}
 
 pub fn bi_duplicated(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let keys = keys_of("duplicated", &first_arg(a))?;
-    Ok(RVal::Logical(duplicated_mask(&keys).into_iter().map(Some).collect::<Vec<Logical>>().into(), Attrs::default()))
+    let x = first_arg(a);
+    let mask = r2_types::duplicated_of(&x).ok_or_else(|| type_err("duplicated", &x))?;
+    Ok(RVal::Logical(mask.into_iter().map(Some).collect::<Vec<Logical>>().into(), Attrs::default()))
 }
 
 /// `unique(x)`: first occurrences, in order, keeping the type (and a
 /// factor's levels). NA is kept once, like any other value.
 pub fn bi_unique(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = first_arg(a);
-    let keys = keys_of("unique", &x)?;
-    let keep: Vec<usize> = duplicated_mask(&keys).iter().enumerate().filter(|(_, d)| !**d).map(|(i, _)| i).collect();
+    let mask = r2_types::duplicated_of(&x).ok_or_else(|| type_err("unique", &x))?;
+    let keep: Vec<usize> = mask.iter().enumerate().filter(|(_, d)| !**d).map(|(i, _)| i).collect();
     Ok(match take(&x, &keep) {
         // R's unique drops names.
         RVal::Numeric(v, _) => RVal::Numeric(v, Attrs::default()),

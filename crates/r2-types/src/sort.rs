@@ -281,8 +281,77 @@ pub fn elem_keys(v: &RVal) -> Option<Vec<ElemKey>> {
 
 /// `duplicated(x)`: whether each element equals an earlier one.
 pub fn duplicated_mask(keys: &[ElemKey]) -> Vec<bool> {
-    let mut seen = std::collections::HashSet::with_capacity(keys.len());
+    let mut seen: crate::intern::FxSet<&ElemKey> = crate::intern::FxSet::default();
     keys.iter().map(|k| !seen.insert(k)).collect()
+}
+
+/// `duplicated(x)` for any atomic vector: strings keyed through `StrIds`
+/// (pointer first), everything else through its `ElemKey`. NA is a value.
+pub fn duplicated_of(v: &RVal) -> Option<Vec<bool>> {
+    if let RVal::Character(x, _) = v {
+        let mut ids = crate::StrIds::default();
+        let mut seen: Vec<bool> = Vec::new();
+        let mut na_seen = false;
+        return Some(x.iter().map(|e| match e {
+            None => { let d = na_seen; na_seen = true; d }
+            Some(s) => {
+                let i = ids.id(s) as usize;
+                if i == seen.len() { seen.push(false); }
+                let d = seen[i];
+                seen[i] = true;
+                d
+            }
+        }).collect());
+    }
+    Some(duplicated_mask(&elem_keys(v)?))
+}
+
+/// A double as a match key: 0 and -0 one value, NaN its own value.
+#[inline]
+fn match_key(d: f64) -> u64 { if d == 0.0 { 0 } else if d.is_nan() { f64::NAN.to_bits() } else { d.to_bits() } }
+
+/// R's `match(x, table)`: the first position in `table` of each element of
+/// `x` (0-based), `None` for no match. NA matches NA, NaN matches NaN. If
+/// either side is character or a factor both compare as strings (R's
+/// coercion); otherwise as numbers. `None` for a non-atomic argument.
+pub fn match_positions(x: &RVal, table: &RVal) -> Option<Vec<Option<usize>>> {
+    let stringy = |v: &RVal| matches!(v, RVal::Character(..) | RVal::Factor(..));
+    if stringy(x) || stringy(table) {
+        // a character vector is read in place; others become labels once
+        let labels = |v: &RVal| -> Option<crate::Strs> {
+            match v { RVal::Character(c, _) => Some(c.clone()), other => Some(crate::factor_labels(other)?.0.into()) }
+        };
+        let (tl, xl) = (labels(table)?, labels(x)?);
+        let mut ids = crate::StrIds::default();
+        let mut first: Vec<usize> = Vec::new();
+        let mut na_at: Option<usize> = None;
+        for (j, e) in tl.iter().enumerate() {
+            match e {
+                None => { na_at.get_or_insert(j); }
+                Some(s) => { if ids.id(s) as usize == first.len() { first.push(j); } }
+            }
+        }
+        return Some(xl.iter().map(|e| match e {
+            None => na_at,
+            Some(s) => ids.find(s).map(|i| first[i as usize]),
+        }).collect());
+    }
+    let reals = |v: &RVal| -> Option<Vec<Real>> {
+        match v {
+            RVal::Numeric(r, _) => Some(r.to_vec()),
+            RVal::Integer(r, _) => Some(r.iter().map(|z| z.map(f64::from)).collect()),
+            RVal::Logical(r, _) => Some(r.iter().map(|z| z.map(|b| if b { 1.0 } else { 0.0 })).collect()),
+            RVal::Null => Some(Vec::new()),
+            _ => None,
+        }
+    };
+    let (t, xs) = (reals(table)?, reals(x)?);
+    let mut first: crate::intern::FxMap<u64, usize> = crate::intern::FxMap::default();
+    let mut na_at: Option<usize> = None;
+    for (j, e) in t.iter().enumerate() {
+        match e { None => { na_at.get_or_insert(j); } Some(d) => { first.entry(match_key(*d)).or_insert(j); } }
+    }
+    Some(xs.iter().map(|e| match e { None => na_at, Some(d) => first.get(&match_key(*d)).copied() }).collect())
 }
 
 #[cfg(test)]

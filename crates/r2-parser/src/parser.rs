@@ -306,7 +306,30 @@ impl Parser {
         self.advance(); self.expect(&Token::LParen)?; self.skip_nl(); let cond = self.parse_expr()?; self.skip_nl(); self.expect(&Token::RParen)?; self.skip_nl(); let body = self.parse_expr()?;
         Ok(Expr::While { cond: Box::new(cond), body: Box::new(body) })
     }
+    /// Is the `match` at the cursor R2's `match (x) { arms }`? R's `match(x,
+    /// table, ...)` is an ordinary call: a comma inside the parentheses, or
+    /// no `{` after them. Looks ahead only; the cursor is restored.
+    fn is_match_expr(&mut self) -> bool {
+        let save = self.pos;
+        self.advance();
+        let ok = matches!(self.peek(), Token::LParen) && {
+            self.advance();
+            self.skip_nl();
+            self.parse_expr().is_ok() && {
+                self.skip_nl();
+                matches!(self.peek(), Token::RParen) && { self.advance(); self.skip_nl(); matches!(self.peek(), Token::LBrace) }
+            }
+        };
+        self.pos = save;
+        ok
+    }
+
     fn parse_match(&mut self) -> Result<Expr, ParseErr> {
+        if !self.is_match_expr() {
+            // R's match(): the name; the call (if any) is parsed as usual.
+            self.advance();
+            return Ok(Expr::Symbol(Arc::from("match")));
+        }
         self.advance(); self.expect(&Token::LParen)?; self.skip_nl(); let expr = self.parse_expr()?; self.skip_nl(); self.expect(&Token::RParen)?; self.skip_nl(); self.expect(&Token::LBrace)?; self.skip_nl();
         let mut arms = Vec::new();
         while !matches!(self.peek(), Token::RBrace) {

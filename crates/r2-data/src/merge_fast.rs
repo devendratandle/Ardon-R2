@@ -47,10 +47,37 @@ fn column_codes(col: &RVal) -> Option<Vec<u64>> {
 
 /// Codes for every key column of both frames, when all of them are numeric.
 pub(crate) fn numeric_keys(kx: &[&RVal], ky: &[&RVal]) -> Option<(Vec<Vec<u64>>, Vec<Vec<u64>>)> {
-    let is_num = |c: &&RVal| matches!(c, RVal::Numeric(..) | RVal::Integer(..));
-    if !kx.iter().chain(ky).all(is_num) { return None; }
-    Some((kx.iter().map(|c| column_codes(c).unwrap()).collect(),
-          ky.iter().map(|c| column_codes(c).unwrap()).collect()))
+    let (mut cx, mut cy) = (Vec::new(), Vec::new());
+    for (x, y) in kx.iter().zip(ky) {
+        match (x, y) {
+            (RVal::Numeric(..) | RVal::Integer(..), RVal::Numeric(..) | RVal::Integer(..)) => {
+                cx.push(column_codes(x)?);
+                cy.push(column_codes(y)?);
+            }
+            (RVal::Character(a, _), RVal::Character(b, _)) => {
+                let (p, q) = chr_pair_codes(a, b);
+                cx.push(p);
+                cy.push(q);
+            }
+            _ => return None,
+        }
+    }
+    Some((cx, cy))
+}
+
+/// A pair of character key columns as order codes: each distinct string
+/// (keyed through `StrIds`, pooled strings by pointer) coded by its rank in
+/// R's collation order over both columns; NA keeps `NA_CODE`.
+fn chr_pair_codes(a: &[r2_types::Character], b: &[r2_types::Character]) -> (Vec<u64>, Vec<u64>) {
+    let mut ids = r2_types::StrIds::default();
+    let (ia, ib) = (ids.ids(a), ids.ids(b));
+    let keys: Vec<_> = ids.uniq.iter().map(|s| r2_types::collation_key(s)).collect();
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by(|&p, &q| keys[p].cmp(&keys[q]));
+    let mut rank = vec![0u64; keys.len()];
+    for (r, &u) in order.iter().enumerate() { rank[u] = r as u64; }
+    let code = |v: Vec<Option<u32>>| v.into_iter().map(|i| i.map_or(NA_CODE, |i| rank[i as usize])).collect();
+    (code(ia), code(ib))
 }
 
 /// Row order by composite key: LSD radix, last key column first. Each

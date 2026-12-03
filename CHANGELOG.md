@@ -11,6 +11,28 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Pooled strings: match, %in%, factor, unique, merge, comparisons faster than R — 2026-12-04
+
+- **String pool** (`r2_types::intern`): equal strings share one allocation,
+  as in R's string cache. `paste`/`paste0`, `sprintf`, `as.character`,
+  `read.csv`, `readLines` and string literals use it; strings nothing else
+  holds are swept out when the pool grows.
+- **One string-key block** (`StrIds`): a string is looked up by its pointer
+  first and by its characters only when the pointer is new. `factor`,
+  `tapply`, `match`, `%in%`, `unique`, `duplicated`, `merge` and string
+  comparisons use it. 1e6 strings, 1000 distinct (R 4.5.3 in brackets):
+  `factor` 10 ms (25), `tapply` 40 (56), `match` 9.5 (9.9), `%in%` 13 (20),
+  `unique` 6 (13), `duplicated` 6 (11), `x == "g5"` 2.5 (3.4), `x < "g5"`
+  4.4 (249), `merge` on character keys 480 (2440). `paste0` 255 (240).
+- **New: `match(x, table, nomatch)`.** It was missing: the parser read
+  `match(` as R2's pattern-match expression. Now `match (x) { arms }` (one
+  expression, then a brace) is R2's form and anything else is R's call.
+- **Fixed:** `%in%` scanned the table for every element (O(n*m)); string
+  `<`/`>` compared bytes, R compares in collation order (`"a" < "B"`);
+  `lapply`/`sapply`/`vapply` dropped FUN's extra arguments
+  (`sapply(l, match, table = t)`).
+- Checked against R 4.5.3 in `tests/differential/cases/string_keys.R`.
+
 ### Character vectors are copy-on-write — 2026-12-03
 
 - `RVal::Character` holds its elements in a shared `Strs` (an `Arc`'d

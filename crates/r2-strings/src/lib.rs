@@ -439,7 +439,7 @@ fn paste_impl(a: &[EvalArg], default_sep: &str) -> Result<RVal, R2Err> {
     }).collect();
     match collapse {
         Some(cv) => Ok(rstr(&out.join(&val_to_str(&cv)))),
-        None => Ok(RVal::Character(out.iter().map(|s| Some(Arc::from(s.as_str()))).collect(), Attrs::default())),
+        None => Ok(RVal::Character(out.iter().map(|s| Some(r2_types::intern(s))).collect(), Attrs::default())),
     }
 }
 
@@ -671,7 +671,7 @@ pub fn bi_sprintf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut out = Vec::with_capacity(n);
     for k in 0..n {
         out.push(match &fmts[k % fmts.len()] {
-            Some(f) => Some(Arc::from(sprintf_one(f, &args, k)?.as_str())),
+            Some(f) => Some(r2_types::intern(&sprintf_one(f, &args, k)?)),
             None => None,
         });
     }

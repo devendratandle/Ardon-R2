@@ -146,6 +146,30 @@ fn map_items<C: EngineCtx + ?Sized>(
     Ok(r)
 }
 
+/// FUN's extra arguments (R's `...` of lapply / sapply / vapply): every
+/// argument after the first `npos` positional ones, except the function's
+/// own named ones.
+fn fun_extras(a: &[EvalArg], npos: usize, own: &[&str]) -> Vec<EvalArg> {
+    let named_own = a.iter().filter(|e| e.name.as_deref().is_some_and(|n| own.contains(&n))).count();
+    let skip = npos.saturating_sub(named_own.min(2));
+    let mut pos = 0;
+    a.iter().filter(|e| match e.name.as_deref() {
+        Some(n) => !own.contains(&n) && !n.starts_with('_'),
+        None => { pos += 1; pos > skip }
+    }).cloned().collect()
+}
+
+/// [`map_items`] with FUN's extra arguments appended to every call.
+fn map_items_extra<C: EngineCtx + ?Sized>(ctx: &mut C, func: &RVal, items: &[RVal], extra: &[EvalArg], env: &EnvRef)
+    -> Result<Vec<RVal>, R2Err> {
+    if extra.is_empty() { return map_items(ctx, func, items, env); }
+    items.iter().map(|item| {
+        let mut call_args = vec![EvalArg { name: None, value: item.clone() }];
+        call_args.extend(extra.iter().cloned());
+        ctx.ctx_call_fn(func, &call_args, env)
+    }).collect()
+}
+
 /// Per-item work units for ListMap dispatch — captures the natural
 /// "size" of each RVal variant so Oracle compares apples to apples.
 fn item_work_units(v: &RVal) -> usize {
@@ -168,7 +192,7 @@ pub fn bi_lapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let x = first_arg(a);
     let func = nth_arg(a, 1);
     let items = x.to_items()?;
-    let results = map_items(ctx, &func, &items, env)?;
+    let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN"]), env)?;
     Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect()))
 }
 
@@ -178,7 +202,7 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let x = first_arg(a);
     let func = nth_arg(a, 1);
     let items = x.to_items()?;
-    let results = map_items(ctx, &func, &items, env)?;
+    let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN", "simplify", "USE.NAMES"]), env)?;
     // R's simplification: length-1 atomic results combine as c() would
     // (logical < integer < double < character), named by a character X.
     let use_names = !matches!(arg_named(a, "USE.NAMES"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)));
@@ -212,7 +236,7 @@ pub fn bi_vapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let func = nth_arg(a, 1);
     // a[2] is FUN.VALUE — accepted but not enforced in current impl.
     let items = x.to_items()?;
-    let results = map_items(ctx, &func, &items, env)?;
+    let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 3, &["X", "FUN", "FUN.VALUE", "USE.NAMES"]), env)?;
     if results.is_empty() { return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default())); }
     simplify_scalars(&results)?.ok_or_else(|| R2Err {
         msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })

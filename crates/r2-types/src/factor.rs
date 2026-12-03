@@ -12,6 +12,7 @@
 
 use crate::{Factor, RVal};
 use std::collections::HashMap;
+use crate::intern::{FxMap, StrIds};
 use std::sync::Arc;
 
 /// A double as `as.character` writes it: 15 significant digits, fixed
@@ -31,36 +32,6 @@ pub fn num_label(n: f64) -> String {
     if fixed.len() > sci.len() { sci } else { fixed }
 }
 
-/// A small fast hasher (multiply-rotate, as rustc's FxHash) for coding
-/// values into groups: no DoS concern here, and SipHash per element was
-/// most of the cost of factor() / tapply on a million keys.
-#[derive(Default, Clone, Copy)]
-struct Fx(u64);
-
-impl std::hash::Hasher for Fx {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        let mut c = bytes.chunks_exact(8);
-        for w in &mut c { self.write_u64(u64::from_le_bytes(w.try_into().unwrap())); }
-        let mut t = [0u8; 8];
-        let r = c.remainder();
-        t[..r.len()].copy_from_slice(r);
-        self.write_u64(u64::from_le_bytes(t) ^ ((r.len() as u64) << 56));
-    }
-    #[inline]
-    fn write_u64(&mut self, i: u64) { self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95); }
-    #[inline]
-    fn write_u32(&mut self, i: u32) { self.write_u64(i as u64) }
-    #[inline]
-    fn write_i32(&mut self, i: i32) { self.write_u64(i as u32 as u64) }
-    #[inline]
-    fn write_u8(&mut self, i: u8) { self.write_u64(i as u64) }
-    #[inline]
-    fn write_usize(&mut self, i: usize) { self.write_u64(i as u64) }
-    fn finish(&self) -> u64 { self.0 }
-}
-
-type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
 
 /// A double as a hash key: 0 and -0 are one value, every NaN one value.
 #[inline]
@@ -102,11 +73,10 @@ fn int_codes(v: &[Option<i32>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
 
 /// Codes and levels of a character vector, levels in R's collation order.
 fn chr_codes(v: &[Option<Arc<str>>]) -> (Vec<Option<u32>>, Vec<Arc<str>>) {
-    let mut map: FxMap<&str, u32> = FxMap::default();
-    let mut uniq: Vec<&Arc<str>> = Vec::new();
-    let prov: Vec<Option<u32>> = v.iter().map(|x| x.as_ref().map(|s| {
-        *map.entry(s.as_ref()).or_insert_with(|| { uniq.push(s); (uniq.len() - 1) as u32 })
-    })).collect();
+    // pointer first, content only for an unseen pointer (pooled strings)
+    let mut ids = StrIds::default();
+    let prov = ids.ids(v);
+    let uniq = ids.uniq;
     let keys: Vec<_> = uniq.iter().map(|s| crate::collation_key(s)).collect();
     let mut order: Vec<usize> = (0..uniq.len()).collect();
     order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));

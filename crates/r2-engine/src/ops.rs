@@ -7,14 +7,16 @@ use crate::Engine;
 use crate::err;
 
 impl Engine {
-    fn label_vec(&self, v: &RVal) -> Vec<Option<String>> {
+    /// A side of a string comparison as shared strings: a character vector is
+    /// its own handle (no copy), a factor its level `Arc`s, numbers pooled.
+    fn label_vec(&self, v: &RVal) -> r2_types::Strs {
         match v {
-            RVal::Character(c, _) => c.iter().map(|x| x.as_ref().map(|s| s.to_string())).collect(),
+            RVal::Character(c, _) => c.clone(),
             RVal::Factor(f) => f.codes.iter()
-                .map(|c| c.and_then(|i| f.levels.get(i as usize).map(|s| s.to_string()))).collect(),
+                .map(|c| c.and_then(|i| f.levels.get(i as usize).cloned())).collect(),
             other => match self.as_reals(other) {
-                Ok(rs) => (0..rs.len()).map(|i| rs[i].map(r2_types::fmt_num)).collect(),
-                Err(_) => Vec::new(),
+                Ok(rs) => (0..rs.len()).map(|i| rs[i].map(|n| r2_types::intern(&r2_types::fmt_num(n)))).collect(),
+                Err(_) => Default::default(),
             },
         }
     }
@@ -252,11 +254,44 @@ impl Engine {
             let rs = self.label_vec(rhs);
             let (ll, rl) = (ls.len(), rs.len());
             if ll == 0 || rl == 0 { return Ok(RVal::Logical(Vec::<Logical>::new().into(), Attrs::default())); }
+            // One side a single string (`x == "a"`, `x < "m"`): equality by
+            // pointer then content, element by element; an ordering decided
+            // once per distinct string (collation is costly), pooled strings
+            // recognised by pointer.
+            if ll == 1 || rl == 1 {
+                let scalar_right = rl == 1;
+                let (many, one) = if scalar_right { (&ls, &rs[0]) } else { (&rs, &ls[0]) };
+                let Some(s) = one else {
+                    return Ok(RVal::Logical(vec![None; many.len()].into(), Attrs::default()));
+                };
+                let decide = |e: &std::sync::Arc<str>| -> bool {
+                    let (a, b) = if scalar_right { (e, s) } else { (s, e) };
+                    match op {
+                        BinOp::Eq => r2_types::str_eq(a, b), BinOp::Ne => !r2_types::str_eq(a, b),
+                        BinOp::Lt => r2_types::str_collate(a, b).is_lt(), BinOp::Gt => r2_types::str_collate(a, b).is_gt(),
+                        BinOp::Le => r2_types::str_collate(a, b).is_le(), _ => r2_types::str_collate(a, b).is_ge(),
+                    }
+                };
+                let out: Vec<Logical> = if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    many.iter().map(|e| e.as_ref().map(decide)).collect()
+                } else {
+                    let mut ids = r2_types::StrIds::default();
+                    let mut memo: Vec<bool> = Vec::new();
+                    many.iter().map(|e| e.as_ref().map(|e| {
+                        let i = ids.id(e) as usize;
+                        if i == memo.len() { memo.push(decide(e)); }
+                        memo[i]
+                    })).collect()
+                };
+                return Ok(RVal::Logical(out.into(), Attrs::default()));
+            }
             let len = ll.max(rl);
             let out: Vec<Logical> = (0..len).map(|i| match (&ls[i % ll], &rs[i % rl]) {
                 (Some(a), Some(b)) => Some(match op {
-                    BinOp::Eq => a == b, BinOp::Ne => a != b,
-                    BinOp::Lt => a < b, BinOp::Gt => a > b, BinOp::Le => a <= b, BinOp::Ge => a >= b,
+                    // equality: the same pooled pointer first; order: R's collation
+                    BinOp::Eq => r2_types::str_eq(a, b), BinOp::Ne => !r2_types::str_eq(a, b),
+                    BinOp::Lt => r2_types::str_collate(a, b).is_lt(), BinOp::Gt => r2_types::str_collate(a, b).is_gt(),
+                    BinOp::Le => r2_types::str_collate(a, b).is_le(), BinOp::Ge => r2_types::str_collate(a, b).is_ge(),
                     _ => false }),
                 _ => None,
             }).collect();

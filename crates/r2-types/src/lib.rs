@@ -44,6 +44,8 @@ mod tensor;
 mod expr;
 mod factor;
 mod sort;
+pub mod intern;
+pub use intern::{intern, intern_string, str_eq, StrIds};
 mod replace;
 mod numfmt;
 
@@ -401,7 +403,7 @@ pub fn rval_length(v: &RVal) -> usize {
 
 pub fn rnum(x: f64) -> RVal { RVal::Numeric(vec![Some(x)].into(), Attrs::default()) }
 pub fn rint(x: i32) -> RVal { RVal::Integer(vec![Some(x)].into(), Attrs::default()) }
-pub fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
+pub fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(crate::intern(s))].into(), Attrs::default()) }
 pub fn rbool(b: bool) -> RVal { RVal::Logical(vec![Some(b)].into(), Attrs::default()) }
 pub fn rna() -> RVal { RVal::Numeric(vec![None].into(), Attrs::default()) }
 // Columnar-first: dense f64 slices have no NAs by construction, so build

@@ -1,6 +1,6 @@
-# Ardon-R2 Function Reference — 550 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 551 Built-in Functions and Operators
 
-## Core (84)
+## Core (85)
 ```
 seq(from,to,by=)   Regular sequence; also seq(along=x), seq_len(n)
 rep(x,times=,each=)   Repeat a vector
@@ -88,6 +88,7 @@ is.function(x)      Test if a function (closure)
 is.list(x)          Test if a list
 is.vector(x)        Test if an atomic vector
 is.element(el,set)  el %in% set
+match(x,table,nomatch=NA) First positions of x in table (hashed; NA matches NA), as R
 tryCatch(expr,error=,finally=)  Function-form error handling
 match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received

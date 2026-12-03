@@ -195,7 +195,7 @@ fn columns_from_rows(raw_cols: &[Vec<String>], col_names: &[String]) -> Vec<(Arc
             columns.push((name, RVal::Numeric(nums.into(), Attrs::default())));
         } else {
             let strs: Vec<Character> = col_data.iter()
-                .map(|s| if s == "NA" { None } else { Some(Arc::from(s.as_str())) })
+                .map(|s| if s == "NA" { None } else { Some(r2_types::intern(s)) })
                 .collect();
             columns.push((name, RVal::Character(strs.into(), Attrs::default())));
         }
