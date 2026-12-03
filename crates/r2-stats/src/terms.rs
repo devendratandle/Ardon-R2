@@ -8,10 +8,10 @@
 //! first varying fastest, as `model.matrix` orders them) and records which
 //! term each column belongs to (R's `assign`).
 //!
-//! `sequential_ss` triangularises [1, X] by Householder reflections column
-//! by column, dropping a column whose remainder is under 1e-7 of its norm
-//! (R's `dqrdc2` rule, so an aliased column costs no degree of freedom),
-//! and applies the same reflections to y. Each term's sum of squares is the
+//! `sequential_ss` fits [1, X] with the shared QR block (`dqrls`, column
+//! pivoting: it drops a column whose remainder is under 1e-7 of its norm,
+//! R's `dqrdc2` rule, so an aliased column costs no degree of freedom)
+//! and gives Q'y, the effects. Each term's sum of squares is the
 //! sum of its columns' squared effects, the residual sum the rest.
 
 use crate::htest::{fmt_pval, signif_stars};
@@ -154,36 +154,23 @@ pub struct Sequential {
 
 /// Type I sums of squares of `y` on [1, cols], terms in order.
 pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usize, intercept: bool) -> Sequential {
+    // One dqrls fit, as R's anova.lm reads `fit$effects`: the kept columns'
+    // effects squared, summed by term, are the sequential sums of squares.
     let n = y.len();
-    let mut qy = y.to_vec();
-    let mut reflections: Vec<(usize, Vec<f64>)> = Vec::new(); // (start row, v)
+    let off = intercept as usize;
+    let mut x = if intercept { vec![1.0; n] } else { Vec::with_capacity(n * cols.len()) };
+    for c in cols { x.extend_from_slice(c); }
+    let fit = r2_linalg::linpack::dqrls(&x, n, cols.len() + off, y, 1e-7);
     let mut term_df = vec![0usize; nterms];
     let mut term_ss = vec![0.0; nterms];
-    let ones = vec![1.0; n];
-    let all: Vec<(&[f64], Option<usize>)> = std::iter::once((ones.as_slice(), None)).filter(|_| intercept)
-        .chain(cols.iter().zip(assign).map(|(c, &t)| (c.as_slice(), Some(t)))).collect();
-    let mut rank = 0;
-    for (col, term) in all {
-        let mut x = col.to_vec();
-        let norm0 = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-        for (k, v) in &reflections {
-            let d: f64 = v.iter().zip(&x[*k..]).map(|(a, b)| a * b).sum();
-            for (xi, vi) in x[*k..].iter_mut().zip(v) { *xi -= 2.0 * d * vi; }
-        }
-        let rest = x[rank..].iter().map(|v| v * v).sum::<f64>().sqrt();
-        if norm0 == 0.0 || rest < 1e-7 * norm0 { continue; } // aliased: dqrdc2's rule
-        let mut v = x[rank..].to_vec();
-        v[0] += if v[0] >= 0.0 { rest } else { -rest };
-        let vn = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-        for a in v.iter_mut() { *a /= vn; }
-        let d: f64 = v.iter().zip(&qy[rank..]).map(|(a, b)| a * b).sum();
-        for (yi, vi) in qy[rank..].iter_mut().zip(&v) { *yi -= 2.0 * d * vi; }
-        if let Some(t) = term { term_df[t] += 1; term_ss[t] += qy[rank] * qy[rank]; }
-        reflections.push((rank, v));
-        rank += 1;
+    for (k, j) in fit.kept().into_iter().enumerate() {
+        if j < off { continue; }
+        let t = assign[j - off];
+        term_df[t] += 1;
+        term_ss[t] += fit.effects[k] * fit.effects[k];
     }
-    let resid_ss = qy[rank..].iter().map(|v| v * v).sum();
-    Sequential { term_df, term_ss, resid_df: n - rank, resid_ss }
+    let resid_ss = fit.effects[fit.rank..].iter().map(|v| v * v).sum();
+    Sequential { term_df, term_ss, resid_df: n - fit.rank, resid_ss }
 }
 
 /// The table as R's columns: rows are the terms (a term whose columns were

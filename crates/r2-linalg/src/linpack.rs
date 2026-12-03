@@ -113,6 +113,80 @@ pub fn fitted(qr: &[f64], n: usize, k: usize, qraux: &[f64], y: &mut [f64]) {
     qy(qr, n, k, qraux, y);
 }
 
+/// A least-squares fit as R's `dqrls` returns it (what `lm.fit`, `glm.fit`,
+/// `anova` and `aov` build on): one `dqrdc2` factorisation, then the
+/// coefficients, effects, residuals and fitted values from it.
+pub struct LeastSquares {
+    /// The compact QR of X (column-major n x p, pivoted).
+    pub qr: Vec<f64>,
+    pub n: usize,
+    pub p: usize,
+    pub rank: usize,
+    pub qraux: Vec<f64>,
+    /// 1-based original positions of the pivoted columns, as R reports.
+    pub pivot: Vec<i32>,
+    /// Coefficients in the ORIGINAL column order; NaN for an aliased one.
+    pub coef: Vec<f64>,
+    /// Q'y: the first `rank` are the columns' effects (sequential SS).
+    pub effects: Vec<f64>,
+    pub residuals: Vec<f64>,
+    pub fitted: Vec<f64>,
+}
+
+impl LeastSquares {
+    /// The rank x rank upper-triangular R of the kept columns (pivoted
+    /// order, column-major), for `chol2inv` (standard errors).
+    pub fn r_factor(&self) -> Vec<f64> {
+        let k = self.rank;
+        let mut r = vec![0.0; k * k];
+        for j in 0..k { for i in 0..=j { r[j * k + i] = self.qr[j * self.n + i]; } }
+        r
+    }
+
+    /// The kept columns' 0-based original positions, in pivoted order.
+    pub fn kept(&self) -> Vec<usize> { self.pivot[..self.rank].iter().map(|&j| j as usize - 1).collect() }
+
+    /// `v <- Q'v` with this fit's reflectors (to rotate other columns).
+    pub fn qty(&self, v: &mut [f64]) { qty(&self.qr, self.n, self.rank, &self.qraux, v); }
+}
+
+/// `dqrls`: least squares of `y` on the n x p column-major `x` with R's
+/// limited pivoting at tolerance `tol` (lm: 1e-7).
+pub fn dqrls(x: &[f64], n: usize, p: usize, y: &[f64], tol: f64) -> LeastSquares {
+    let mut qr = x.to_vec();
+    let d = dqrdc2(&mut qr, n, p, tol);
+    let k = d.rank;
+    let mut coef = vec![f64::NAN; p];
+    if k > 0 {
+        if let Ok(b) = coef_fn(&qr, n, k, &d.qraux, y) {
+            for (j, bj) in b.into_iter().enumerate() { coef[d.pivot[j] as usize - 1] = bj; }
+        }
+    }
+    let mut effects = y.to_vec();
+    qty(&qr, n, k, &d.qraux, &mut effects);
+    let mut residuals = y.to_vec();
+    resid(&qr, n, k, &d.qraux, &mut residuals);
+    let fitted = y.iter().zip(&residuals).map(|(a, r)| a - r).collect();
+    LeastSquares { qr, n, p, rank: k, qraux: d.qraux, pivot: d.pivot, coef, effects, residuals, fitted }
+}
+
+/// Weighted least squares, as `lm.wfit` / one IRLS step of `glm.fit`: the
+/// rows of x and y scaled by sqrt(w), then residuals and fitted values
+/// returned on the original scale. Rows with w = 0 contribute nothing.
+pub fn dqrls_weighted(x: &[f64], n: usize, p: usize, y: &[f64], w: &[f64], tol: f64) -> LeastSquares {
+    let sw: Vec<f64> = w.iter().map(|v| v.max(0.0).sqrt()).collect();
+    let xs: Vec<f64> = (0..p).flat_map(|j| (0..n).map(move |i| (j, i))).map(|(j, i)| x[j * n + i] * sw[i]).collect();
+    let ys: Vec<f64> = y.iter().zip(&sw).map(|(a, s)| a * s).collect();
+    let mut fit = dqrls(&xs, n, p, &ys, tol);
+    for i in 0..n {
+        fit.residuals[i] = if sw[i] > 0.0 { fit.residuals[i] / sw[i] } else { f64::NAN };
+        fit.fitted[i] = y[i] - fit.residuals[i];
+    }
+    fit
+}
+
+use coef as coef_fn;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +249,42 @@ mod tests {
         let mut x = vec![0.0; 6];
         let d = dqrdc2(&mut x, 3, 2, 1e-7);
         assert_eq!(d.rank, 0);
+    }
+}
+
+#[cfg(test)]
+mod dqrls_tests {
+    use super::*;
+
+    /// y = 1 + 2x exactly, plus an aliased column (2x): R reports the third
+    /// coefficient NA, rank 2, zero residuals.
+    #[test]
+    fn exact_fit_with_aliased_column() {
+        let x = [1.0, 2.0, 3.0, 4.0];
+        let n = 4;
+        let mut xm = vec![1.0; n];
+        xm.extend_from_slice(&x);
+        xm.extend(x.iter().map(|v| 2.0 * v));
+        let y: Vec<f64> = x.iter().map(|v| 1.0 + 2.0 * v).collect();
+        let f = dqrls(&xm, n, 3, &y, 1e-7);
+        assert_eq!(f.rank, 2);
+        assert!((f.coef[0] - 1.0).abs() < 1e-12 && (f.coef[1] - 2.0).abs() < 1e-12 && f.coef[2].is_nan());
+        assert!(f.residuals.iter().all(|r| r.abs() < 1e-12));
+        assert_eq!(f.kept(), vec![0, 1]);
+        // effects beyond the rank are the residual directions: all ~0 here
+        assert!(f.effects[2..].iter().all(|e| e.abs() < 1e-12));
+    }
+
+    /// Weighted: doubling one row's weight equals duplicating that row.
+    #[test]
+    fn weights_equal_duplicated_rows() {
+        let (x, y) = ([1.0, 2.0, 3.0, 5.0], [1.1, 1.9, 3.2, 4.8]);
+        let mut xm = vec![1.0; 4];
+        xm.extend_from_slice(&x);
+        let w = dqrls_weighted(&xm, 4, 2, &y, &[1.0, 1.0, 1.0, 2.0], 1e-7);
+        let mut xd = vec![1.0; 5];
+        xd.extend_from_slice(&[1.0, 2.0, 3.0, 5.0, 5.0]);
+        let d = dqrls(&xd, 5, 2, &[1.1, 1.9, 3.2, 4.8, 4.8], 1e-7);
+        for j in 0..2 { assert!((w.coef[j] - d.coef[j]).abs() < 1e-12); }
     }
 }

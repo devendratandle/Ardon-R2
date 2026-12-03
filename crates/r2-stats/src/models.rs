@@ -108,38 +108,6 @@ pub fn model_matrix_expand(base_name: &str, col: &RVal)
     }
 }
 
-/// The columns of `x` that are estimable, in order — R's `dqrdc2` rule.
-///
-/// A column is aliased when, after removing what the columns kept before
-/// it explain, less than `1e-7` of its norm is left (`lm`'s `tol`). Its
-/// coefficient is then `NA` and the fit uses the others, as R does. On a
-/// design with an exactly collinear column the solve otherwise returned
-/// coefficients of 2e13 with no warning. Gram–Schmidt with one
-/// re-orthogonalisation pass is enough to decide a 1e-7 threshold.
-fn estimable_columns(x: &Matrix) -> Vec<usize> {
-    let n = x.nrow;
-    let mut basis: Vec<Vec<f64>> = Vec::new();
-    let mut kept = Vec::new();
-    for j in 0..x.ncol {
-        let col = &x.data[j * n..(j + 1) * n];
-        let norm0 = col.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let mut v = col.to_vec();
-        for _ in 0..2 {
-            for q in &basis {
-                let d: f64 = q.iter().zip(&v).map(|(a, b)| a * b).sum();
-                for (vi, qi) in v.iter_mut().zip(q) { *vi -= d * qi; }
-            }
-        }
-        let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-        if norm0 > 0.0 && norm > 1e-7 * norm0 {
-            for vi in v.iter_mut() { *vi /= norm; }
-            basis.push(v);
-            kept.push(j);
-        }
-    }
-    kept
-}
-
 /// R's default `na.action = na.omit` for a model frame: keep the rows
 /// where the response and every predictor column are present.
 ///
@@ -217,42 +185,17 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
 
     let n = y_vec.len();
-    // Aliased columns are fitted out and reported NA (see
-    // `estimable_columns`); with none, everything below is unchanged.
+    // One block does the fit, as R's lm.fit calls dqrls: dqrdc2's pivoting
+    // (tol 1e-7) decides the aliased columns (reported NA), and the same QR
+    // gives coefficients, residuals and the R factor for chol2inv — XᵀX is
+    // never formed, so the condition number is not squared anywhere.
     let p_full = x_mat.ncol;
-    let kept = estimable_columns(&x_mat);
-    let x_mat = if kept.len() < p_full {
-        let mut d = Vec::with_capacity(n * kept.len());
-        for &j in &kept { d.extend_from_slice(&x_mat.data[j * n..(j + 1) * n]); }
-        Matrix::new(d, n, kept.len())
-    } else { x_mat };
-    let p = x_mat.ncol;
-
-    // Solve the least-squares system via Householder QR (does not form
-    // X'X, so the condition number is not squared) — matching R's lm and
-    // numerically stable for near-collinear predictors. Fall back to the
-    // normal-equations path only if QR is inapplicable (e.g. m < p).
-    // The R factor is kept: the standard errors below come from it too.
-    // Solving β stably and then inverting XᵀX for the SEs would square
-    // the condition number in exactly the quantity users read off
-    // summary(lm) — the QR must carry all the way through.
-    let (coeffs, r_factor) = match r2_linalg::dlsq_qr_full(n, p, &x_mat.data, &y_vec) {
-        Ok((b, r)) => (b, Some(r)),
-        Err(_) => {
-            let b = r2_linalg::dlsq_fused(n, p, &x_mat.data, &y_vec)
-                .or_else(|_| {
-                    let xtx = x_mat.crossprod();
-                    let xty = x_mat.crossprod_vec(&y_vec);
-                    xtx.solve(&xty)
-                })
-                .map_err(|e| R2Err { msg: format!("lm failed: {}", e), kind: ErrKind::Runtime })?;
-            (b, None)
-        }
-    };
-
-    let mut fitted = vec![0.0; n];
-    for i in 0..n { for j in 0..p { fitted[i] += x_mat.get(i, j) * coeffs[j]; } }
-    let residuals: Vec<f64> = y_vec.iter().zip(fitted.iter()).map(|(y, yhat)| y - yhat).collect();
+    let fit = r2_linalg::linpack::dqrls(&x_mat.data, n, p_full, &y_vec, 1e-7);
+    let kept = fit.kept();
+    let p = fit.rank;
+    let coeffs: Vec<f64> = kept.iter().map(|&j| fit.coef[j]).collect();
+    let residuals = fit.residuals.clone();
+    let fitted = fit.fitted.clone();
 
     let ss_res: f64 = residuals.iter().map(|r| r * r).sum();
     // Total SS via the shared centred-moment primitive (same numerics as
@@ -268,12 +211,8 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let adj_r2 = if n > p && p > df_int { 1.0 - (1.0 - r_squared) * (n - df_int) as f64 / (n - p) as f64 } else { 0.0 };
     let rse = if n > p { (ss_res / (n - p) as f64).sqrt() } else { 0.0 };
 
-    // (XᵀX)⁻¹ = R⁻¹R⁻ᵀ — R's chol2inv(qr.R). Only the fallback path
-    // (QR inapplicable) forms XᵀX.
-    let xtx_inv_result = match &r_factor {
-        Some(r) => r2_linalg::chol2inv(p, r),
-        None => r2_linalg::dgetri(p, &x_mat.crossprod().data),
-    };
+    // (XᵀX)⁻¹ = R⁻¹R⁻ᵀ — R's chol2inv(qr.R).
+    let xtx_inv_result = r2_linalg::chol2inv(p, &fit.r_factor());
     let mut std_errors = vec![0.0; p];
     let mut t_values = vec![0.0; p];
     let mut p_values = vec![1.0; p];
@@ -371,8 +310,7 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     let (coeffs, iter_count) = match family.as_str() {
         "gaussian" => {
-            let beta = r2_linalg::dlsq_qr(n, p, &x_mat.data, &y)
-                .map_err(|e| R2Err { msg: format!("glm failed: {}", e), kind: ErrKind::Runtime })?;
+            let beta = solve_wls(&x_mat, &vec![1.0; n], &y, n, p)?;
             (beta, 1usize)
         }
         "binomial" => irls_binomial(&x_mat, &y, n, p)?,
@@ -418,8 +356,13 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // conditioning is that of W^{1/2}X and not its square. Near-separated
     // logistic fits are where the difference shows.
     let xtwx_inv = weighted_xtx_inv(&x_mat, &weights, n, p);
-    let dispersion = if family == "gaussian" && n > p {
-        residuals.iter().map(|r| r * r).sum::<f64>() / (n - p) as f64
+    // Aliased columns (NaN on the diagonal) are NA, as R reports them, and
+    // cost no degree of freedom: the model's df is the QR rank.
+    let aliased: Vec<bool> = match &xtwx_inv { Ok(inv) => (0..p).map(|j| inv[j * p + j].is_nan()).collect(), Err(_) => vec![false; p] };
+    let rank = p - aliased.iter().filter(|&&a| a).count();
+    let na = |v: &[f64]| RVal::Numeric(v.iter().zip(&aliased).map(|(x, &a)| if a { None } else { Some(*x) }).collect::<Vec<_>>().into(), Attrs::default());
+    let dispersion = if family == "gaussian" && n > rank {
+        residuals.iter().map(|r| r * r).sum::<f64>() / (n - rank) as f64
     } else { 1.0 };
     let mut std_errors = vec![0.0; p];
     let mut z_values = vec![0.0; p];
@@ -433,8 +376,8 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
             // here) the statistic is t on the residual df, not z — at
             // n = 10 the normal tail understated the p-value by ~20
             // orders of magnitude (5.6e-6 in R, 3.9e-26 here).
-            p_values[j] = if family == "gaussian" && n > p {
-                2.0 * crate::htest::t_cdf(-z_values[j].abs(), (n - p) as f64)
+            p_values[j] = if family == "gaussian" && n > rank {
+                2.0 * crate::htest::t_cdf(-z_values[j].abs(), (n - rank) as f64)
             } else {
                 2.0 * phi_upper(z_values[j].abs())
             };
@@ -443,25 +386,25 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     // AIC = -2·logL + 2k. logL uses the family-specific likelihood.
     let aic = match family.as_str() {
-        "binomial" => deviance + 2.0 * p as f64,
+        "binomial" => deviance + 2.0 * rank as f64,
         // -2 logL = 2 Σ(μ - y ln μ) + 2 Σ ln y!
         //         = deviance - 2 Σ(y ln y - y) + 2 Σ ln y!   (0 ln 0 = 0)
         // The middle term was missing: 300.19 for a fit R puts at 46.50.
         "poisson"  => {
             let ylny: f64 = y.iter().map(|&yi| if yi > 0.0 { yi * yi.ln() - yi } else { 0.0 }).sum();
-            deviance - 2.0 * ylny + 2.0 * p as f64 + 2.0 * log_factorial_sum(&y)
+            deviance - 2.0 * ylny + 2.0 * rank as f64 + 2.0 * log_factorial_sum(&y)
         }
         _          => {
             // Gaussian MLE: log L = -n/2 [log(2π·σ²) + 1], σ² = SS_res/n
             let sigma2 = residuals.iter().map(|r| r * r).sum::<f64>() / n as f64;
-            n as f64 * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0) + 2.0 * (p as f64 + 1.0)
+            n as f64 * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0) + 2.0 * (rank as f64 + 1.0)
         }
     };
 
     let mut coef_attrs = Attrs::default();
     coef_attrs.names = Some(col_names.iter().map(|s| Arc::from(s.as_str())).collect());
     let coef_val = RVal::Numeric(
-        coeffs.iter().map(|c| Some(*c)).collect::<Vec<_>>().into(), coef_attrs);
+        coeffs.iter().zip(&aliased).map(|(c, &a)| if a { None } else { Some(*c) }).collect::<Vec<_>>().into(), coef_attrs);
 
     let mut fields = HashMap::new();
     fields.insert(Arc::from("coefficients"), coef_val);
@@ -472,13 +415,13 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from("aic"), rnum(aic));
     fields.insert(Arc::from("iter"), rint(iter_count as i32));
     fields.insert(Arc::from("dispersion"), rnum(dispersion));
-    fields.insert(Arc::from("std.errors"), rnums(&std_errors));
-    fields.insert(Arc::from("z.values"), rnums(&z_values));
-    fields.insert(Arc::from("p.values"), rnums(&p_values));
-    fields.insert(Arc::from("df.residual"), rint((n - p) as i32));
+    fields.insert(Arc::from("std.errors"), na(&std_errors));
+    fields.insert(Arc::from("z.values"), na(&z_values));
+    fields.insert(Arc::from("p.values"), na(&p_values));
+    fields.insert(Arc::from("df.residual"), rint((n - rank) as i32));
     fields.insert(Arc::from("df.null"), rint((n - 1) as i32));
     fields.insert(Arc::from("family"), rstr(&family));
-    fields.insert(Arc::from("df"), rint((n - p) as i32));
+    fields.insert(Arc::from("df"), rint((n - rank) as i32));
     if let Some(call_str) = gn(a, "_call") { fields.insert(Arc::from("call"), call_str); }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("glm"), fields }))
 }
@@ -568,37 +511,33 @@ fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Resu
     Ok((beta, iter_used))
 }
 
-/// One IRLS step: min ‖W^{1/2}(z − Xβ)‖₂ by Householder QR of W^{1/2}X —
-/// the same computation as R's `glm.fit` (`Cdqrls`). Forming XᵀWX and
-/// solving the normal equations squares the condition number, which on a
-/// near-separated logistic design turns a slow convergence into a wrong
-/// answer.
+/// glm.fit's tolerance for its QR: `min(1e-7, control$epsilon / 1000)`, with
+/// glm.control's `epsilon = 1e-8` (the convergence one, not machine epsilon).
+const GLM_TOL: f64 = 1e-11;
+
+/// One IRLS step, min ‖W^{1/2}(z − Xβ)‖₂, through the shared QR block (R's
+/// Cdqrls). An aliased column's coefficient is 0 here, so it adds nothing
+/// to the linear predictor — as glm.fit's `fit$coefficients[!good] <- 0`.
 fn solve_wls(x_mat: &Matrix, w: &[f64], z: &[f64], n: usize, p: usize) -> Result<Vec<f64>, R2Err> {
-    let (xs, zs) = weight_rows(x_mat, w, z, n, p);
-    r2_linalg::dlsq_qr(n, p, &xs, &zs)
-        .map_err(|e| R2Err { msg: format!("glm IRLS failed: {}", e), kind: ErrKind::Runtime })
+    let fit = r2_linalg::linpack::dqrls_weighted(&x_mat.data, n, p, z, w, GLM_TOL);
+    if fit.rank == 0 {
+        return Err(R2Err { msg: "glm IRLS failed: the design has rank 0".into(), kind: ErrKind::Runtime });
+    }
+    Ok(fit.coef.iter().map(|&b| if b.is_nan() { 0.0 } else { b }).collect())
 }
 
-/// `(W^{1/2}X, W^{1/2}z)` as column-major data. Weights are clamped at
-/// zero: a negative IRLS weight can only come from round-off at a
-/// saturated fitted value.
-fn weight_rows(x_mat: &Matrix, w: &[f64], z: &[f64], n: usize, p: usize) -> (Vec<f64>, Vec<f64>) {
-    let sw: Vec<f64> = w.iter().map(|&wi| wi.max(0.0).sqrt()).collect();
-    let mut xs = vec![0.0; n * p];
-    for j in 0..p { for i in 0..n { xs[j * n + i] = x_mat.get(i, j) * sw[i]; } }
-    let zs: Vec<f64> = (0..n).map(|i| z[i] * sw[i]).collect();
-    (xs, zs)
-}
-
-/// `(XᵀWX)⁻¹` from the R factor of `W^{1/2}X = QR` (R's chol2inv).
+/// `(XᵀWX)⁻¹` from the R factor of `W^{1/2}X = QR` (R's chol2inv), back in
+/// the original column order; an aliased column's row and column are NaN.
 fn weighted_xtx_inv(x_mat: &Matrix, w: &[f64], n: usize, p: usize) -> Result<Vec<f64>, r2_linalg::LinalgError> {
-    let zero = vec![0.0; n];
-    let (xs, _) = weight_rows(x_mat, w, &zero, n, p);
-    let mut qr = xs;
-    r2_linalg::dgeqrf(n, p, &mut qr)?;
-    let mut r = vec![0.0; p * p];
-    for j in 0..p { for i in 0..=j { r[j * p + i] = qr[j * n + i]; } }
-    r2_linalg::chol2inv(p, &r)
+    let fit = r2_linalg::linpack::dqrls_weighted(&x_mat.data, n, p, &vec![0.0; n], w, GLM_TOL);
+    let k = fit.rank;
+    let inv = r2_linalg::chol2inv(k, &fit.r_factor())?;
+    let kept = fit.kept();
+    let mut out = vec![f64::NAN; p * p];
+    for (a, &i) in kept.iter().enumerate() {
+        for (b, &j) in kept.iter().enumerate() { out[j * p + i] = inv[b * k + a]; }
+    }
+    Ok(out)
 }
 
 // ─────────────────────────────────────────────────────────────────────

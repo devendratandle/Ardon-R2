@@ -11,6 +11,21 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: one least-squares QR for every model — 2026-12-03
+
+- `lm`, `glm` (each IRLS step), `anova`, `aov` and multi-stratum `aov` now fit
+  through ONE block, R's `dqrls` (LINPACK `dqrdc2` with limited pivoting), in
+  `r2-linalg`. Four private copies are gone. Results are R's: aliased columns
+  are found by R's rule (`lm` tol 1e-7, `glm` R's 1e-11), coefficients,
+  residuals, standard errors and sequential sums of squares come from the
+  same factorisation, as in R.
+- **Fixed: `glm` with an exactly aliased column** (`x3 <- x1 + x2`) returned
+  coefficients of 1e13 to 1e14. It now reports `NA` for that column, as R
+  does, and the residual df, dispersion and AIC count the rank, not the column
+  count.
+- Checked against R 4.5.3 in `tests/differential/cases/qr_block.R` (aliased
+  `lm` and `glm`, `anova`, unbalanced two-way, gaussian and poisson `glm`).
+
 ### Building blocks: Brent root finding and minimisation — 2026-11-29
 
 - **New block crate `r2-numerics`** (layer 4 of the block architecture,
