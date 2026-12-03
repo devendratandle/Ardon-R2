@@ -163,6 +163,8 @@ impl Engine {
             Expr::Binary { op: BinOp::Add, lhs, rhs } => {
                 let l = self.resolve_formula_term(lhs, df, env)?;
                 let r = self.resolve_formula_term(rhs, df, env)?;
+                // a term that is an expression is named as written, so
+                // `factor(cyl)` gives coefficients `factor(cyl)6`, as in R
                 let mut cols = Vec::new();
                 // A term that is a call (`factor(cyl)`, `log(x)`) is named by
                 // its expression, as R's model frame names it.

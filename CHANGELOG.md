@@ -6,10 +6,25 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ---
 
-## v0.4.1 (November 2026)
+## v0.4.2 (December 2026)
 
-Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
-development; that number was never released.)
+Everything since v0.4.1: building blocks ported from R (least-squares QR,
+QUADPACK, optim, nlm, R's accumulations, the RNG), group-wise statistics and
+pooled strings faster than R.
+
+### `chisq.test` on a two-way table, `rep` with a count per element — 2026-11-11
+
+- **`chisq.test(table(a, b))` tests independence**, as R does: df = (rows − 1)(cols − 1),
+  with Yates' correction on a 2×2 table. It treated the table as one row of counts and
+  ran the "given probabilities" test (df = 5 instead of 2). Any table or array with
+  two dimensions now counts, not only a numeric matrix; one with a single row or column
+  is still a goodness-of-fit test, as in R.
+- **`chisq.test(x, y)` cross-tabulates two vectors or factors**, as R does: pairs with
+  an NA are dropped, then unused levels. It ignored `y`.
+- **`rep(x, times = c(...))` repeats each element its own number of times**:
+  `rep(c("a", "b"), times = c(2, 3))` is `a a b b b`. Only the first count was used;
+  a `times` of the wrong length is R's "invalid 'times' argument".
+- Compared with R in `tests/differential/cases/htests.R` and `vector_semantics.R`.
 
 ### Pooled strings: match, %in%, factor, unique, merge, comparisons faster than R — 2026-12-04
 
@@ -405,6 +420,213 @@ development; that number was never released.)
   then right-only rows.
 - `-0` and `0` are one key, as in R.
 
+## v0.4.1 (November 2026)
+
+Everything since v0.4.0.
+
+### An IDE's console is R2's own: banner and prompts in `hello` — 2026-11-11
+
+- `r2 --ide`'s `hello` now carries R2's banner (`r2_console::banner_lines`, unchanged), its prompts (`R2>` and `+`, now the constants `r2_console::PROMPT` and `PROMPT_MORE`) and a `features` list. An IDE shows R2's banner and prompts instead of its own copies, and uses a new ability only when `features` names it, so R2 and the IDE update independently. `protocol` stays 1: nothing existing changed.
+- An open string (`s <- "abc`) is unfinished input in `--ide`, as in R: the reply is `"incomplete":true`, not a parse error.
+- docs/IDE_PROTOCOL.md describes the new fields.
+
+### All of R's datasets, built in — 2026-11-11
+
+- **The whole `datasets` package: 108 objects**, up from 5 — `CO2`,
+  `PlantGrowth`, `ChickWeight`, `cars`, `Titanic`, `AirPassengers`,
+  `volcano`, `state.x77`, `penguins` and the rest. They are inside the
+  executable, so a bare `r2` binary has them as well as an installed one.
+- **The values are R's own.** R writes them out
+  (`crates/r2-base/datasets/export_datasets.R`), nothing is copied by hand,
+  and a comparison case checks every dataset against R: sizes, the sum and
+  NA count of every numeric column and vector, factor levels.
+- **Two built-in datasets were wrong and are fixed:** `airquality` had only
+  its first 30 of 153 rows, and `ToothGrowth$supp` was character, not a
+  factor.
+- **`data()` works as in R.** `data()` lists every dataset with its title,
+  `data(CO2)` puts a fresh copy in the workspace, and an unknown name warns.
+  `help("CO2")` gives the title and shape.
+- **`letters`, `LETTERS`, `month.name` and `month.abb`** exist.
+- **`head()` and `tail()` fixed.** `head()` of a data frame did not cut
+  factor columns: `head(iris, 3)$Species` was still 150 long, and
+  `head(CO2)` crashed. It also dropped row names (`head(mtcars)` lost the
+  car names). `tail()` handled only numeric vectors. Both now cut every
+  column, keep row names, dimnames, a `Date` column's class and a time
+  series' `tsp`, and take a negative `n`, as R does.
+- **`is.numeric()`** is now TRUE for a numeric matrix and FALSE for a
+  `Date`, as in R.
+
+### Plots an editor can read: whole pictures, marked parts, R's geometry — 2026-11-11
+
+- **`r2 --ide` replies carry the whole plot.** After `plot()` then `lines()`,
+  `points()`, `abline()`, `text()` or `title()`, the reply's `plot` is the complete
+  picture; it held only the first drawing, so overlays (and `title(sub =)` and
+  `text()`, which are overlays) seemed to be ignored.
+- **The SVG's parts are marked**: `class="main"`, `"sub"`, `"xlab"`, `"ylab"` on the
+  titles and axis names, and `class="plot-region"` with `data-usr="x1 x2 y1 y2"` (R's
+  `par("usr")`) on the plotting area, so an editor can pick and edit them.
+- **`xlim` and `ylim`** set the axes of `plot()` and `hist()`, padded 4 % as R pads
+  them; both were ignored.
+- **`barplot` draws as R does**: bars of width 1 at 0.7, 1.9, ..., returned as R
+  returns them; `horiz = TRUE` (it drew vertical bars); names from the vector; no
+  "Barplot" title R does not draw; negative bars. **`hist`, `boxplot` and
+  `barplot` record their coordinates**, so `lines(density(x))` over a histogram lands
+  where it should. `boxplot` uses Tukey's hinges and whiskers and draws outliers.
+- **`density()`** has R's bandwidth (`bw.nrd0`: the smaller of the sd and IQR/1.34; it
+  used the sd alone), takes `bw` and `n`, and returns `bw`, `n`, `call`, `data.name`
+  and `has.na` with class "density". `plot(density(x))` draws R's line, title and
+  "N = 5   Bandwidth = 0.9736" label; `lines(density(x))` adds the curve.
+- **The datasets are R's.** `iris` was a variant with two rows differing from R's,
+  and `faithful` was not R's data; both are now R's, and `ToothGrowth$supp` is a factor.
+- **Also:** `round()` is R 4's (`round(3.5965625, 6)` is 3.596562; it gave 3.596563);
+  `sapply()` names its result after a data frame's columns or a list's names;
+  `pdf(NULL)` draws without writing; `pdf()`, `png()` and `svg()` are invisible; `str()`
+  shows ten values and "...".
+- **`interrupt` in `r2 --ide` is no longer lost.** One sent while its request was still
+  waiting to run (R2 starting, or busy) was cleared when the request began, so a
+  runaway loop could not be stopped. An interrupt now stops the request it followed,
+  even one that has not started yet, and only that one.
+- Checked in the `--ide` reply itself (`crates/r2-repl/tests/ide_protocol.rs`), and the
+  values compared with R in `tests/differential/output/studio_graphics.R`.
+
+### Two-way tables, `wilcox.test` and `airquality` as in R — 2026-11-11
+
+- **`table(a, b)` counts both variables.** It ignored `b` and gave a one-way table.
+  The result is an integer matrix of class "table" with named dimnames, printed in
+  R's layout, readable as `t["6", "4"]`; `table(am, vs)` names its dimensions from
+  the call, as R does.
+- **`wilcox.test` gives R's p-values.** With fewer than 50 values a side and no ties
+  (and no zero differences when paired) the p-value is exact; otherwise it is the
+  normal approximation with R's tie and continuity corrections. It was always an
+  uncorrected normal approximation (0.149 where R gives 0.2). `paired`,
+  `alternative`, `exact`, `correct`, the formula form `wilcox.test(mpg ~ am, data =
+  mtcars)`, and the statistic named `W` or `V` all work.
+- **`airquality` has all 153 rows of R's**, with integer columns; it had the first 30.
+- **Also found and fixed:** a matrix indexed by row or column names
+  (`m["r1", "c2"]`) stopped with an error, and a row or column taken from a named
+  matrix lost its names. `x$method`, `x$type` and other R2 keywords after `$` did not
+  parse. `numeric(0) + 1:3` crashed R2; it is `numeric(0)`. `df[153, ]` keeps its row
+  name. `colSums`, `colMeans`, `rowSums` and `rowMeans` give NA for a missing value
+  unless `na.rm = TRUE` (they skipped it, and `colMeans` still divided by every row),
+  and name their result as R does.
+- Compared with R line by line in `tests/differential/output/studio_checks.R`.
+
+### Model tables as R gives them: coefficient names, `anova`, `cor.test` — 2026-11-10
+
+- **Coefficients of expression terms are named as written.** `lm(mpg ~ wt +
+  factor(cyl))` gives `factor(cyl)6` and `factor(cyl)8`, and `I(wt^2)` and `log(hp)`
+  keep their names; they were `x26`, `x28` and `x3`. **New: `I()`.** `deparse`
+  writes `x^2` and `1:3` without spaces, as R does.
+- **`anova(fit)` is R's table**: one row per term in formula order (sequential sums
+  of squares from the QR of the design), then Residuals, with `Df`, `Sum Sq`,
+  `Mean Sq`, `F value` and `Pr(>F)`, readable as `a$Df`, `a[["F value"]]` and
+  `rownames(a)`. It was one overall F test. A fit keeps its design for this, out
+  of `names(fit)`.
+- **`cor.test`** gives `parameter` (df), `conf.int` with its `conf.level` (Fisher's
+  z), `null.value`, `alternative` and `method`, takes `alternative` and `conf.level`,
+  and lists them in R's order; `df` is now `parameter`, as in R.
+- **New: `dimnames()`, `nobs()`.** `matrix(..., dimnames = list(...))` keeps the
+  names it was ignoring. `[[` on a result reads its fields by name or position, and
+  `print()` of a list ends with R's blank line. 543 built-in functions.
+- Compared with R line by line in `tests/differential/output/studio_tables.R`.
+
+### Editing data frames as Ardon Studio's Data tab does — 2026-11-10
+
+- **Every `d[i, j] <- value` works.** Text into a factor or text column
+  (`d[1, 2] <- "b"`) stopped with "cannot convert character to numeric", and
+  `d[1, ] <- list(5, "b", "z")` gave each column the whole list.
+- **`rbind` of data frames with factor columns** adds rows: a new value becomes a new
+  level, two factors join their levels, numbers and integers mix, and columns are
+  matched by name as R matches them. It stopped with "incompatible column types".
+- **`cut()` returns a factor**, as in R; it returned text. A single `breaks` is a
+  number of intervals over the range, and `labels`, `labels = FALSE`, `right`,
+  `include.lowest` and `ordered_result` work, with R's labels ("(0.992,3.67]").
+- **`save(d, file = f)` and `load(f)` work as R's.** Objects are saved under their
+  names, factors included, and `load()` puts them back where it is called and
+  returns their names, silently. Factor columns were dropped and `load()` printed a
+  message. R2's older `save("session.r2s")` and `save(obj, "file.r2d")` still work.
+- **`read.csv` honours `na.strings`, `dec` and `sep`** (`read.csv(f, sep = ";", dec =
+  ",", na.strings = "-")`); all three were ignored. `write.csv` no longer prints
+  "Written to ...".
+- **New: `tempfile()`, `tempdir()`.** `str()` of a data frame lays out names and
+  factor levels as R does. 540 built-in functions.
+- Compared with R line by line in `tests/differential/output/studio_data.R`.
+
+### Numbers as text, as R writes them — 2026-11-09
+
+- **`as.character()` and `paste()` write a number with up to 15 significant digits**, as R
+  does, where they used 7: `paste(1/3)` is "0.333333333333333", `paste(0.1 + 0.2)` "0.3".
+  Scientific notation is used where it is no wider, so `as.character(1e5)` is "1e+05",
+  `123456` stays "123456". Text written this way reads back with `as.numeric()` and
+  `read.csv()`. Printing is unchanged (7 digits, as in R).
+- **`sprintf()` takes a numeric matrix**, formatting its numbers column by column.
+- The CUDA example programs are marked as needing `--features cuda`, so
+  `cargo test --workspace` builds again without it. Differential case `as_character.R`.
+
+### `try()`, `conditionMessage()`; `prcomp()` and `kappa()` on the SVD — 2026-11-09
+
+- **`try(expr, silent = FALSE)`** works as in R: the value, or on an error an invisible
+  string of class `"try-error"` with the condition in `attr(, "condition")`. R2's own
+  `try { } catch (e) { }` syntax still works beside it.
+- **A `tryCatch` handler gets a condition**, so `e$message` and `conditionMessage(e)` work;
+  `conditionCall(e)` is `NULL`, as R2 records no call. 538 built-in functions with the S3 work merged.
+- **`prcomp()` is computed as R computes it**, from the SVD of the centred (and scaled)
+  data rather than the eigenvectors of its covariance matrix, which squares the condition
+  number: a component near zero now keeps its digits. It returns the scores `$x`, and
+  `$rotation` carries the variable names. `scale = TRUE` without centring now scales.
+  `prcomp()` and `scale()` share one centring routine.
+- **`kappa(exact = TRUE)`** comes from the singular values too, not `XᵀX`.
+- New differential cases `conditions.R` and `prcomp.R`: 43 of 43 agree with R 4.5.3.
+
+### S3 methods: `UseMethod`, `NextMethod`, `print.foo` — 2026-11-09
+
+- **`UseMethod("g")`** in a generic calls `g.<class>` for the first class of the
+  object (its class attribute, else R's implicit class: `numeric`, `character`,
+  `function`, ...), else `g.default`, else the builtin of that name, and returns
+  its value from the generic. `UseMethod("g", obj)` dispatches on another argument.
+  With no method it stops with R's "no applicable method" message.
+- **`NextMethod()`** calls the next class's method, then the default, then the
+  builtin, so a `print.foo` can add a line and hand over to the ordinary print.
+- **A builtin dispatches to a user's method**: `print.money`, `format.temp`,
+  `length.stack`, `summary.stack`, `toString.money`, and auto-print uses
+  `print.<class>`. **Operators too**: `"+.money" <- function(e1, e2)`, or one
+  `Ops.temp` for all of them, reading `.Generic`.
+- **`get("name")`** returns a variable, a builtin or an operator (`get("+")(1, 2)`).
+  **`conditionMessage(e)`**, and `tryCatch` hands its error handler R's condition
+  object, so `e$message` works; it was a bare string. A quoted name can be assigned
+  (`"+.money" <- ...`). 536 built-in functions.
+- Nothing is looked up until a function with a dot in its name is defined, so code
+  without methods pays nothing. Compared with R line by line in
+  `tests/differential/output/s3_dispatch.R`; what is not covered is in
+  `docs/KNOWN_LIMITATIONS.md`.
+
+### Dates that stay dates; operators keep names and shape — 2026-11-09
+
+- **Date arithmetic keeps the class.** `d + 1` and `d - 1` are dates, `d2 - d` is a
+  `difftime` in days ("Time difference of 5 days"), and a date-time difference picks
+  R's units (secs, mins, hours, days). `difftime` keeps its units through `+ - * /`.
+  All of these were plain numbers. `Date + Date` stops with R's error.
+- **Dates and date-times print as dates everywhere**, auto-printed, inside lists and
+  through `print`. Before, only `print(d)` showed a date and `d` alone showed 19797.
+  Date-times print their time zone, and their clock only when it is not midnight.
+- **`seq` of dates** (`by = "day"`, `"week"`, `"2 weeks"`, `"month"`, `"quarter"`,
+  `"year"`, a number of days, `to` or `length.out`) and **`diff` of dates** (a
+  `difftime`). `as.POSIXct("2024-03-15")` reads a date alone, as R's does, and keeps
+  `tz` and the class `c("POSIXct", "POSIXt")`.
+- **New: `as.difftime`, `weekdays`, `months`.**
+- **Operators keep names and shape.** `x * 2` keeps `x`'s names; arithmetic keeps a
+  class (`class(y * 2)`); `-m` stays a matrix. `m > 2`, `m == 3` and `!g` give logical
+  matrices that print as R prints them and work in `which(g, arr.ind = TRUE)`,
+  `apply` and `ifelse`. `dim()` and `is.matrix()` read a `dim` attribute.
+- **`apply` over a matrix without column names gives an unnamed result**; it named
+  the results `V1`, `V2`, ...
+- **`qr()` picks its routine.** A large tall matrix that needs no pivoting goes to
+  the blocked, parallel QR that `lm` uses, and the result is converted to R's
+  `$qr`/`$qraux` form, so the object is the same: about 2x faster at 2000 x 500,
+  20% at 1000 x 200, and not used below n·p² = 2^24, where it measured slower.
+  `LAPACK = TRUE` is accepted and changes nothing.
+- Compared with R line by line in `tests/differential/output/dates_and_shapes.R`.
+
 ### Seeing into LLM training from a script — 2026-11-07
 
 - **`llm.train` and `llm.finetune` take `callback = function(step, loss)`**, called
@@ -450,6 +672,33 @@ development; that number was never released.)
 - **Fixed:** `gpu.enable()` never reached the part of R2 that routes the training
   tape's f32 matrix products, so they stayed on the CPU. They now go to the GPU
   above 64M operations once it is enabled. `%*%` works in f64 and stays on the CPU.
+### Named vectors, list subscripts, and classes on lists — 2026-11-05
+
+- **`x["a"]` works.** A character subscript on a named vector stopped with an error.
+  It now gives the first element of that name, and `NA` named `<NA>` for a name that
+  is not there.
+- **`[` keeps names.** `x[2]`, `x[2:3]`, `x[-1]` and `x[c(TRUE, FALSE)]` dropped them.
+  An empty selection prints `named numeric(0)`.
+- **`[` works on lists**, by position, name, mask and negative position. It stopped
+  with an error for all of them; only `[[` and `$` worked.
+- **Subscripts that R allows no longer stop the script.** `c(1, 2)[5]` is `NA` and
+  `c(1, 2)[0]` is empty; both were errors for numeric vectors in the default mode. A
+  logical mask recycles and an `NA` in it gives `NA`.
+- **`m[m > 2]`, `m[-1]` and `m[0]` work on a matrix.** A logical mask was read as the
+  positions 0 and 1 and stopped with an error at the first 0.
+- **Lists and vectors carry classes and attributes.** `RVal::List` now has the same
+  attributes as the atomic vectors. New: `class<-`, `oldClass`, `unclass`, `attr<-`.
+  `structure(list(...), class = "foo")` used to drop the class silently, and a class
+  vector like `c("foo", "bar")` was flattened into one string; both are kept now.
+  `inherits` reads the whole vector, and `attr(,"class")` prints as in R.
+- **A classed result reads as a list**: `is.list(fit)` is TRUE, and `names` and
+  `length` report its fields. A type declared with `type` is unchanged.
+- **Lists print as R prints them**, with a blank line between elements, `$a$b` tags
+  for nested lists, and `list()` when empty.
+- **New: `is.integer`, `row`, `col`.** 531 built-in functions.
+- Compared with R line by line in `tests/differential/output/names_and_classes.R`.
+  Dispatch on class (`UseMethod`, `print.foo`) does not exist yet
+  (`docs/KNOWN_LIMITATIONS.md`).
 
 ### `qr()` and its accessors; `cbind` and `rbind` recycle — 2026-11-05
 

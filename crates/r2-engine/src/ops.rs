@@ -21,7 +21,7 @@ impl Engine {
         }
     }
 
-    pub(crate) fn binary_op(&mut self, op: BinOp, lhs: &RVal, rhs: &RVal) -> Result<RVal, R2Err> {
+    pub(crate) fn binary_values(&mut self, op: BinOp, lhs: &RVal, rhs: &RVal) -> Result<RVal, R2Err> {
         // Matrix multiply: %*%
         if op == BinOp::MatMul {
             return match (lhs, rhs) {
@@ -304,7 +304,8 @@ impl Engine {
         // shorter (c(1,2,3,4) + c(10,20) is legal); only a fractional
         // recycle is worth flagging.
         if ll != rl && ll != 1 && rl != 1 && ll.max(rl) % ll.min(rl).max(1) != 0 { if self.mode == ErrorMode::Strict { return err!(Runtime, "vectors length {} vs {} mismatch", ll, rl); } else { self.warnings.push(format!("Warning: recycling {} and {}", ll, rl)); } }
-        let len = ll.max(rl);
+        // a zero-length operand gives a zero-length result, as in R
+        let len = if ll == 0 || rl == 0 { 0 } else { ll.max(rl) };
         match op {
             BinOp::Eq|BinOp::Ne|BinOp::Lt|BinOp::Gt|BinOp::Le|BinOp::Ge => {
                 let r: Vec<Logical> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => if a.is_nan() || b.is_nan() { None } else { Some(match op { BinOp::Eq => a==b, BinOp::Ne => a!=b, BinOp::Lt => a<b, BinOp::Gt => a>b, BinOp::Le => a<=b, BinOp::Ge => a>=b, _ => false }) }, _ => None } }).collect();
@@ -318,7 +319,7 @@ impl Engine {
             }
         }
     }
-    pub(crate) fn unary_op(&self, op: UnOp, v: &RVal) -> Result<RVal, R2Err> { match op { UnOp::Neg => { let r = self.as_reals(v)?; Ok(RVal::Numeric(r.into_iter().map(|x| x.map(|n| -n)).collect(), Attrs::default())) } UnOp::Pos => Ok(v.clone()), UnOp::Not => { let r = self.as_logicals(v)?; Ok(RVal::Logical(r.into_iter().map(|x| x.map(|b| !b)).collect(), Attrs::default())) } } }
+    pub(crate) fn unary_values(&self, op: UnOp, v: &RVal) -> Result<RVal, R2Err> { match op { UnOp::Neg => { let r = self.as_reals(v)?; Ok(RVal::Numeric(r.into_iter().map(|x| x.map(|n| -n)).collect(), Attrs::default())) } UnOp::Pos => Ok(v.clone()), UnOp::Not => { let r = self.as_logicals(v)?; Ok(RVal::Logical(r.into_iter().map(|x| x.map(|b| !b)).collect(), Attrs::default())) } } }
     // `a:b` — columnar-first: ranges are dense i32 with no NAs, so build
     // ColumnarI32 directly; the boxed Vec<Option<i32>> view materialises
     // only if a caller walks elements.

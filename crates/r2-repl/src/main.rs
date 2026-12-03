@@ -156,7 +156,8 @@ fn run_script(path: &str) -> i32 {
         match engine.eval(stmt) {
             Ok(val) => {
                 r2_types::out::flush(); // a pending cat("x") goes out before the value
-                if r2_console::should_autoprint(engine.visible, &val) {
+                if r2_console::should_autoprint(engine.visible, &val)
+                    && !engine.print_by_method(&val).unwrap_or_else(|e| { eprintln!("{}", e); true }) {
                     println!("{}", val);
                 }
             }
@@ -429,7 +430,8 @@ fn repl_main() {
                     poller.stop();
                     match result {
                         Ok(Ok(val)) => {
-                            if r2_console::should_autoprint(engine.visible, &val) {
+                            if r2_console::should_autoprint(engine.visible, &val)
+                                && !engine.print_by_method(&val).unwrap_or_else(|e| { eprintln!("{}", e); true }) {
                                 println!("{}", val);
                             }
                         }

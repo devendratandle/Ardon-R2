@@ -224,6 +224,21 @@ fn help_fallback(topic: &str) -> Result<RVal, R2Err> {
         soutln!("");
         return Ok(RVal::Null);
     }
+    // A dataset: R's title for it, and its shape.
+    if let Some(d) = r2_base::datasets::index().iter().find(|d| d.name == topic) {
+        let shape = match r2_base::datasets::get(topic) {
+            Some(RVal::DataFrame(df)) => format!("a data frame with {} rows and {} columns", df.nrow(), df.columns.len()),
+            Some(RVal::Matrix(m)) => format!("a {} x {} matrix", m.nrow, m.ncol),
+            Some(v) => format!("{} of length {}", v.type_name(), r2_types::rval_length(&v)),
+            None => String::new(),
+        };
+        soutln!("");
+        soutln!("{}    package:datasets", topic);
+        soutln!("  {}", d.title);
+        soutln!("  {}", shape);
+        soutln!("");
+        return Ok(RVal::Null);
+    }
     if topic.is_empty() {
         soutln!("");
         soutln!("{}", HELP_OVERVIEW);
@@ -321,9 +336,12 @@ fn explicit_help(topic: &str) -> Option<&'static str> {
         "==" | "!=" | "<" | "<=" | ">" | ">=" => "x == y, x != y, x < y, x <= y, x > y, x >= y\n  Comparison, element-wise, giving a logical vector; NA gives NA.\n  Strings compare in R's collation order.\n  Example: c(1, 5, 3) > 2",
         "%in%" => "x %in% table\n  TRUE for each element of x found in table (match(x, table) > 0).\n  Example: c(\"a\", \"z\") %in% letters[1:5]",
         "(" => "(expr)\n  Parentheses: group an expression. Around an assignment they also\n  print its value: (x <- 5)",
-        "attr<-" | "class<-" => "attr(x, which) <- value, class(x) <- value
-  Set one attribute (or the class); NULL removes it. Used e.g. by nlm:
-  attr(v, \"gradient\") <- g gives nlm an analytic gradient.",
+        "class<-" => "class(x) <- value
+  Set the class vector of x; NULL removes it.
+  Example: k <- list(a = 1); class(k) <- \"foo\"",
+        "attr<-" => "attr(x, which) <- value
+  Set one attribute of x; NULL removes it.
+  Example: y <- 1; attr(y, \"note\") <- \"hello\"",
         "names<-" | "colnames<-" | "rownames<-" => "names(x) <- value, colnames(x) <- value, rownames(x) <- value\n  Replacement forms: set names on a vector/list, or the column/row\n  names of a data frame or matrix. Nested use works: names(x)[2] <- \"b\"",
         "chol" => "chol(x)\n  Cholesky factor of a symmetric positive-definite matrix: the upper\n  triangular R with t(R) %*% R == x.\n  Example: chol(crossprod(matrix(c(2, 1, 1, 3), 2)))",
         "is.ordered" =>"is.ordered(x)\n  TRUE for an ordered factor (factor(..., ordered = TRUE)).\n  Example: is.ordered(factor(c(\"s\", \"m\"), ordered = TRUE))",

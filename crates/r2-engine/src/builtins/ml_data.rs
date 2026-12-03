@@ -199,32 +199,25 @@ pub(crate) fn bi_rcond(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 
 /// `kappa(z)` — 2-norm condition number `σ_max / σ_min` (R's
-/// `kappa(z, exact = TRUE)`; R's default is a cheaper estimate). The singular
-/// values are `√λ` of `AᵀA` via the accurate symmetric eigensolver (`dsyev`) —
-/// this avoids `dgesvd`'s current precision loss on the singular values. The
-/// normal-equations form squares the condition number internally, so for
-/// severely ill-conditioned `A` the estimate is optimistic; fine for the
-/// conditioning checks kappa is used for. `Inf` for a singular matrix.
+/// `kappa(z, exact = TRUE)`; R's default is a cheaper estimate), from the
+/// shared singular-value routine `svd()` uses. `Inf` for a singular matrix.
 pub(crate) fn bi_kappa(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let m = match &gv(a, 0) {
         RVal::Matrix(m) => m.clone(),
         _ => return err!(Runtime, "kappa: argument must be a matrix"),
     };
     let (rows, cols) = (m.nrow, m.ncol);
-    // G = AᵀA (cols×cols, symmetric PSD), column-major.
-    let mut g = vec![0.0f64; cols * cols];
-    for i in 0..cols {
-        for j in 0..cols {
-            let mut s = 0.0;
-            for k in 0..rows { s += m.data[i * rows + k] * m.data[j * rows + k]; }
-            g[j * cols + i] = s;
-        }
-    }
-    let eig = r2_linalg::dsyev(cols, &g)
-        .map_err(|e| R2Err { msg: format!("kappa: {}", e), kind: ErrKind::Runtime })?;
-    let lmax = eig.iter().cloned().fold(0.0f64, f64::max);
-    let lmin = eig.iter().cloned().fold(f64::INFINITY, f64::min).max(0.0);
-    let k = if lmin <= 0.0 { f64::INFINITY } else { (lmax / lmin).sqrt() };
+    // the routine wants at least as many rows as columns; the transpose has the same σ
+    let sigma = if rows >= cols {
+        r2_linalg::dgesvd(rows, cols, &m.data)
+    } else {
+        let mut t = vec![0.0f64; rows * cols];
+        for i in 0..rows { for j in 0..cols { t[i * cols + j] = m.data[j * rows + i]; } }
+        r2_linalg::dgesvd(cols, rows, &t)
+    }.map_err(|e| R2Err { msg: format!("kappa: {}", e), kind: ErrKind::Runtime })?;
+    let smax = sigma.first().copied().unwrap_or(0.0);
+    let smin = sigma.last().copied().unwrap_or(0.0);
+    let k = if smin <= 0.0 { f64::INFINITY } else { smax / smin };
     Ok(RVal::Numeric(vec![Some(k)].into(), Attrs::default()))
 }
 
@@ -588,21 +581,10 @@ pub(crate) fn bi_scale(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     };
     let center = gn(a,"center").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
     let do_scale = gn(a,"scale").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
-    let (m, n) = (mat.nrow, mat.ncol);
-    let mut x = mat.data.to_vec();
-    let means = mat.col_means();
-    for c in 0..n {
-        let col_start = c * m;
-        let mean = if center { means[c] } else { 0.0 };
-        let mut ss = 0.0;
-        for r in 0..m { ss += (x[col_start + r] - mean).powi(2); }
-        let sd = if do_scale { (ss / (m - 1).max(1) as f64).sqrt().max(1e-15) } else { 1.0 };
-        for r in 0..m {
-            if center { x[col_start + r] -= mean; }
-            if do_scale { x[col_start + r] /= sd; }
-        }
-    }
-    Ok(RVal::Matrix(Matrix::new(x, m, n)))
+    let (scaled, _, _) = mat.center_scale(center, do_scale, |sd| sd.max(1e-15));
+    let (mut scaled, _, _) = (scaled, (), ());
+    scaled.col_names = None; scaled.row_names = None;
+    Ok(RVal::Matrix(scaled))
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -819,7 +801,17 @@ pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
     };
     let header = gn(a,"header").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
     let sep = gn(a,"sep").and_then(|v| match v { RVal::Character(s,_) => s[0].as_ref().map(|s| s.to_string()), _ => None }).unwrap_or(",".into());
-    let na_strings = vec!["NA", "na", "N/A", "n/a", "", ".", "NULL", "null", "None", "none"];
+    // `na.strings` replaces R2's broader default list, as R's replaces "NA"
+    let na_strings: Vec<String> = match gn(a, "na.strings") {
+        Some(RVal::Character(s, _)) => s.iter().flatten().map(|x| x.to_string()).collect(),
+        _ => ["NA", "na", "N/A", "n/a", "", ".", "NULL", "null", "None", "none"].iter().map(|s| s.to_string()).collect(),
+    };
+    let na_strings: Vec<&str> = na_strings.iter().map(|s| s.as_str()).collect();
+    // `dec = ","`: the decimal mark of the numbers
+    let dec = match gn(a, "dec") { Some(RVal::Character(s, _)) => s.first().cloned().flatten().and_then(|d| d.chars().next()), _ => None };
+    let number = |s: &str| -> Option<f64> {
+        match dec { Some(d) if d != '.' => s.trim().replace(d, ".").parse().ok(), _ => s.trim().parse().ok() }
+    };
 
     let content = r2_io::read_text_file(&path, r2_io::encoding_arg(a).as_deref())?;
     let mut lines = content.lines();
@@ -851,8 +843,8 @@ pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
 
         // Type inference: try integer → numeric → character
         let all_int = col_vals.iter().all(|s| na_strings.contains(&s.as_str()) || s.parse::<i32>().is_ok());
-        let all_num = col_vals.iter().all(|s| na_strings.contains(&s.as_str()) || s.parse::<f64>().is_ok());
-        let has_num = col_vals.iter().any(|s| s.parse::<f64>().is_ok());
+        let all_num = col_vals.iter().all(|s| na_strings.contains(&s.as_str()) || number(s).is_some());
+        let has_num = col_vals.iter().any(|s| number(s).is_some());
 
         if all_int && has_num {
             let vals: Vec<Integer> = col_vals.iter().map(|s| {
@@ -861,7 +853,7 @@ pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
             columns.push((name, RVal::Integer(vals.into(), Attrs::default())));
         } else if all_num && has_num {
             let vals: Vec<Real> = col_vals.iter().map(|s| {
-                if na_strings.contains(&s.as_str()) { None } else { s.parse().ok() }
+                if na_strings.contains(&s.as_str()) { None } else { number(s) }
             }).collect();
             columns.push((name, RVal::Numeric(vals.into(), Attrs::default())));
         } else {

@@ -739,16 +739,18 @@ impl Blas {
     pub fn gemm_ex(&self, form: GemmForm, m: usize, n: usize, k: usize, a: &DeviceBuffer<f32>, b: &DeviceBuffer<f32>,
                    c: &DeviceBuffer<f32>) -> Result<(), String> {
         const R_32F: c_int = 0;              // CUDA_R_32F
-        const R_16F: c_int = 6;              // CUDA_R_16F
+        const R_16F: c_int = 2;              // CUDA_R_16F (6 is CUDA_C_16F, complex: run 34 refused it)
         const COMPUTE_32F: c_int = 0;        // CUBLAS_COMPUTE_32F
         const COMPUTE_16F: c_int = 64;       // CUBLAS_COMPUTE_16F
         const COMPUTE_32F_FAST_16F: c_int = 74;
         const GEMM_DEFAULT: c_int = -1;
-        const GEMM_TENSOR_OP: c_int = 160;   // CUBLAS_GEMM_DEFAULT_TENSOR_OP
         let (store, compute, algo) = match form {
             GemmForm::F32 => (R_32F, COMPUTE_32F, GEMM_DEFAULT),
-            GemmForm::F16 => (R_16F, COMPUTE_16F, GEMM_TENSOR_OP),
-            GemmForm::F32Fast16 => (R_32F, COMPUTE_32F_FAST_16F, GEMM_TENSOR_OP),
+            // the compute type alone asks for tensor cores; algorithm 160 was refused (run 33)
+            GemmForm::F16 => (R_16F, COMPUTE_16F, GEMM_DEFAULT),
+            // f16 operands and output, f32 sums: PyTorch's f16 matmul (run 36: f16 sums cost 7x the error)
+            GemmForm::F16Sum32 => (R_16F, COMPUTE_32F, GEMM_DEFAULT),
+            GemmForm::F32Fast16 => (R_32F, COMPUTE_32F_FAST_16F, GEMM_DEFAULT),
         };
         // a buffer holds f32 slots, and two f16 fit in each
         let slots = |elems: usize| if store == R_16F { elems.div_ceil(2) } else { elems };
@@ -813,6 +815,8 @@ pub enum GemmForm {
     F32,
     /// f16 storage and tensor-core arithmetic.
     F16,
+    /// f16 storage, f32 sums on the tensor cores: PyTorch's f16 product.
+    F16Sum32,
     /// f32 storage, with cuBLAS free to do the arithmetic in f16.
     F32Fast16,
 }

@@ -83,3 +83,8 @@ fconst <- function(x) 1
 cat("const_closure_len=", length(fconst(c(0.5, 0.2, 0.9))), "\n", sep = "")
 fconst2 <- function(x) 2 * 3 + 1
 cat("const_closure_len2=", length(fconst2(1:5 + 0.5)), "\n", sep = "")
+
+# rep: a vector `times` gives one count per element (after `each`)
+kv("rep.times.vec", j(rep(c("a", "b", "c"), times = c(2, 0, 3))))
+kv("rep.times.pos", j(rep(1:2, c(3, 1))))
+kv("rep.each.times", j(rep(1:2, each = 2, times = c(1, 2, 3, 1))))

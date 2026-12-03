@@ -45,6 +45,21 @@ to be worse than documented and was fixed here rather than scheduled.
 
 ---
 
+## Datasets
+
+All 108 of R's datasets are built in with R's values, but some print or
+answer `class()` more simply than in R:
+
+- **Time series** (`AirPassengers`, `Nile`, …) and **3- and 4-way tables**
+  (`Titanic`, `UCBAdmissions`, `HairEyeColor`) print as plain vectors. Their
+  `tsp`, `dim` and `dimnames` are kept (`attr(AirPassengers, "tsp")` is R's),
+  but R2 has no `print.ts` / `print.table` layout yet.
+- **Multivariate time series** (`EuStockMarkets`, `Seatbelts`) and integer
+  matrices load as R2's numeric matrix, which has no NA and no `tsp`.
+- `class(CO2)` is `"data.frame"`: the `groupedData` classes and their
+  formula attributes from `nlme` are not kept (`Orange`, `ChickWeight`,
+  `Loblolly`, …).
+
 ## Language / evaluation
 
 - **Deliberate difference (Windows only):** a string literal that starts
@@ -90,15 +105,48 @@ to be worse than documented and was fixed here rather than scheduled.
   generator; with a formula or vectors it is R2's random forest. A forest needs
   more than one row, so the two never collide.
 - Taking a column of a matrix (`m[, 4]`) drops the row names R keeps.
-- **`qr()` differs from R in four places.** `LAPACK = TRUE` stops with an error, and
-  so does `qr()` of a model fit, where R returns the fit's `$qr`. The object is not a
-  plain list: like every classed result in R2, `is.list(q)` is FALSE and `length(q)`
-  is 1, though `names(q)`, `q$rank` and printing match R. At rank 0, `qr.fitted`
-  returns 0, where R returns `y` as the fitted values and also as the residuals.
-  On an ill-conditioned matrix the last `qraux` is a repeatedly downdated norm and
-  differs from R's: for the Hilbert matrix of order 6 the truth is 3.98624e-07, R
-  has 3.98600e-07 and this has 3.98607e-07. Below the rank, the columns moved aside
-  hold rounding noise, in R as here, and the two differ there.
+- **`qr()` differs from R in three places.** R2 chooses its own routine, so
+  `LAPACK = TRUE` is accepted and changes nothing; R's LAPACK object (full column
+  pivoting, `$rank` always `min(dim)`) is never returned. `qr()` of a model fit stops
+  with an error, where R returns the fit's `$qr`. At rank 0,
+  `qr.fitted` returns 0, where R returns `y` as the fitted values and also as the
+  residuals. On an ill-conditioned matrix the last `qraux` is a repeatedly downdated
+  norm and differs from R's: for the Hilbert matrix of order 6 the truth is
+  3.98624e-07, R has 3.98600e-07 and this has 3.98607e-07. Below the rank, the
+  columns moved aside hold rounding noise, in R as here, and the two differ there.
+- **S3 dispatch covers the common forms.** `UseMethod`, `NextMethod`, `g.default`,
+  methods for builtins (`print.foo`, `format.foo`, `summary.foo`, `length.foo`) and
+  for operators (`+.foo`, `Ops.foo` with `.Generic`) work, and auto-print uses
+  `print.foo`. Not covered: methods for `[`, `[[` and `$`, the `Math` and `Summary`
+  groups, `.Class`, and S4. `NextMethod()` passes the arguments the method was called
+  with, not values the method changed. A builtin dispatches only on a class the
+  object was given, not on an implicit one (`print.numeric` is not called by
+  `print(1)`; `UseMethod` does use implicit classes).
+- **Classed results are lists with differences.** `names(fit)` is sorted and lists the
+  fields R2 keeps, which are not R's for `lm` or `htest`; `length` counts the same
+  fields. `qr` is the exception and has R's four fields in R's order. `class(x) <-`
+  stops with an error for a matrix, a data frame or a factor, and for the values
+  "matrix", "array", "function", "data.frame" and "factor".
+- **Several attributes print sorted by name**, where R prints them in the order they
+  were set.
+- **A missing name is the text `<NA>`.** `x[5]` and `x["z"]` print as in R, but
+  `names(x["z"])` is the string "<NA>" where R has `NA`.
+- **A matrix holds doubles.** `is.integer(matrix(1:4, 2))` is FALSE and `m[0]` is
+  `numeric(0)`, where R says TRUE and `integer(0)`. A logical or character result
+  with two dimensions (`m > 2`) is a vector with `dim`, which prints, subsets and goes
+  through `apply`, `which(arr.ind = TRUE)`, `ifelse` and `g[i, j]` as R's does; `t()` of
+  one is not covered.
+- **Dates print with R's layout but not its locale.** Date-times are UTC unless `tz`
+  says otherwise, and `weekdays`/`months` are in English.
+- **`density()`'s `y` is the exact kernel sum**, where R bins the data and uses the
+  FFT; the two differ in the third or fourth digit. `bw`, `n` and the grid `x` are R's.
+  `d$call` is text, where R keeps a language object; it prints the same inside quotes.
+- **`wilcox.test` gives R's p-value but not R's warning** "cannot compute exact p-value
+  with ties"; with ties it takes the normal approximation, as R does. No `conf.int`.
+- **`anova()` and `cor.test()` print in R2's own layout**; their values are R's.
+  `anova()` handles one `lm`; two models (`anova(m1, m2)`) and `glm` fits give R2's
+  older single test.
+- **Points outside `xlim`/`ylim` are drawn outside the frame**, where R clips them.
 - `sprintf`: no `*` widths, `%o`, `%a`, or `%5$s` argument positions.
 - **String collation follows R on Windows / English locales** (letters
   case- and accent-blind first, then accents, then lowercase first;

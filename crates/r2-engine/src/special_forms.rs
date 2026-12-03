@@ -29,6 +29,12 @@ impl Engine {
                 .map(|a| RVal::Lang(Arc::new(a.value.clone())))
                 .unwrap_or(RVal::Null),
             "rm" => self.nse_rm(args, env),
+            "save" => return self.nse_save(args, env),
+            "table" => return self.nse_table(args, env).map(Some),
+            // S3 dispatch (s3.rs): UseMethod needs the generic's call, and
+            // both need the dispatch in progress.
+            "UseMethod" => return self.use_method(args, env).map(Some),
+            "NextMethod" => return self.next_method(env).map(Some),
             "substitute" => self.nse_substitute(args),
             // bquote(e) — quote e, but splice in any `.(x)` evaluated in
             // the current environment (quasiquotation). (Phase L.3.)
@@ -52,6 +58,7 @@ impl Engine {
                 self.quiet_messages -= 1;
                 out?
             }
+            "try" => self.nse_try(args, env)?,
             "missing" if args.len() == 1 => match &args[0].value {
                 Expr::Symbol(pn) => self.nse_missing(pn, env),
                 _ => return Ok(None),
@@ -61,19 +68,9 @@ impl Engine {
             "with" if args.len() >= 2 => self.nse_with(args, env)?,
             "switch" if !args.is_empty() => self.nse_switch(args, env)?,
             "curve" if !args.is_empty() => self.nse_curve(args, env)?,
-            "lm" | "glm" | "t.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
+            "lm" | "glm" | "t.test" | "wilcox.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
                 | "lmer" | "aggregate" | "boxplot" => return self.formula_call(fname, func, args, env),
             "system.time" if !args.is_empty() => self.nse_system_time(&args[0].value, env)?,
-            // table(x) prints `x` as its header line (R's deparse.level = 1):
-            // a bare variable passes its name on as `dnn`.
-            "table" if args.len() == 1 && args[0].name.is_none() && matches!(args[0].value, Expr::Symbol(_)) => {
-                let Expr::Symbol(name) = &args[0].value else { return Ok(None) };
-                let ea = vec![
-                    EvalArg { name: None, value: self.eval_in(&args[0].value, env)? },
-                    EvalArg { name: Some(Arc::from("dnn")), value: RVal::Character(vec![Some(name.clone())].into(), Attrs::default()) },
-                ];
-                self.call_fn(&RVal::BuiltinFn(Arc::from("table")), &ea, env)?
-            }
             _ => return Ok(None),
         };
         Ok(Some(v))
@@ -84,9 +81,13 @@ impl Engine {
     /// package name as a string, not evaluated.
     fn nse_package_call(&mut self, func: &Expr, args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
         let f = self.eval_in(func, env)?;
+        // `data(iris, CO2)`: every bare symbol is a dataset NAME, as in R —
+        // looking it up would hand data() the dataset itself.
+        let is_data = matches!(func, Expr::Symbol(s) if s.as_ref() == "data");
         let mut ea = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let value = match &a.value {
+                Expr::Symbol(sym) if is_data && a.name.is_none() => rstr(sym),
                 // A variable holding the name wins over the bare symbol.
                 Expr::Symbol(sym) if i == 0 => env.lookup(sym).unwrap_or_else(|| rstr(sym)),
                 e => self.eval_in(e, env)?,
@@ -123,6 +124,51 @@ impl Engine {
 
     /// rm(x, y, ...) / rm("x") / rm(list=c("a","b")): take the UNEVALUATED
     /// symbol/string names and delete the bindings.
+    /// `save(a, b, list = c("x"), file = "f")`: the objects under the names in
+    /// the call, as R saves them. Without `file =`, the call is R2's older
+    /// `save("session.r2s")` / `save(object, "file.r2d")` and goes to the builtin.
+    fn nse_save(&mut self, args: &[CallArg], env: &EnvRef) -> Result<Option<RVal>, R2Err> {
+        let Some(file_arg) = args.iter().find(|a| a.name.as_deref() == Some("file")) else { return Ok(None) };
+        let file = crate::val_to_str(&self.eval_in(&file_arg.value, env)?);
+        let mut names: Vec<Arc<str>> = Vec::new();
+        for a in args {
+            match (a.name.as_deref(), &a.value) {
+                (Some("list"), e) => if let RVal::Character(v, _) = self.eval_in(e, env)? { names.extend(v.into_iter().flatten()); },
+                (Some(_), _) => {}
+                (None, Expr::Symbol(s)) => names.push(s.clone()),
+                (None, Expr::StrLit(s)) => names.push(Arc::from(s.as_str())),
+                (None, _) => return Err(R2Err { msg: "objects to save must be given by name".into(), kind: ErrKind::Runtime }),
+            }
+        }
+        let mut items = Vec::with_capacity(names.len());
+        for n in names {
+            let Some(v) = env.lookup(&n).or_else(|| self.global_env.lookup(&n)) else {
+                return Err(R2Err { msg: format!("object '{}' not found", n), kind: ErrKind::Runtime });
+            };
+            items.push((n, v));
+        }
+        builtins::session::save_named(&items, &file)?;
+        self.visible = false;
+        Ok(Some(RVal::Null))
+    }
+
+    /// `table(am, vs)`: a variable given by its bare name names its dimension,
+    /// as R's `deparse.level = 1` does; then the builtin counts.
+    fn nse_table(&mut self, args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
+        let mut ea = Vec::with_capacity(args.len());
+        for a in args {
+            if matches!(a.value, Expr::Dots) {
+                if let Some(RVal::List(dots, _)) = env.lookup("...") {
+                    for (n, v) in dots { ea.push(EvalArg { name: n, value: v }); }
+                }
+                continue;
+            }
+            let name = a.name.clone().or_else(|| match &a.value { Expr::Symbol(s) => Some(s.clone()), _ => None });
+            ea.push(EvalArg { name, value: self.eval_in(&a.value, env)? });
+        }
+        self.call_fn(&RVal::BuiltinFn(Arc::from("table")), &ea, env)
+    }
+
     fn nse_rm(&mut self, args: &[CallArg], env: &EnvRef) -> RVal {
         let mut to_remove: Vec<Arc<str>> = Vec::new();
         for arg in args {
@@ -231,12 +277,36 @@ impl Engine {
             Err(e) => {
                 if let Some(h) = args.iter().find(|a| a.name.as_deref() == Some("error")) {
                     let handler = self.eval_in(&h.value, env)?;
-                    self.call_fn(&handler, &[EvalArg { name: None, value: rstr(&e.msg) }], env)
+                    self.call_fn(&handler, &[EvalArg { name: None, value: condition(&e.msg) }], env)
                 } else { Err(e) }
             }
         };
         if let Some(fe) = finally { let _ = self.eval_in(&fe, env); }
         out
+    }
+
+    /// `try(expr, silent = FALSE)` — R's: the value of `expr`, or on an error its
+    /// message as an invisible string of class "try-error", with the condition in
+    /// `attr(, "condition")`. Unless silent, the message also goes to stderr.
+    fn nse_try(&mut self, args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
+        let Some(expr) = args.iter().find(|a| a.name.is_none()) else { return Ok(RVal::Null) };
+        match self.eval_in(&expr.value, env) {
+            Err(e) if !matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt) => {
+                let silent = match args.iter().find(|a| a.name.as_deref() == Some("silent")) {
+                    Some(s) => self.eval_in(&s.value, env)?.as_logicals().ok()
+                        .and_then(|v| v.first().copied().flatten()).unwrap_or(false),
+                    None => false,
+                };
+                let text = format!("Error : {}\n", e.msg);
+                if !silent { r2_types::out::rerr(&text); }
+                let mut attrs = Attrs::default();
+                attrs.class = Some(Arc::from("try-error"));
+                attrs.custom.insert(Arc::from("condition"), condition(&e.msg));
+                self.visible = false;
+                Ok(RVal::Character(vec![Some(Arc::from(text.as_str()))].into(), attrs))
+            }
+            other => other,
+        }
     }
 
     /// `missing(arg)` — TRUE if the named parameter was not supplied in the
@@ -388,4 +458,15 @@ impl Engine {
             ..Default::default()
         }))
     }
+}
+
+/// An error condition as R hands it to a handler: a list with `message` and
+/// `call` (always NULL here: R2 does not record the call), class "simpleError".
+pub(crate) fn condition(msg: &str) -> RVal {
+    let mut attrs = Attrs::default();
+    attrs.set_classes(["simpleError", "error", "condition"].iter().map(|c| Arc::from(*c)).collect());
+    RVal::List(vec![
+        (Some(Arc::from("message")), RVal::Character(vec![Some(Arc::from(msg))].into(), Attrs::default())),
+        (Some(Arc::from("call")), RVal::Null),
+    ], attrs)
 }

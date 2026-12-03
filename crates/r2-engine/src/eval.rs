@@ -68,6 +68,8 @@ impl Engine {
                 else if let Some(val) = self.global_env.lookup(name) { Ok(val) }
                 // 4. Check builtins
                 else if self.registry.resolve(name.as_ref()).is_some() { Ok(RVal::BuiltinFn(name.clone())) }
+                // `.Generic` inside an S3 method
+                else if let Some(g) = (name.as_ref() == ".Generic").then(|| self.dispatch_generic()).flatten() { Ok(g) }
                 // ..1, ..2, … — the N-th element of the captured `...`.
                 else if let Some(v) = name.strip_prefix("..").and_then(|s| s.parse::<usize>().ok())
                     .and_then(|n| match self.lookup_dots(env) { Some(RVal::List(d, _)) => d.get(n.wrapping_sub(1)).map(|(_, v)| v.clone()), _ => None }) { Ok(v) }
@@ -288,6 +290,7 @@ impl Engine {
                 self.nse_stack.push(NseFrame {
                     call: Arc::new(Expr::Call { func: Box::new(func.clone()), args: args.to_vec() }),
                     params: cl.params.clone(),
+                    args: Vec::new(),
                 });
                 true
             }
@@ -306,6 +309,11 @@ impl Engine {
                 }
             }
         }
+        // `density(x)` records its data's expression, as R's data.name does
+        if matches!(func, Expr::Symbol(n) if n.as_ref() == "density") && !args.is_empty() {
+            ea.push(EvalArg { name: Some(Arc::from(".data.name")),
+                              value: rstr(&crate::formula::fmt_expr(&args[0].value)) });
+        }
         // `View(df)` titles its viewer with the expression, as R's does
         // (deparse(substitute(x))) — builtins only see values otherwise.
         if matches!(func, Expr::Symbol(n) if n.as_ref() == "View")
@@ -321,6 +329,9 @@ impl Engine {
             if let Some(ix) = idx {
                 ea.push(EvalArg { name: Some(Arc::from("_index_expr")), value: rstr(&crate::formula::fmt_expr(&ix.value)) });
             }
+        }
+        if pushed_nse {
+            if let Some(frame) = self.nse_stack.last_mut() { frame.args = ea.clone(); }
         }
         let result = self.call_fn(&f, &ea, env);
         if pushed_nse { self.nse_stack.pop(); }
@@ -445,7 +456,7 @@ pub(crate) fn is_htest_builtin(name: &str) -> bool {
 /// once). `str` is here because R's `str` prints and returns NULL.
 pub(crate) fn is_invisible_builtin(name: &str) -> bool {
     matches!(name,
-        "invisible" | "print" | "cat" | "message" | "warning" | "writeLines" |
+        "invisible" | "print" | "cat" | "message" | "warning" | "writeLines" | "load" |
         "library" | "require" | "detach" | "data" | "help" |
         "set.seed" | "Sys.sleep" | "Sys.setenv" | "setwd" |
         "assign" | "rm" | "remove" | "stopifnot" |
@@ -453,7 +464,7 @@ pub(crate) fn is_invisible_builtin(name: &str) -> bool {
         "install.packages" | "uninstall" | "q" | "quit" |
         "clear" | "cls" | "clr" | "View" |
         "plot" | "hist" | "boxplot" | "barplot" | "lines" | "points" | "abline" | "legend" | "text" |
-        "save.plot" | "dev.view" | "dev.off" |
+        "save.plot" | "dev.view" | "dev.off" | "pdf" | "png" | "svg" |
         "str")
 }
 

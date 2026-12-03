@@ -351,3 +351,62 @@ All tests pass, including fused scores against the stored form's bits. Weights m
 **Launches at 7.2M:** 161 per step at 2.6 us queued is about 0.4 ms of 24.5 ms, 1.7%. CUDA Graphs could save at most that. Closed unless a later run shows otherwise.
 
 **f16: no answer yet.** `cublasGemmEx` returned status 7 for both f16 and f32-fast-16 with algorithm 160, so there are no f16 rates or accuracy figures. The f32 control ran at 3,491-3,829 GFLOP/s against plain cuBLAS at 3,674-4,018. Next: algorithm -1, cuBLAS logging, and PyTorch's own f16 `matmul` under the same sampler.
+
+### Run 34 (3e2f8b7 as a patch on 4089a5b): fp16 retry with the default algorithm
+
+All CUDA tests pass and the PTX is up to date. One T4, 4096 × 768 × 3072, sustained 30 s per form, two rounds in fair order; every round sits at the 70 W cap (throttle reason 0x4, power).
+
+| GFLOP/s, sustained | Round 1 | Round 2 |
+|---|---:|---:|
+| R2 `gemm_ex` f32 | 4,247 | 3,863 |
+| PyTorch f32 | 4,113 | 3,778 |
+| R2 `gemm_ex` f32-fast-16 | 10,540 | 9,977 |
+| R2 `gemm_ex` f16 | refused | refused |
+| PyTorch f16 | 22,037 | 21,135 |
+
+**f32:** R2 and PyTorch are level (R2 +3% and +2%, within the 9% round-to-round spread), both cuBLAS.
+
+**f32-fast-16 works with the default algorithm:** 2.5-2.6× plain f32, inputs kept in f32. Its accuracy line fell outside the logged tail, so its error is not yet measured.
+
+**f16 was refused for an R2 bug, not the hardware:** cuBLAS's log shows R2 passed data type 6, which is `CUDA_C_16F` (complex half); real half is `CUDA_R_16F`, 2. Status 15 is "not supported". Fixed after this run. PyTorch's f16 product runs at 21-22 TFLOP/s, 5.2-5.6× f32, rms error 2.1e-4 against f32 on this shape: that is the reachable ceiling for R2's f16 path.
+
+Next: rerun the probe with the fixed type to get R2's f16 rate and the fast-16 and f16 error.
+
+### Run 36 (ecc5f3a as a patch on 4089a5b): f16 with the real half type
+
+All CUDA tests pass and the PTX is up to date. cuBLAS's log now shows `CUDA_R_16F(2)`. Same shape, sampler and fair order as run 34, every round at the 70 W cap.
+
+| GFLOP/s, sustained | Round 1 | Round 2 | Error vs f32, relative rms |
+|---|---:|---:|---:|
+| R2 f32 | 4,176 | 4,024 | exact |
+| PyTorch f32 | 4,105 | 4,007 | exact |
+| R2 f32-fast-16 | 10,742 | 10,653 | 2.6e-4 |
+| R2 f16, f16 sums | 24,686 | 24,636 | 1.5e-3 |
+| PyTorch f16, f32 sums | 22,213 | 22,188 | 2.1e-4 |
+
+**Speed:** R2's f16 runs 11% above PyTorch's in both rounds (spread 0.2%), but the two are not the same product: R2 sums in f16 (`CUBLAS_COMPUTE_16F`), PyTorch in f32. That costs R2 7× the error, so the 11% is not a win under the accuracy rule.
+
+**Fast-16** (f32 in and out, f16 tensor cores) reaches 2.6× f32 at an error close to PyTorch's f16 (2.6e-4 against 2.1e-4), with no change to how R2 stores anything.
+
+Next: the like-for-like form, f16 operands with f32 sums (`CUBLAS_COMPUTE_32F` on `CUDA_R_16F`), timed against PyTorch's 22.2 TFLOP/s.
+
+### Run 37 (72b3950 as a patch on 4089a5b): f16 with f32 sums, like for like
+
+All CUDA tests pass and the PTX is up to date. Same shape and sampler, two rounds in fair order, every round at the 70 W cap.
+
+| GFLOP/s, sustained | Round 1 | Round 2 | Error, relative rms |
+|---|---:|---:|---:|
+| R2 f32 | 4,246 | 4,013 | exact |
+| PyTorch f32 | 4,122 | 3,960 | exact |
+| R2 f32-fast-16 | 10,792 | 10,511 | 2.6e-4 |
+| **R2 f16, f32 sums** | **21,663** | **21,184** | 3.3e-4 |
+| **PyTorch f16, f32 sums** | **22,060** | **21,798** | 2.1e-4 * |
+| R2 f16, f16 sums | 24,428 | 24,193 | 1.5e-3 |
+
+**Speed:** R2's like-for-like f16 trails PyTorch by 1.8% and 2.8%. That is within the round-to-round spread and around the 2.5% line, so the two are level: same cuBLAS call, same card.
+
+\* **Error:** the two columns are not the same measure. PyTorch's reference is the f32 product of the operands *already rounded to f16*, so it leaves out the rounding of the inputs. R2's reference is the product of the original f32 values, so R2's 3.3e-4 includes that rounding, and it is the stricter figure.
+
+**What the T4 offers R2, by form:** f32 4.0-4.2 TFLOP/s exact; fast-16 10.5-10.8 (2.6×) at 2.6e-4, with all storage still f32; f16 with f32 sums 21.2-21.7 (5.2×) at 3.3e-4 with half the memory. f16 sums gain another 12% for 4.5× the error, which the accuracy rule rules out.
+
+Closed for the probe. Using fast-16 or f16 in training is a separate decision: it changes the losses, so it needs the loss-gap check first.

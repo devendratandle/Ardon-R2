@@ -7,7 +7,7 @@
 //!
 //! Extracted from lib.rs BUILTINS section (engine-split, opus-4.8
 //! session, content-anchored). Two module-private helpers
-//! (`quoted_vec`, `make_family`) live here too — used only by
+//! (`make_family`) live here too — used only by
 //! functions in this file.
 
 #![allow(clippy::needless_pass_by_value)]
@@ -20,7 +20,7 @@ use r2_types::*;
 use crate::{gv, gn, val_to_str, Engine};
 use crate::err;
 
-pub(crate) fn bi_length(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+pub(crate) fn bi_length(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // Out-of-core column: report its element count from the stored field
     // (no need to open/scan the file).
     if let RVal::TypeInstance(i) = &gv(a,0) {
@@ -29,6 +29,7 @@ pub(crate) fn bi_length(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
                 if let Some(Some(len)) = n.as_vec().first() { return Ok(rint(*len as i32)); }
             }
         }
+        if super::attrs::is_result_object(e, i) { return Ok(rint(super::attrs::field_names(i).len() as i32)); }
     }
     Ok(rint(rval_length(&gv(a,0)) as i32))
 }
@@ -50,13 +51,6 @@ fn print_value(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err>
     // r2-stats and we don't want r2-types depending on r2-stats.
     if let RVal::Numeric(xs, attrs) = &v {
         match attrs.class.as_deref() {
-            Some("Date") => {
-                let strs: Vec<String> = xs.iter()
-                    .map(|x| match x { Some(d) => format!("\"{}\"", r2_stats::time::format_date(*d, "%Y-%m-%d")), None => "NA".into() })
-                    .collect();
-                e.emit_output(&quoted_vec(&strs));
-                return Ok(v);
-            }
             Some("xts") => {
                 let dim = attrs.dim.as_ref();
                 let idx_v = attrs.custom.get(&std::sync::Arc::from("index"));
@@ -85,29 +79,15 @@ fn print_value(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err>
                     }
                 }
             }
-            Some("POSIXct") => {
-                let strs: Vec<String> = xs.iter()
-                    .map(|x| match x { Some(s) => format!("\"{}\"", r2_stats::time::format_posixct(*s, "%Y-%m-%d %H:%M:%S")), None => "NA".into() })
-                    .collect();
-                e.emit_output(&quoted_vec(&strs));
-                return Ok(v);
-            }
             _ => {}
         }
     }
-    e.emit_output(&format!("{}", v));
+    // one line end after the value, as auto-print gives it: a list's last
+    // blank line is part of what R prints
+    e.emit_output(&format!("{}\n", v));
     Ok(v)
 }
 
-// R-style `[1] "a" "b"` formatter for vector of already-quoted strings.
-pub(crate) fn quoted_vec(strs: &[String]) -> String {
-    let mut s = String::from("[1] ");
-    for (i, x) in strs.iter().enumerate() {
-        if i > 0 { s.push(' '); }
-        s.push_str(x);
-    }
-    s
-}
 /// One string per element as `cat` writes it: a matrix column by column
 /// (NA for its NaN cells), a factor as its codes, a list element by
 /// element, NULL as nothing.
@@ -204,6 +184,9 @@ pub(crate) fn bi_is_finite(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     }
 }
 pub(crate) fn bi_seq(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    if matches!(&gv(a,0), RVal::Numeric(_, at) if at.class.as_deref() == Some("Date")) {
+        return crate::ops_attrs::seq_dates(e, a);
+    }
     let from = e.scalar_f64(&gv(a,0))?.unwrap_or(1.0);
     let to = e.scalar_f64(&gv(a,1))?.unwrap_or(1.0);
     // `length.out =` wins when supplied: exactly n evenly spaced points from
@@ -234,19 +217,32 @@ pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     // `times`. Filter on `name.is_none()` before falling back, otherwise
     // `rep(c("A","B","C"), each=3)` reads `times=3` AND `each=3`, giving
     // 27 entries instead of 9.
-    let times = gn(a, "times")
+    // `times` may be a vector, one count per element (after `each`):
+    // `rep(c("a","b"), times = c(2, 3))` → a a b b b.
+    let times: Vec<usize> = gn(a, "times")
         .or_else(|| a.get(1).filter(|p| p.name.is_none()).map(|p| p.value.clone()))
-        .and_then(|v| e.scalar_f64(&v).ok().flatten())
-        .unwrap_or(1.0) as usize;
+        .and_then(|v| v.as_reals().ok())
+        .map(|t| t.into_iter().map(|x| x.unwrap_or(-1.0)).collect::<Vec<f64>>())
+        .map(|t| if t.iter().any(|x| *x < 0.0) { Err(()) } else { Ok(t.into_iter().map(|x| x as usize).collect()) })
+        .transpose()
+        .or_else(|_| err!(Runtime, "invalid 'times' argument"))?
+        .unwrap_or_else(|| vec![1]);
     let each = gn(a, "each").and_then(|v| e.scalar_f64(&v).ok().flatten())
         .unwrap_or(1.0) as usize;
     // `length.out =` recycles/truncates the result to exactly that length
     // (R: when given, it wins over `times`).
     let lengthout = gn(a, "length.out").or_else(|| gn(a, "length_out"))
         .and_then(|v| e.scalar_f64(&v).ok().flatten()).map(|n| n as usize);
-    fn expand<T: Clone>(v: &[T], each: usize, times: usize, lengthout: Option<usize>) -> Vec<T> {
+    let per_pass_len = rval_length(&v) * each;
+    if lengthout.is_none() && times.len() != 1 && times.len() != per_pass_len {
+        return err!(Runtime, "invalid 'times' argument");
+    }
+    fn expand<T: Clone>(v: &[T], each: usize, times: &[usize], lengthout: Option<usize>) -> Vec<T> {
         let per_pass: Vec<T> = v.iter().flat_map(|x| std::iter::repeat(x.clone()).take(each)).collect();
-        let full: Vec<T> = per_pass.iter().cycle().take(per_pass.len() * times).cloned().collect();
+        let full: Vec<T> = match times {
+            [t] => per_pass.iter().cycle().take(per_pass.len() * t).cloned().collect(),
+            ts => per_pass.iter().zip(ts).flat_map(|(x, &t)| std::iter::repeat(x.clone()).take(t)).collect(),
+        };
         match lengthout {
             Some(n) if !full.is_empty() => full.iter().cycle().take(n).cloned().collect(),
             Some(_) => Vec::new(),
@@ -254,10 +250,10 @@ pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
         }
     }
     match &v {
-        RVal::Numeric(vs, _)   => Ok(RVal::Numeric(expand(vs, each, times, lengthout).into(), Attrs::default())),
-        RVal::Integer(vs, _)   => Ok(RVal::Integer(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
-        RVal::Character(vs, _) => Ok(RVal::Character(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
-        RVal::Logical(vs, _)   => Ok(RVal::Logical(expand(vs, each, times, lengthout).into(), Attrs::default())).into(),
+        RVal::Numeric(vs, _)   => Ok(RVal::Numeric(expand(vs, each, &times, lengthout).into(), Attrs::default())),
+        RVal::Integer(vs, _)   => Ok(RVal::Integer(expand(vs, each, &times, lengthout).into(), Attrs::default())).into(),
+        RVal::Character(vs, _) => Ok(RVal::Character(expand(vs, each, &times, lengthout).into(), Attrs::default())).into(),
+        RVal::Logical(vs, _)   => Ok(RVal::Logical(expand(vs, each, &times, lengthout).into(), Attrs::default())).into(),
         _ => err!(Runtime, "rep() not supported for {}", v.type_name()).into(),
     }
 }
@@ -265,7 +261,23 @@ pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 // the pure `(&[EvalArg]) -> Result<RVal, R2Err>` signature to the local
 // `BuiltinFn` shape (which carries `&mut Engine` and `&EnvRef`).
 
-pub(crate) fn bi_which(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { match &gv(a,0) { RVal::Logical(v,_) => Ok(RVal::Integer(v.iter().enumerate().filter_map(|(i,x)| if *x==Some(true) { Some(Some((i+1) as i32)) } else { None }).collect(), Attrs::default())), _ => err!(Type, "which requires logical") } }
+/// `which(x, arr.ind = FALSE)`: the positions of the TRUE elements, named as
+/// `x` is; with `arr.ind` and a matrix-shaped `x`, a (row, col) matrix.
+pub(crate) fn bi_which(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let x = gv(a,0);
+    let RVal::Logical(v, at) = &x else { return err!(Type, "which requires logical") };
+    let hits: Vec<usize> = v.iter().enumerate().filter(|(_, b)| **b == Some(true)).map(|(i, _)| i).collect();
+    let arr_ind = gn(a,"arr.ind").map(|b| matches!(b, RVal::Logical(ref l, _) if l.first() == Some(&Some(true)))).unwrap_or(false);
+    if let (true, Some(&[nrow, _])) = (arr_ind, at.dim.as_deref()) {
+        let mut data: Vec<f64> = hits.iter().map(|i| (i % nrow + 1) as f64).collect();
+        data.extend(hits.iter().map(|i| (i / nrow + 1) as f64));
+        let mut m = Matrix::new(data, hits.len(), 2);
+        m.col_names = Some(vec![Arc::from("row"), Arc::from("col")]);
+        return Ok(RVal::Matrix(m));
+    }
+    let names = at.names.as_ref().map(|n| hits.iter().map(|&i| n[i].clone()).collect());
+    Ok(RVal::Integer(hits.iter().map(|&i| Some(i as i32 + 1)).collect(), Attrs { names, ..Default::default() }))
+}
 // Phase K.2: map-kernel dispatch — Rayon decision lives below this layer.
 /// R "Math group" shape preservation: element-wise math keeps the input's
 /// structure. A matrix in → a matrix out (same nrow/ncol/dimnames); an
@@ -353,8 +365,15 @@ pub(crate) fn bi_abs(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 pub(crate) fn bi_sqrt(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     super::core::math1(e, a, r2_kernel::MapOp::Sqrt)
 }
-// R rounds half to EVEN (IEC 60559 banker's rounding): round(2.5)=2, round(3.5)=4.
-pub(crate) fn bi_round(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { let v = e.as_reals(&gv(a,0))?; let d = if a.len() > 1 { e.scalar_f64(&gv(a,1))?.unwrap_or(0.0) } else { 0.0 }; let out: Vec<Option<f64>> = v.into_iter().map(|x| x.map(|n| r2_kernel::scalar_math::fround(n, d))).collect(); Ok(math1_wrap(&gv(a,0), out)) }
+/// R 4's round: r2_kernel::scalar_math::fround (the nearer of floor and ceil at
+/// d digits, ties to even), digits by name or position.
+pub(crate) fn bi_round(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let v = e.as_reals(&gv(a,0))?;
+    let d = gn(a, "digits").or_else(|| a.get(1).filter(|x| x.name.is_none()).map(|x| x.value.clone()))
+        .map(|v| e.scalar_f64(&v)).transpose()?.flatten().unwrap_or(0.0) as i32;
+    let out: Vec<Option<f64>> = v.into_iter().map(|x| x.map(|n| r2_kernel::scalar_math::fround(n, d as f64))).collect();
+    Ok(math1_wrap(&gv(a,0), out))
+}
 pub(crate) fn bi_sort(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_data::order::bi_sort(a) }
 pub(crate) fn bi_rev(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { match &gv(a,0) {
     RVal::Numeric(v,_)   => Ok(RVal::Numeric(v.iter().rev().cloned().collect(), Attrs::default())),
@@ -376,9 +395,11 @@ pub(crate) fn fmt_f64(n: f64) -> String {
 pub(crate) fn class_names(v: &RVal) -> Vec<String> {
     match v {
         RVal::Numeric(_, at) | RVal::Integer(_, at)
-        | RVal::Character(_, at) | RVal::Logical(_, at) =>
-            at.class.as_ref().map(|c| vec![c.to_string()])
-                .unwrap_or_else(|| vec![v.type_name().to_string()]),
+        | RVal::Character(_, at) | RVal::Logical(_, at) | RVal::List(_, at) => {
+            let classes = at.classes();
+            if classes.is_empty() { vec![v.type_name().to_string()] }
+            else { classes.iter().map(|c| c.to_string()).collect() }
+        }
         RVal::TypeInstance(i) => vec![i.type_name.to_string()],
         _ => vec![v.type_name().to_string()],
     }
@@ -561,18 +582,69 @@ pub(crate) fn bi_unlist(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     }
 }
 
+/// A break as `cut` labels it: `digits` significant digits, no trailing zeros
+/// (R's `formatC(x, digits, format = "g")`).
+fn cut_label(x: f64, digits: usize) -> String {
+    if x == 0.0 || !x.is_finite() { return fmt_f64(x); }
+    let decimals = (digits as i32 - 1 - x.abs().log10().floor() as i32).max(0) as usize;
+    let s = format!("{:.*}", decimals, x);
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+
+/// `cut(x, breaks, labels = NULL, right = TRUE, include.lowest = FALSE)`: a
+/// factor of the interval each value falls in. A single `breaks` is a number
+/// of equal intervals over the range, widened by 0.1% at each end, as in R.
 pub(crate) fn bi_cut(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
-    let mut br: Vec<f64> = e.as_reals(&gv(a,1))?.into_iter().flatten().collect();
-    if br.len() < 2 { return err!(Runtime, "cut(): 'breaks' needs at least 2 values"); }
+    let breaks_arg = gn(a, "breaks").unwrap_or_else(|| gv(a,1));
+    let mut br: Vec<f64> = e.as_reals(&breaks_arg)?.into_iter().flatten().collect();
+    if br.len() == 1 {
+        let n = br[0].floor();
+        if n < 2.0 { return err!(Runtime, "invalid number of intervals"); }
+        let finite: Vec<f64> = xs.iter().flatten().copied().filter(|x| x.is_finite()).collect();
+        let (lo, hi) = finite.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &x| (l.min(x), h.max(x)));
+        let (lo, hi) = if lo == hi { (lo - lo.abs() / 1000.0, hi + hi.abs() / 1000.0) } else { (lo, hi) };
+        let n = n as usize;
+        br = (0..=n).map(|k| lo + (hi - lo) * k as f64 / n as f64).collect();
+        let dx = hi - lo;
+        br[0] = lo - dx / 1000.0;
+        br[n] = hi + dx / 1000.0;
+    }
+    if br.len() < 2 { return err!(Runtime, "invalid number of intervals"); }
     br.sort_by(|a,b| a.partial_cmp(b).unwrap());
-    let labels: Vec<Arc<str>> = (0..br.len()-1)
-        .map(|i| Arc::from(format!("({},{}]", fmt_f64(br[i]), fmt_f64(br[i+1])).as_str()))
-        .collect();
-    let out: Vec<Option<Arc<str>>> = xs.into_iter().map(|o| o.and_then(|x| {
-        (0..br.len()-1).find(|&i| x > br[i] && x <= br[i+1]).map(|i| labels[i].clone())
+    let flag = |name: &str, default: bool| gn(a, name).map(|v| matches!(v, RVal::Logical(ref l, _) if l.first() == Some(&Some(true)))).unwrap_or(default);
+    let right = flag("right", true);
+    let lowest = flag("include.lowest", false);
+    let k = br.len() - 1;
+    let levels: Vec<Arc<str>> = match gn(a, "labels") {
+        Some(RVal::Character(l, _)) => {
+            if l.len() != k { return err!(Runtime, "number of intervals and length of 'labels' differ"); }
+            l.iter().map(|s| s.clone().unwrap_or_else(|| Arc::from("NA"))).collect()
+        }
+        _ => {
+            // as many digits as it takes to tell the breaks apart, from 3
+            let digits = (3..=15).find(|&d| {
+                let s: Vec<String> = br.iter().map(|&b| cut_label(b, d)).collect();
+                s.windows(2).all(|w| w[0] != w[1])
+            }).unwrap_or(15);
+            (0..k).map(|i| {
+                let (l, r) = (cut_label(br[i], digits), cut_label(br[i + 1], digits));
+                let open = if right { if lowest && i == 0 { "[" } else { "(" } } else { "[" };
+                let close = if right { "]" } else if lowest && i == k - 1 { "]" } else { ")" };
+                Arc::from(format!("{open}{l},{r}{close}").as_str())
+            }).collect()
+        }
+    };
+    let codes: Vec<Option<u32>> = xs.into_iter().map(|o| o.and_then(|x| {
+        (0..k).find(|&i| {
+            if right { (x > br[i] || (lowest && i == 0 && x == br[i])) && x <= br[i + 1] }
+            else { x >= br[i] && (x < br[i + 1] || (lowest && i == k - 1 && x == br[i + 1])) }
+        }).map(|i| i as u32)
     })).collect();
-    Ok(RVal::Character(out.into(), Attrs::default()))
+    if matches!(gn(a, "labels"), Some(RVal::Logical(ref l, _)) if l.first() == Some(&Some(false))) {
+        return Ok(RVal::Integer(codes.iter().map(|c| c.map(|i| i as i32 + 1)).collect(), Attrs::default()));
+    }
+    Ok(RVal::Factor(Factor { codes, levels, ordered: flag("ordered_result", false) }))
 }
 
 // ── Tier-1 functional / control builtins ───────────────────────────
