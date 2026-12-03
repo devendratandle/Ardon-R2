@@ -12,6 +12,7 @@ pub mod lbfgsb;
 pub mod nlm;
 pub mod optim;
 pub mod quadpack;
+pub mod random;
 
 pub use brent::{fmin, zeroin, Zero};
 pub use quadpack::{dqagi, dqags, Integral};

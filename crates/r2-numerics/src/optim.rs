@@ -15,9 +15,8 @@ pub trait Problem {
     fn gradient(&mut self, x: &[f64]) -> Option<Result<Vec<f64>, Self::Error>>;
     /// Build the caller's error from one of R's messages.
     fn error(&self, msg: String) -> Self::Error;
-    /// R's norm_rand and unif_rand on the session stream (SANN only).
-    fn norm_rand(&mut self) -> f64 { f64::NAN }
-    fn unif_rand(&mut self) -> f64 { f64::NAN }
+    /// The random stream a drawing method (SANN) uses; None: it cannot run.
+    fn random(&mut self) -> Option<&mut dyn crate::random::RandomSource> { None }
     /// Whether `gradient` gives Some (without calling it).
     fn has_gradient(&self) -> bool { false }
 }
@@ -472,6 +471,7 @@ fn cgmin<P: Problem>(s: &mut Scaled<P>, bvec: &mut [f64], ctl: &Control) -> Resu
 /// Returns (pb, yb); R reports maxit function evaluations.
 fn samin<P: Problem>(s: &mut Scaled<P>, pb: &mut [f64], ctl: &Control) -> Result<f64, P::Error> {
     const E1: f64 = 1.7182818; // exp(1) - 1, as R writes it
+    if s.p.random().is_none() { return Err(s.p.error("method \"SANN\" needs a random-number source".into())); }
     let n = pb.len();
     let mut yb = s.f(pb)?;
     if n == 0 { return Ok(yb); }
@@ -498,12 +498,12 @@ fn samin<P: Problem>(s: &mut Scaled<P>, pb: &mut [f64], ctl: &Control) -> Result
                     if g.len() != n { return Err(s.p.error(format!("candidate point in 'optim' evaluated to length {} not {}", g.len(), n))); }
                     for i in 0..n { ptry[i] = g[i] / s.ctl.parscale[i]; }
                 }
-                None => for i in 0..n { ptry[i] = p[i] + scale * t * s.p.norm_rand(); },
+                None => for i in 0..n { ptry[i] = p[i] + scale * t * s.p.random().map_or(f64::NAN, |r| r.norm_rand()); },
             }
             let mut ytry = s.f(&ptry)?;
             if !ytry.is_finite() { ytry = BIG; }
             let dy = ytry - y;
-            if dy <= 0.0 || s.p.unif_rand() < (-dy / t).exp() {
+            if dy <= 0.0 || s.p.random().map_or(f64::NAN, |r| r.unif_rand()) < (-dy / t).exp() {
                 p.copy_from_slice(&ptry);
                 y = ytry;
                 if y <= yb {

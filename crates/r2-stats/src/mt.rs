@@ -103,18 +103,17 @@ pub fn digest() -> u64 { peek(|m| m.digest()) }
 // the objective or the candidate generator) reloads .Random.seed into the
 // table, discarding the routine's draws since; the routine's final
 // PutRNGstate saves the table. STATE here is .Random.seed; C_LIVE the table
-// with the VERSION it was last synced at.
+// with the VERSION it was last synced at. Blocks use it through
+// [`RngSection`], never directly.
 
 static C_LIVE: Mutex<Option<(Mt, u64)>> = Mutex::new(None);
 
-/// GetRNGstate at the start of a compiled routine.
-pub fn c_begin() {
+fn c_begin() {
     let m = peek(|m| m.clone());
     *C_LIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some((m, VERSION.load(Ordering::Relaxed)));
 }
 
-/// unif_rand inside the routine.
-pub fn c_unif() -> f64 {
+fn c_unif() -> f64 {
     let v = VERSION.load(Ordering::Relaxed);
     let mut g = C_LIVE.lock().unwrap_or_else(|e| e.into_inner());
     let Some((m, sync)) = g.as_mut() else { drop(g); return unif_rand() };
@@ -122,17 +121,7 @@ pub fn c_unif() -> f64 {
     m.unif()
 }
 
-/// norm_rand inside the routine (inversion, as `norm_rand`).
-pub fn c_norm() -> f64 {
-    const BIG: f64 = 134_217_728.0;
-    let u = c_unif();
-    let u = (BIG * u).trunc() + c_unif();
-    crate::dist::qnorm_approx(u / BIG)
-}
-
-/// PutRNGstate at the end: the table becomes .Random.seed, unless R-level
-/// draws came after the routine's last draw (then they are already it).
-pub fn c_end() {
+fn c_end() {
     if let Some((m, sync)) = C_LIVE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         if sync == VERSION.load(Ordering::Relaxed) {
             *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
@@ -140,27 +129,54 @@ pub fn c_end() {
     }
 }
 
-/// The routine stopped with an error: R never reaches PutRNGstate.
-pub fn c_abort() { C_LIVE.lock().unwrap_or_else(|e| e.into_inner()).take(); }
+fn c_abort() { C_LIVE.lock().unwrap_or_else(|e| e.into_inner()).take(); }
+
+/// The RNG block for any compiled routine that draws random numbers while
+/// it may call back into R code (optimisers, resampling with a user
+/// statistic, simulations with user callbacks): `begin` is R's GetRNGstate,
+/// `finish` its PutRNGstate. Dropped without `finish` (the routine stopped
+/// with an error), the section's draws are discarded, as R never reaches
+/// PutRNGstate. One section at a time.
+pub struct RngSection { done: bool }
+
+impl RngSection {
+    pub fn begin() -> RngSection { c_begin(); RngSection { done: false } }
+    /// unif_rand on the live table.
+    pub fn unif(&mut self) -> f64 { c_unif() }
+    /// norm_rand (inversion) on the live table.
+    pub fn norm(&mut self) -> f64 { norm_from(c_unif) }
+    /// exp_rand (Ahrens-Dieter) on the live table.
+    pub fn exp(&mut self) -> f64 { exp_from(c_unif) }
+    /// PutRNGstate: the section's state becomes .Random.seed.
+    pub fn finish(mut self) { self.done = true; c_end(); }
+}
+
+impl Drop for RngSection {
+    fn drop(&mut self) { if !self.done { c_abort(); } }
+}
 
 /// A standard normal by inversion: two uniforms make a 2^27-scaled value,
 /// then qnorm (R's snorm.c, INVERSION).
-pub fn norm_rand() -> f64 {
+pub fn norm_rand() -> f64 { norm_from(next_random) }
+
+fn norm_from(mut u: impl FnMut() -> f64) -> f64 {
     const BIG: f64 = 134_217_728.0;
-    let u = next_random();
-    let u = (BIG * u).trunc() + next_random();
-    crate::dist::qnorm_approx(u / BIG)
+    let a = u();
+    let a = (BIG * a).trunc() + u();
+    crate::dist::qnorm_approx(a / BIG)
 }
 
 /// A standard exponential (Ahrens and Dieter 1972, R's sexp.c).
-pub fn exp_rand() -> f64 {
+pub fn exp_rand() -> f64 { exp_from(next_random) }
+
+fn exp_from(mut next: impl FnMut() -> f64) -> f64 {
     const Q: [f64; 16] = [0.6931471805599453, 0.9333736875190459, 0.9888777961838675,
         0.9984959252914960040, 0.9998292811061389, 0.9999833164100727, 0.9999985508586767,
         0.9999998906925558, 0.9999999924734159, 0.9999999995283275, 0.9999999999728814,
         0.9999999999985598, 0.9999999999999289, 0.9999999999999968, 0.9999999999999999, 1.0];
     let mut a = 0.0;
-    let mut u = next_random();
-    while u <= 0.0 || u >= 1.0 { u = next_random(); }
+    let mut u = next();
+    while u <= 0.0 || u >= 1.0 { u = next(); }
     loop {
         u += u;
         if u > 1.0 { break; }
@@ -169,9 +185,9 @@ pub fn exp_rand() -> f64 {
     u -= 1.0;
     if u <= Q[0] { return a + u; }
     let mut i = 0;
-    let mut umin = next_random();
+    let mut umin = next();
     loop {
-        let ustar = next_random();
+        let ustar = next();
         if umin > ustar { umin = ustar; }
         i += 1;
         if u <= Q[i] { break; }
@@ -208,5 +224,41 @@ mod tests {
         let got: Vec<f64> = (0..3).map(|_| m.unif()).collect();
         let want = [0.914_806_043_496_355_5, 0.937_075_413_297_861_8, 0.286_139_534_786_343_57];
         for (g, w) in got.iter().zip(&want) { assert!((g - w).abs() < 1e-15, "{g} vs {w}"); }
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    /// One test fn: the session stream is process-global.
+    #[test]
+    fn section_follows_r() {
+        // finished: the same draws as R-level ones, and the stream moves on
+        set_seed(42);
+        let plain: Vec<f64> = (0..3).map(|_| unif_rand()).collect();
+        let after_plain = unif_rand();
+        set_seed(42);
+        let mut s = RngSection::begin();
+        let drawn: Vec<f64> = (0..3).map(|_| s.unif()).collect();
+        s.finish();
+        assert_eq!(plain, drawn);
+        assert_eq!(unif_rand(), after_plain);
+        // dropped (an error): .Random.seed is untouched
+        set_seed(7);
+        let first = unif_rand();
+        set_seed(7);
+        { let mut s = RngSection::begin(); s.unif(); s.unif(); }
+        assert_eq!(unif_rand(), first);
+        // an R-level draw inside the section reloads .Random.seed
+        set_seed(9);
+        let a = unif_rand();
+        let b = unif_rand();
+        set_seed(9);
+        let mut s = RngSection::begin();
+        assert_eq!(s.unif(), a);   // live table draws a
+        assert_eq!(unif_rand(), a); // R-level: reloads the seed, draws a again
+        assert_eq!(s.unif(), b);   // the table now follows the reloaded state
+        s.finish();
     }
 }

@@ -21,6 +21,8 @@ struct RProblem<'a> {
     dots: Vec<EvalArg>,
     names: Option<Vec<Arc<str>>>,
     env: &'a EnvRef,
+    /// The RNG block, open while a drawing method (SANN) runs.
+    section: Option<super::rng_block::Section>,
 }
 
 impl RProblem<'_> {
@@ -45,8 +47,9 @@ impl Problem for RProblem<'_> {
         Some(self.call(&g, x).and_then(|v| v.as_reals()).map(|v| v.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()))
     }
     fn error(&self, msg: String) -> R2Err { rt(msg) }
-    fn norm_rand(&mut self) -> f64 { r2_stats::mt::c_norm() }
-    fn unif_rand(&mut self) -> f64 { r2_stats::mt::c_unif() }
+    fn random(&mut self) -> Option<&mut dyn r2_numerics::random::RandomSource> {
+        self.section.as_mut().map(|s| s as &mut dyn r2_numerics::random::RandomSource)
+    }
     fn has_gradient(&self) -> bool { self.gr.is_some() }
 }
 
@@ -159,14 +162,13 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     if method == Some(Method::NelderMead) && n == 1 && warn1d {
         e.warnings.push("Warning: one-dimensional optimization by Nelder-Mead is unreliable:\nuse \"Brent\" or optimize() directly".into());
     }
-    let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env };
+    let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env, section: None };
     let (par_out, value, counts, conv, message) = match method {
         Some(meth) => {
-            // SANN draws in a compiled section: R's GetRNGstate ... PutRNGstate
-            if meth == Method::Sann { r2_stats::mt::c_begin(); }
-            let r = r2_numerics::optim::optim(&mut prob, &par, meth, &ctl);
-            if meth == Method::Sann { if r.is_ok() { r2_stats::mt::c_end() } else { r2_stats::mt::c_abort() } }
-            let r = r?;
+            // SANN draws inside the RNG block (R's GetRNGstate ... PutRNGstate)
+            if meth == Method::Sann { prob.section = Some(super::rng_block::Section::begin()); }
+            let r = r2_numerics::optim::optim(&mut prob, &par, meth, &ctl)?;
+            if let Some(s) = prob.section.take() { s.finish(); }
             (r.par, r.value, [Some(r.fncount as i32), r.grcount.map(|g| g as i32)], r.fail, r.message)
         }
         None => {
@@ -206,7 +208,7 @@ pub(crate) fn bi_optim_hess(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
     let gr = m.get("gr").filter(|g| !matches!(g, RVal::Null)).cloned();
     let (ctl, _) = read_control(e, m.get("control"), n, Method::Bfgs)?;
     let dots = m.dots.clone();
-    let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env };
+    let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env, section: None };
     let h = r2_numerics::optim::optimhess(&mut prob, &par, &ctl)?;
     Ok(hessian_matrix(h, n, &names))
 }

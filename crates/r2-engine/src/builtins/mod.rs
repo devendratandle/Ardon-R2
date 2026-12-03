@@ -35,4 +35,5 @@ pub(crate) mod env_access;
 pub(crate) mod args;
 pub(crate) mod numerics;
 pub(crate) mod optim_r;
+pub(crate) mod rng_block;
 pub(crate) mod summary;

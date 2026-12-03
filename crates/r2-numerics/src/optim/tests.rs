@@ -105,8 +105,12 @@ fn simulated_annealing() {
         fn value(&mut self, x: &[f64]) -> Result<f64, String> { Ok((x[0] - 3.0).powi(2) + (x[1] + 1.0).powi(2)) }
         fn gradient(&mut self, _: &[f64]) -> Option<Result<Vec<f64>, String>> { None }
         fn error(&self, msg: String) -> String { msg }
+        fn random(&mut self) -> Option<&mut dyn crate::random::RandomSource> { Some(self) }
+    }
+    impl crate::random::RandomSource for Q {
         fn unif_rand(&mut self) -> f64 { self.u() }
         fn norm_rand(&mut self) -> f64 { let (a, b) = (self.u(), self.u()); (-2.0 * a.ln()).sqrt() * (6.283185307179586 * b).cos() }
+        fn exp_rand(&mut self) -> f64 { -self.u().ln() }
     }
     let mut p = Q { s: 42 };
     let r = optim(&mut p, &[0.0, 0.0], Method::Sann, &Control::new(2, Method::Sann)).unwrap();
