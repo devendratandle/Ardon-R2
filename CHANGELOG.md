@@ -11,6 +11,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: QUADPACK integration — 2026-12-03
+
+- **`integrate()` is R's**: QUADPACK `dqags` (21-point Gauss–Kronrod) on a
+  finite range and `dqagi` on an infinite one, both with Wynn's epsilon
+  extrapolation, in the `r2-numerics` block crate. It was a fixed 1000-panel
+  Simpson rule with no infinite limits, no error estimate and no `...`.
+  Value, `abs.error` and `subdivisions` now equal R's; `rel.tol`, `abs.tol`,
+  `subdivisions`, `stop.on.error` and `...` work; R's messages and the printed
+  form `1 with absolute error < 9.4e-05` are kept. `f` receives each rule's
+  points as one vector, as in R.
+- **Fixed: a function that ignores its argument returned one value per
+  element.** `f <- function(x) 1; f(c(0.5, 0.2))` gave two values (the JIT
+  compiled it as an element-wise map); it now gives 1, as R.
+- Checked against R 4.5.3 in `tests/differential/cases/integrate.R` and
+  `output/integrate_print.R`.
+
 ### Building block: one least-squares QR for every model — 2026-12-03
 
 - `lm`, `glm` (each IRLS step), `anova`, `aov` and multi-stratum `aov` now fit

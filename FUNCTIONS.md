@@ -136,7 +136,7 @@ crossprod(x,y)  t(x) %*% y without forming the transpose (y defaults to x)
 outer(x,y,FUN)  Outer product matrix; FUN defaults to "*", any binary function works
 tensor(data,shape=)  n-dimensional array constructor
 uniroot(f,interval,...)  Root of f by Brent's method, as R (→ $root, $f.root, $iter, $estim.prec)
-integrate(f,lower,upper) Numerical integral of f (Simpson) (→ $value)
+integrate(f,lower,upper,...) Adaptive QUADPACK integral (dqags/dqagi, infinite limits) as R (→ $value, $abs.error)
 optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's method, as R (→ $minimum, $objective)
 ```
 

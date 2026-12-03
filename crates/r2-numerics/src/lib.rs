@@ -8,5 +8,7 @@
 //! own error.
 
 pub mod brent;
+pub mod quadpack;
 
 pub use brent::{fmin, zeroin, Zero};
+pub use quadpack::{dqagi, dqags, Integral};

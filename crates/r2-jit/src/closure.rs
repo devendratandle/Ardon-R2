@@ -267,18 +267,25 @@ fn map_with_literal(cl: &Closure, body: &Expr) -> Option<Handle> {
     handle(JitCompiler::compile_vector_map_scalar_op(*op, k))
 }
 
+/// An element-wise map is R's result only when the body uses its one
+/// parameter: `function(x) 1` returns ONE value for any x, not one per
+/// element (integrate() caught it handing back 21).
+fn maps_its_param(cl: &Closure, body: &Expr) -> bool {
+    cl.params.len() == 1 && crate::recognize::mentions(body, &cl.params[0].name)
+}
+
 /// Phase C.8 — SIMD f64x2 1-param vector map: a SIMD-clean body becomes a
 /// tight 2-elements-per-iteration loop with native SSE2/NEON instructions;
 /// anything else falls through to the scalar generic map.
 fn simd_map(cl: &Closure, body: &Expr) -> Option<Handle> {
-    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) || cl.params.len() != 1 { return None; }
+    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) || !maps_its_param(cl, body) { return None; }
     handle(JitCompiler::compile_vector_simd_map_f64x2(&lower_scalar("__vec_simd_body__", cl, body)))
 }
 
 /// Phase C.4-full part 2 — generic 1-param vector map for any pure
 /// arithmetic body (composed expressions, e.g. `(v+1)*2`, `v*v - 1`).
 fn map_generic(cl: &Closure, body: &Expr) -> Option<Handle> {
-    if cl.params.len() != 1 { return None; }
+    if !maps_its_param(cl, body) { return None; }
     handle(JitCompiler::compile_vector_map_generic(&lower_scalar("__vec_body__", cl, body)))
 }
 

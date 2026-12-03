@@ -78,3 +78,8 @@ kv("ordered", is.ordered(factor(c("s", "m"), levels = c("s", "m"), ordered = TRU
 d <- data.frame(g = c("b", "a"), y = 1:2, stringsAsFactors = TRUE)
 kv("saf", paste(class(d$g), j(levels(d$g))))
 kv("ttest.names", j(names(t.test(c(1, 2, 3, 4), c(2, 4, 6, 9))$estimate)))
+# A closure that ignores its argument returns one value, not one per element.
+fconst <- function(x) 1
+cat("const_closure_len=", length(fconst(c(0.5, 0.2, 0.9))), "\n", sep = "")
+fconst2 <- function(x) 2 * 3 + 1
+cat("const_closure_len2=", length(fconst2(1:5 + 0.5)), "\n", sep = "")

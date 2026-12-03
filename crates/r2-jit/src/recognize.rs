@@ -91,6 +91,8 @@ pub(crate) fn mentions(e: &r2_types::Expr, name: &str) -> bool {
         Unary { expr, .. } => mentions(expr, name),
         Call { func, args } => mentions(func, name) || args.iter().any(|a| mentions(&a.value, name)),
         Index { object, indices } => mentions(object, name) || indices.iter().flatten().any(|x| mentions(x, name)),
+        If { cond, then, else_ } => mentions(cond, name) || mentions(then, name) || else_.as_ref().is_some_and(|x| mentions(x, name)),
+        Block(es) => es.iter().any(|x| mentions(x, name)),
         _ => false,
     }
 }
