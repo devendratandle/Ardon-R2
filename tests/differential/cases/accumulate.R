@@ -1,0 +1,35 @@
+# R's accumulations (long double in R, double-double in R2's L1 block):
+# keys ending in _bits are 17-digit strings compared EXACTLY, so one ulp
+# shows; the rest are R's NA / na.rm / use= / names behaviour.
+b <- function(key, v) cat(key, "_bits=b", paste(sprintf("%.17g", v), collapse = "_"), "\n", sep = "")
+v <- function(key, x) cat(key, "=", paste(format(x, digits = 15), collapse = "_"), "\n", sep = "")
+set.seed(3)
+x <- rnorm(2000, 10, 3); y <- 0.4 * x + rnorm(2000)
+b("sum", sum(x)); b("mean", mean(x)); b("sum_small", sum(c(0.1, 0.2, 0.3)))
+b("mean_big", mean(c(1e16, 1, 1)))
+b("var", var(x)); b("sd", sd(x)); b("var_shift", var(x + 1e8))
+b("cov", cov(x, y)); b("cor", cor(x, y)); b("cor_lin", cor(1:10, 2 * (1:10) + 1))
+b("cor_spear", cor(x, y, method = "spearman"))
+b("prod", prod(1 + x[1:300] / 1000)); b("prod_range", prod(c(1e300, 1e300, 1e-300)))
+b("cumsum", cumsum(x)[c(1, 500, 2000)]); b("cumprod", cumprod(1 + x[1:200] / 100)[c(1, 100, 200)])
+m <- matrix(x[1:1200], 40, 30)
+b("colSums", colSums(m)[c(1, 15, 30)]); b("rowSums", rowSums(m)[c(1, 20, 40)])
+b("colMeans", colMeans(m)[c(2, 29)]); b("rowMeans", rowMeans(m)[c(3, 39)])
+# NA handling
+xn <- c(1.5, NA, 3.25, 4)
+v("sum_na", sum(xn)); v("sum_narm", sum(xn, na.rm = TRUE)); v("mean_narm", mean(xn, na.rm = TRUE))
+v("var_na", var(xn)); v("var_narm", var(xn, na.rm = TRUE)); v("cumsum_na", cumsum(xn))
+v("prod_na", prod(xn)); v("prod_zero_inf", prod(c(0, Inf))); v("prod_neg_inf", prod(c(-2, Inf)))
+v("cov_na", cov(xn, 1:4)); v("cor_na", cor(xn, 1:4))
+v("cor_complete", cor(xn, c(2, 5, 1, 7), use = "complete.obs"))
+v("cov_pairwise", cov(xn, c(2, 5, 1, 7), use = "pairwise.complete.obs"))
+mn <- matrix(c(1, NA, 3, 4, 5, 6), 3, 2)
+v("colSums_na", colSums(mn)); v("colSums_narm", colSums(mn, na.rm = TRUE))
+v("rowMeans_na", rowMeans(mn)); v("rowMeans_narm", rowMeans(mn, na.rm = TRUE))
+df <- data.frame(a = c(1, 2, 3), b = c(10, NA, 30))
+v("df_colSums", colSums(df, na.rm = TRUE)); v("df_rowSums", rowSums(df))
+cat("df_colnames=", paste(names(colSums(df)), collapse = "_"), "\n", sep = "")
+cat("cumsum_names=", paste(names(cumsum(c(a = 1, b = 2))), collapse = "_"), "\n", sep = "")
+# a long cumulative sum: R's x87 run drifts (~60 ulp) where R2 is
+# correctly rounded, so this one is compared at the harness tolerance
+v("cumsum_long", cumsum(rep(0.1, 1e6))[1e6])

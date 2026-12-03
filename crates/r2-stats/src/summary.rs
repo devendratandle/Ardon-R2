@@ -15,8 +15,8 @@ fn cor_matrix(m: &Matrix) -> RVal {
         for j in i..p {
             let ci = &m.data[i * n..i * n + n];
             let cj = &m.data[j * n..j * n + n];
-            let (_, _, _, sxx, syy, sxy) = crate::moments::centred2_dense(ci, cj);
-            let r = crate::moments::pearson_from(sxx, syy, sxy);
+            // R sets the diagonal to exactly 1
+            let r = if i == j { 1.0 } else { crate::moments::centred2_dense(ci, cj).cor() };
             out[j * p + i] = r; out[i * p + j] = r;
         }
     }
@@ -81,16 +81,54 @@ fn rint(n: i32) -> RVal { RVal::Integer(vec![Some(n)].into(), Attrs::default()) 
 // Pairwise / windowed
 // ─────────────────────────────────────────────────────────────────────
 
+/// Two complete double vectors of equal length (length >= 2), straight
+/// from their stored slices: the case with no NA, no copying.
+fn dense_pair(a: &[EvalArg]) -> Option<crate::moments::Centred> {
+    let (RVal::Numeric(xv, _), RVal::Numeric(yv, _)) = (&a.first()?.value, &a.get(1)?.value) else { return None };
+    if a.get(1)?.name.is_some() && a.get(1)?.name.as_deref() != Some("y") { return None; }
+    let (cx, cy) = (xv.columnar(), yv.columnar());
+    let (x, y) = (cx.values(), cy.values());
+    (cx.is_dense() && cy.is_dense() && x.len() == y.len() && x.len() >= 2).then(|| crate::moments::centred2_dense(x, y))
+}
+
+fn is_pearson(a: &[EvalArg]) -> bool {
+    match named(a, "method") {
+        Some(RVal::Character(v, _)) => v.first().cloned().flatten().is_none_or(|s| &*s == "pearson"),
+        _ => true,
+    }
+}
+
+/// R's `use =` for cov and cor: true when the answer is NA ("everything", the
+/// default, with an NA present); "all.obs" with an NA is an error; the
+/// complete-case options drop the incomplete rows.
+fn na_by_use(a: &[EvalArg], x: &[Real], y: &[Real]) -> Result<bool, R2Err> {
+    let u = match named(a, "use") {
+        Some(RVal::Character(v, _)) => v.first().cloned().flatten().map(|s| s.to_string()).unwrap_or_default(),
+        _ => "everything".to_string(),
+    };
+    let any_na = x.iter().chain(y).any(|v| v.is_none());
+    match u.as_str() {
+        "everything" => Ok(any_na),
+        "all.obs" if any_na => Err(R2Err { msg: "missing observations in cov/cor".into(), kind: ErrKind::Runtime }),
+        "all.obs" | "complete.obs" | "na.or.complete" | "pairwise.complete.obs" => Ok(false),
+        _ => Err(R2Err { msg: "invalid 'use' argument".into(), kind: ErrKind::Runtime }),
+    }
+}
+
 pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // cor(X) on a matrix with no second arg → p×p correlation matrix.
     if let RVal::Matrix(m) = first(a) {
         if matches!(nth(a, 1), RVal::Null) { return Ok(cor_matrix(&m)); }
+    }
+    if is_pearson(a) {
+        if let Some(c) = dense_pair(a) { let r = c.cor(); return Ok(if r.is_nan() { rna() } else { rnum(r) }); }
     }
     // One implementation of the centred-moment math (crate::moments) is
     // shared by cor/cov/cor-matrix/cor.test — accuracy consistency rule.
     let x = first(a).as_reals()?;
     let y = nth(a, 1).as_reals()?;
     if x.len() != y.len() { return Err(R2Err { msg: "incompatible dimensions".into(), kind: ErrKind::Runtime }); }
+    if na_by_use(a, &x, &y)? { return Ok(rna()); }
     // `method =` used to be ignored: every call was Pearson's r.
     let method = match named(a, "method") {
         Some(RVal::Character(v, _)) => v.first().cloned().flatten().map(|s| s.to_string()).unwrap_or_default(),
@@ -105,8 +143,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
             "spearman" => {
                 // Pearson on the average-tie ranks, as R's cor does
                 let (rx, ry) = (avg_ranks(&xs), avg_ranks(&ys));
-                let (_, _, _, sxx, syy, sxy) = crate::moments::centred2_dense(&rx, &ry);
-                crate::moments::pearson_from(sxx, syy, sxy)
+                crate::moments::centred2_dense(&rx, &ry).cor()
             }
             "kendall" => kendall_tau_b(&xs, &ys),
             m => return Err(R2Err {
@@ -117,20 +154,19 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Ok(if r.is_nan() { rna() } else { rnum(r) });
     }
     match crate::moments::centred2_pairwise(&x, &y) {
-        Some((_, _, _, sxx, syy, sxy)) => {
-            let r = crate::moments::pearson_from(sxx, syy, sxy);
-            if r.is_nan() { Ok(rna()) } else { Ok(rnum(r)) }
-        }
+        Some(c) => { let r = c.cor(); if r.is_nan() { Ok(rna()) } else { Ok(rnum(r)) } }
         None => Ok(rna()),
     }
 }
 
 pub fn bi_cov(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(c) = dense_pair(a) { let v = c.cov(); return Ok(if v.is_nan() { rna() } else { rnum(v) }); }
     let x = first(a).as_reals()?;
     let y = nth(a, 1).as_reals()?;
     if x.len() != y.len() { return Err(R2Err { msg: "incompatible dimensions".into(), kind: ErrKind::Runtime }); }
+    if na_by_use(a, &x, &y)? { return Ok(rna()); }
     match crate::moments::centred2_pairwise(&x, &y) {
-        Some((n, _, _, _, _, sxy)) => Ok(rnum(crate::moments::cov_from(n, sxy))),
+        Some(c) => { let v = c.cov(); if v.is_nan() { Ok(rna()) } else { Ok(rnum(v)) } }
         None => Ok(rna()),
     }
 }
@@ -156,15 +192,26 @@ pub fn bi_diff(a: &[EvalArg]) -> Result<RVal, R2Err> {
 // kernel path uses an explicit `hit_na` flag and emits None for all
 // positions after the first None, matching R semantics.
 
-pub fn bi_cumsum(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let v = first(a).as_reals()?;
-    Ok(RVal::Numeric(r2_kernel::scan(r2_kernel::ScanOp::Cumsum, &v).into(), Attrs::default()))
+/// cumsum / cumprod: a dense double vector runs straight through the L1
+/// block on its stored slice; names are kept, as R keeps them.
+fn r_cumulative(a: &[EvalArg], op: r2_kernel::ScanOp) -> Result<RVal, R2Err> {
+    let x = first(a);
+    if let RVal::Numeric(v, at) = &x {
+        let col = v.columnar();
+        if col.is_dense() {
+            let mut out = vec![0.0; col.values().len()];
+            if op == r2_kernel::ScanOp::Cumsum { r2_arrow::rsum::cumsum(col.values(), &mut out) } else { r2_arrow::rsum::cumprod(col.values(), &mut out) }
+            return Ok(RVal::Numeric(r2_types::Reals::from_dense_f64(out), Attrs { names: at.names.clone(), ..Default::default() }));
+        }
+    }
+    let names = match &x { RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => at.names.clone(), _ => None };
+    let v = x.as_reals()?;
+    Ok(RVal::Numeric(r2_kernel::scan(op, &v).into(), Attrs { names, ..Default::default() }))
 }
 
-pub fn bi_cumprod(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let v = first(a).as_reals()?;
-    Ok(RVal::Numeric(r2_kernel::scan(r2_kernel::ScanOp::Cumprod, &v).into(), Attrs::default()))
-}
+pub fn bi_cumsum(a: &[EvalArg]) -> Result<RVal, R2Err> { r_cumulative(a, r2_kernel::ScanOp::Cumsum) }
+
+pub fn bi_cumprod(a: &[EvalArg]) -> Result<RVal, R2Err> { r_cumulative(a, r2_kernel::ScanOp::Cumprod) }
 
 pub fn bi_cummax(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;

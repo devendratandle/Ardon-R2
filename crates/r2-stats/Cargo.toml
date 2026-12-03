@@ -9,3 +9,4 @@ r2-types  = { path = "../r2-types" }
 r2-kernel = { path = "../r2-kernel" }
 r2-linalg = { path = "../r2-linalg" }
 r2-memory = { path = "../r2-memory" }
+r2-arrow  = { path = "../r2-arrow" }

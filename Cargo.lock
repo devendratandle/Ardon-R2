@@ -3359,6 +3359,7 @@ dependencies = [
 name = "r2-stats"
 version = "0.1.1"
 dependencies = [
+ "r2-arrow",
  "r2-kernel",
  "r2-linalg",
  "r2-memory",

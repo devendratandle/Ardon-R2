@@ -130,8 +130,7 @@ fn split_by_group(values: &[f64], group: &RVal) -> Result<(String, Vec<f64>, Str
 /// agree numerically by construction.
 fn pearson_r(x: &[f64], y: &[f64]) -> f64 {
     if x.len().min(y.len()) < 2 { return f64::NAN; }
-    let (_, _, _, sxx, syy, sxy) = crate::moments::centred2_dense(x, y);
-    crate::moments::pearson_from(sxx, syy, sxy)
+    crate::moments::centred2_dense(x, y).cor()
 }
 
 /// The two-sample t-test: Welch's by default, the pooled-variance
@@ -607,10 +606,10 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // either side is NA. Filtering each vector on its own and zipping the
     // survivors — the previous code — shifted every pair after the first
     // NA and correlated x[i] with y[i+1].
-    let (n, _, _, sxx, syy, sxy) = crate::moments::centred2_pairwise(&x, &y)
-        .filter(|m| m.0 >= 3)
+    let c = crate::moments::centred2_pairwise(&x, &y)
+        .filter(|m| m.n >= 3)
         .ok_or_else(|| runtime_err("not enough finite observations".into()))?;
-    let r = crate::moments::pearson_from(sxx, syy, sxy);
+    let (n, r) = (c.n, c.cor());
     let r = if r.is_nan() { 0.0 } else { r };
     let df = (n - 2) as f64;
     let t_stat = if (1.0 - r * r).abs() > 1e-15 { r * (df / (1.0 - r * r)).sqrt() } else { f64::INFINITY };

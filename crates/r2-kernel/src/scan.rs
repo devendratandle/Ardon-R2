@@ -57,12 +57,28 @@ fn scan_combine(op: ScanOp, acc: f64, v: f64) -> f64 {
     }
 }
 
+
+/// R's cumsum / cumprod (cum.c): the run in extended precision through the
+/// L1 block (`r2_arrow::rsum`), each prefix rounded once; NA ends the run.
+/// Sequential on purpose: R's order fixes the rounding, and the block is
+/// already faster than R's x87 loop. `None` for cummax / cummin.
+fn r_cum(op: ScanOp, data: &[Option<f64>]) -> Option<Vec<Option<f64>>> {
+    if !matches!(op, ScanOp::Cumsum | ScanOp::Cumprod) { return None; }
+    let k = data.iter().position(|v| v.is_none()).unwrap_or(data.len());
+    let xs: Vec<f64> = data[..k].iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    let mut out = vec![0.0; k];
+    if op == ScanOp::Cumsum { r2_arrow::rsum::cumsum(&xs, &mut out); } else { r2_arrow::rsum::cumprod(&xs, &mut out); }
+    let mut r: Vec<Option<f64>> = out.into_iter().map(Some).collect();
+    r.resize(data.len(), None);
+    Some(r)
+}
 pub trait ScanBackend: Send + Sync {
     fn scan(&self, op: ScanOp, data: &[Option<f64>]) -> Vec<Option<f64>>;
 }
 
 impl ScanBackend for SerialBackend {
     fn scan(&self, op: ScanOp, data: &[Option<f64>]) -> Vec<Option<f64>> {
+        if let Some(r) = r_cum(op, data) { return r; }
         let mut out = Vec::with_capacity(data.len());
         let mut acc = scan_identity(op);
         let mut hit_na = false;
@@ -82,6 +98,7 @@ impl ScanBackend for SerialBackend {
 
 impl ScanBackend for RayonBackend {
     fn scan(&self, op: ScanOp, data: &[Option<f64>]) -> Vec<Option<f64>> {
+        if let Some(r) = r_cum(op, data) { return r; }
         // Two-pass parallel scan:
         //   Pass 1: split into chunks, reduce each chunk in parallel.
         //   Sequential merge: prefix-combine chunk totals.

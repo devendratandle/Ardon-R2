@@ -207,92 +207,82 @@ pub(crate) fn bi_ts(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 pub(crate) fn bi_set_seed(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::rng::bi_set_seed(a) }
 
 // ── rowSums(), colSums(), rowMeans(), colMeans() ─────────────────────
+//
+// R's do_colsum: the sums held in long double (here the L1 block,
+// r2_arrow::rsum), means divided before rounding, NA propagating unless
+// na.rm = TRUE (which drops NA and NaN), names from the dimnames.
 
-pub(crate) fn bi_rowSums(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let mut sums = vec![0.0f64; nrow];
-            for (_, col) in &df.columns {
-                if let Ok(vals) = e.as_reals(col) {
-                    for (i, v) in vals.iter().enumerate() { if let Some(n) = v { sums[i] += n; } }
-                }
-            }
-            Ok(rnums(&sums))
-        }
+/// The columns of a numeric matrix or data frame, NA as None, with the
+/// row and column names R would put on the result.
+#[allow(clippy::type_complexity)]
+fn numeric_columns(e: &mut Engine, v: &RVal) -> Result<(usize, Vec<Vec<Option<f64>>>, Option<Vec<Arc<str>>>, Option<Vec<Arc<str>>>), R2Err> {
+    match v {
         RVal::Matrix(m) => {
-            let sums: Vec<f64> = (0..m.nrow).map(|r| (0..m.ncol).map(|c| m.get(r, c)).sum()).collect();
-            Ok(rnums(&sums))
+            let cols = (0..m.ncol).map(|j| m.data[j * m.nrow..(j + 1) * m.nrow].iter()
+                .map(|&x| if x.is_nan() { None } else { Some(x) }).collect()).collect();
+            Ok((m.nrow, cols, m.row_names.clone(), m.col_names.clone()))
         }
-        _ => err!(Runtime, "rowSums needs data.frame or matrix"),
-    }
-}
-
-pub(crate) fn bi_colSums(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
         RVal::DataFrame(df) => {
-            let mut results = Vec::new();
-            for (_name, col) in &df.columns {
-                if let Ok(vals) = e.as_reals(col) {
-                    let s: f64 = vals.iter().filter_map(|x| *x).sum();
-                    results.push(s);
-                }
-            }
-            let mut attrs = Attrs::default();
-            attrs.names = Some(df.columns.iter().filter_map(|(n, col)| {
-                if e.as_reals(col).is_ok() { Some(n.clone()) } else { None }
-            }).collect());
-            Ok(RVal::Numeric(results.iter().map(|x| Some(*x)).collect(), attrs))
-        }
-        RVal::Matrix(m) => {
-            let sums: Vec<f64> = (0..m.ncol).map(|c| (0..m.nrow).map(|r| m.get(r, c)).sum()).collect();
-            Ok(rnums(&sums))
-        }
-        _ => err!(Runtime, "colSums needs data.frame or matrix"),
-    }
-}
-
-pub(crate) fn bi_rowMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let ncol_num = df.columns.iter().filter(|(_, col)| e.as_reals(col).is_ok()).count();
-            let mut sums = vec![0.0f64; nrow];
+            let mut cols = Vec::with_capacity(df.ncol());
             for (_, col) in &df.columns {
-                if let Ok(vals) = e.as_reals(col) {
-                    for (i, v) in vals.iter().enumerate() { if let Some(n) = v { sums[i] += n; } }
+                if !matches!(col, RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..)) {
+                    return err!(Runtime, "'x' must be numeric");
                 }
+                cols.push(e.as_reals(col)?);
             }
-            Ok(rnums(&sums.iter().map(|s| s / ncol_num as f64).collect::<Vec<_>>()))
+            let n = df.nrow();
+            let rn = df.row_names.clone().unwrap_or_else(|| (1..=n).map(|i| Arc::from(i.to_string().as_str())).collect());
+            Ok((n, cols, Some(rn), Some(df.columns.iter().map(|(k, _)| k.clone()).collect())))
         }
-        _ => err!(Runtime, "rowMeans needs data.frame or matrix"),
+        _ => err!(Runtime, "'x' must be an array of at least two dimensions"),
     }
 }
 
-pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow() as f64;
-            let mut results = Vec::new();
-            for (_, col) in &df.columns {
-                if let Ok(vals) = e.as_reals(col) {
-                    let s: f64 = vals.iter().filter_map(|x| *x).sum();
-                    results.push(s / nrow);
-                }
-            }
-            Ok(rnums(&results))
-        }
-        RVal::Matrix(m) => {
-            let nrow = m.nrow;
-            let results: Vec<f64> = (0..m.ncol).map(|j| {
-                let s: f64 = (0..nrow).map(|i| m.data[j * nrow + i]).sum();
-                s / nrow as f64
-            }).collect();
-            Ok(rnums(&results))
-        }
-        _ => err!(Runtime, "colMeans needs data.frame or matrix"),
-    }
+fn na_rm_arg(a: &[EvalArg]) -> bool {
+    gn(a, "na.rm").and_then(|v| v.scalar_f64().ok().flatten()).is_some_and(|x| x != 0.0)
 }
+
+/// R's sum (mean = true: the mean) of one run of values.
+fn r_total(vals: impl Iterator<Item = Option<f64>>, na_rm: bool, mean: bool) -> Option<f64> {
+    // data-frame rows and columns (matrices take r2_arrow::rsum::{col,row}_sums)
+    let mut acc = r2_arrow::rsum::Acc::default();
+    let mut count = 0usize;
+    for v in vals {
+        match v {
+            Some(x) => { acc.add(x); count += 1; }
+            None if na_rm => {}
+            None => return None,
+        }
+    }
+    Some(if mean { acc.div(count as f64) } else { acc.value() })
+}
+
+fn named_reals(v: Vec<Option<f64>>, names: Option<Vec<Arc<str>>>) -> RVal {
+    RVal::Numeric(v.into(), Attrs { names, ..Default::default() })
+}
+
+fn col_reduce(e: &mut Engine, a: &[EvalArg], mean: bool) -> Result<RVal, R2Err> {
+    if let Some(RVal::Matrix(m)) = a.first().map(|x| &x.value) {
+        return Ok(named_reals(r2_arrow::rsum::col_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean), m.col_names.clone()));
+    }
+    let (_, cols, _, cn) = numeric_columns(e, &gv(a, 0))?;
+    let na_rm = na_rm_arg(a);
+    Ok(named_reals(cols.iter().map(|c| r_total(c.iter().copied(), na_rm, mean)).collect(), cn))
+}
+
+fn row_reduce(e: &mut Engine, a: &[EvalArg], mean: bool) -> Result<RVal, R2Err> {
+    if let Some(RVal::Matrix(m)) = a.first().map(|x| &x.value) {
+        return Ok(named_reals(r2_arrow::rsum::row_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean), m.row_names.clone()));
+    }
+    let (n, cols, rn, _) = numeric_columns(e, &gv(a, 0))?;
+    let na_rm = na_rm_arg(a);
+    Ok(named_reals((0..n).map(|i| r_total(cols.iter().map(|c| c[i]), na_rm, mean)).collect(), rn))
+}
+
+pub(crate) fn bi_rowSums(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { row_reduce(e, a, false) }
+pub(crate) fn bi_colSums(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { col_reduce(e, a, false) }
+pub(crate) fn bi_rowMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { row_reduce(e, a, true) }
+pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { col_reduce(e, a, true) }
 
 // ── confusion.matrix() — classification evaluation ───────────────────
 

@@ -46,6 +46,19 @@ fn par_acc(data: &[Option<f64>]) -> Option<r2_arrow::rsum::Acc> {
         .try_reduce(Acc::default, |mut a, b| { a.merge(b); Some(a) })
 }
 
+/// prod / var / sd as R computes them (r2_arrow::rsum: extended-range
+/// product, R's cov.c variance); NA if any value is NA, var of fewer than
+/// two values is NA.
+fn r_moment(op: ReduceOp, data: &[Option<f64>]) -> Option<f64> {
+    let d = dense(data)?;
+    match op {
+        ReduceOp::Prod => Some(r2_arrow::rsum::prod(&d)),
+        _ if d.len() < 2 => None,
+        ReduceOp::Var => Some(r2_arrow::rsum::var(&d)),
+        _ => Some(r2_arrow::rsum::var(&d).sqrt()),
+    }
+}
+
 // ── Serial backend ───────────────────────────────────────────────────
 
 pub struct SerialBackend;
@@ -76,21 +89,7 @@ impl ReduceBackend for SerialBackend {
                 }
                 Some(m)
             }
-            ReduceOp::Prod => data.iter().try_fold(1.0_f64, |acc, x| x.map(|v| acc * v)),
-            ReduceOp::Var | ReduceOp::Sd => {
-                if n < 2 { return None; }
-                // Two-pass: mean, then sum of squared deviations.
-                let mut sum = 0.0; let mut count = 0usize;
-                for x in data {
-                    match x { Some(v) => { sum += v; count += 1; } None => return None }
-                }
-                let mean = sum / count as f64;
-                let ss: f64 = data.iter().map(|x| {
-                    let v = x.unwrap(); let d = v - mean; d * d
-                }).sum();
-                let var = ss / (count - 1) as f64;
-                Some(if matches!(op, ReduceOp::Sd) { var.sqrt() } else { var })
-            }
+            ReduceOp::Prod | ReduceOp::Var | ReduceOp::Sd => r_moment(op, data),
             ReduceOp::Median => {
                 if n == 0 { return None; }
                 // Reject if any NA — matches R's default na.rm=FALSE.
@@ -159,22 +158,7 @@ impl ReduceBackend for RayonBackend {
                     .reduce(|| f64::NEG_INFINITY, f64::max);
                 if r.is_nan() { None } else { Some(r) }
             }
-            ReduceOp::Prod => {
-                let r: f64 = data.par_iter().map(|x| x.unwrap_or(f64::NAN)).product();
-                if r.is_nan() { None } else { Some(r) }
-            }
-            ReduceOp::Var | ReduceOp::Sd => {
-                if n < 2 { return None; }
-                // Single-pass any-NA detection using NaN propagation, then
-                // a parallel mean and a parallel sum of squared deviations.
-                let s: f64 = data.par_iter().map(|x| x.unwrap_or(f64::NAN)).sum();
-                if s.is_nan() { return None; }
-                let mean = s / n as f64;
-                let ss: f64 = data.par_iter()
-                    .map(|x| { let v = x.unwrap(); let d = v - mean; d * d }).sum();
-                let var = ss / (n - 1) as f64;
-                Some(if matches!(op, ReduceOp::Sd) { var.sqrt() } else { var })
-            }
+            ReduceOp::Prod | ReduceOp::Var | ReduceOp::Sd => r_moment(op, data),
             ReduceOp::Median => {
                 if n == 0 { return None; }
                 // Strip NAs (defaults match serial path); par_sort the rest.

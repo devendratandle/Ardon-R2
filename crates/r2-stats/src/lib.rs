@@ -222,7 +222,7 @@ reduce_builtin!(bi_max,  max,  max,  true);
 /// these is a follow-up; their cost is dominated by the algorithm, not
 /// the boxed-form conversion.)
 macro_rules! reduce_builtin_legacy {
-    ($name:ident, $stats_fn:path, $variadic:expr) => {
+    ($name:ident, $stats_fn:path, $variadic:expr, $dense:expr) => {
         pub fn $name(args: &[EvalArg]) -> Result<RVal, R2Err> {
             let na_rm = na_rm_flag(args);
             let data_args: Vec<&EvalArg> =
@@ -230,6 +230,12 @@ macro_rules! reduce_builtin_legacy {
             if data_args.len() <= 1 {
                 if let Some(arg) = data_args.first() {
                     if let RVal::Numeric(v, _) = &arg.value {
+                        // No NA: the L1 block on the stored slice, no boxing.
+                        let dense: Option<fn(&[f64]) -> Option<f64>> = $dense;
+                        if let Some(f) = dense {
+                            let col = v.columnar();
+                            if col.is_dense() { return Ok(RVal::Numeric(vec![f(col.values())].into(), Attrs::default())); }
+                        }
                         if na_rm {
                             let opts: Vec<Real> =
                                 v.as_vec().iter().copied().filter(|x| x.is_some()).collect();
@@ -252,10 +258,10 @@ macro_rules! reduce_builtin_legacy {
     };
 }
 
-reduce_builtin_legacy!(bi_prod,   prod,   true);
-reduce_builtin_legacy!(bi_var,    var,    false);
-reduce_builtin_legacy!(bi_sd,     sd,     false);
-reduce_builtin_legacy!(bi_median, median, false);
+reduce_builtin_legacy!(bi_prod,   prod,   true,  Some(|x| Some(r2_arrow::rsum::prod(x))));
+reduce_builtin_legacy!(bi_var,    var,    false, Some(|x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x))));
+reduce_builtin_legacy!(bi_sd,     sd,     false, Some(|x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x).sqrt())));
+reduce_builtin_legacy!(bi_median, median, false, None);
 
 /// Returns the list of (name, function-pointer) pairs this crate exports.
 /// r2-engine's startup calls this and adds each entry to its registry.

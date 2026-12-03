@@ -11,6 +11,33 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: R's accumulations, to the bit and faster than R — 2026-12-03
+
+- **One block for every accumulation** (`r2_arrow::rsum`, layer 1): `sum`,
+  `mean`, `prod`, `cumsum`, `cumprod`, `var`, `sd`, `cov`, `cor` (Pearson and
+  Spearman, also inside `cor.test` and `cor(X)`), `colSums`, `rowSums`,
+  `colMeans`, `rowMeans`. R holds these sums in 80-bit long double; R2 holds
+  them in double-double (more bits), using R's own formulas (cov.c: products
+  rounded to double, sums divided by n - 1 before rounding; cor = cov /
+  (sd sd) clamped). Results equal R's last bit (checked as 17-digit strings in
+  `tests/differential/cases/accumulate.R`). Where R's x87 run itself drifts
+  (a cumulative sum of a million 0.1s: R is ~60 ulp off), R2 gives the
+  correctly rounded value.
+- **Faster than R** (1e7 values, this laptop, R 4.5.3): sum 9 vs 13 ms, mean
+  15 vs 26, cumsum 31 vs 74, var 29 vs 48, cor 45 vs 109; prod (1e6) 0.8 vs
+  1.4. AVX double-double lanes with a scalar fallback that gives the same
+  bits; `prod` keeps long double's range with a separate exponent.
+- **Fixed:** `cov`/`cor` dropped NA pairs silently; R's default
+  `use = "everything"` gives NA, and `use =` now works (`all.obs`,
+  `complete.obs`, `na.or.complete`, `pairwise.complete.obs`).
+  `colSums`/`rowSums`/`colMeans`/`rowMeans` skipped NA whatever `na.rm` said;
+  now NA propagates unless `na.rm = TRUE`, `rowMeans` works on matrices,
+  results carry R's names, non-numeric data frames error as R.
+  `cumsum`/`cumprod` keep names. `prod(c(1e300, 1e300, 1e-300))` was Inf.
+- Known, separate: passing a large matrix to any function copies it (R2 has
+  no copy-on-write for matrices; reading a 1e7 matrix variable costs ~35 ms),
+  which is most of what `colSums`/`rowSums` cost on big matrices.
+
 ### Building block: L-BFGS-B — box-constrained optim — 2026-12-03
 
 - **New: `optim(method = "L-BFGS-B", lower =, upper =)`**, ported routine by
