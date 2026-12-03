@@ -11,6 +11,19 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 Everything since v0.4.0. (The code carried the number 0.4.2 for a while during
 development; that number was never released.)
 
+### Building block: L-BFGS-B — box-constrained optim — 2026-12-03
+
+- **New: `optim(method = "L-BFGS-B", lower =, upper =)`**, ported routine by
+  routine from R's `lbfgsb.c` into `r2-numerics` (generalised Cauchy point,
+  subspace minimisation, limited-memory BFGS, Moré–Thuente line search, R's
+  relative-tolerance `dpofa`). `lmm`, `factr`, `pgtol`, `parscale`, `maxit`;
+  R's bound-aware finite differences; `$message` as R
+  (`CONVERGENCE: REL_REDUCTION_OF_F <= FACTR*EPSMCH`, `NEW_X` at `maxit`).
+  Bounds given with another method warn and switch to L-BFGS-B, as in R.
+  On R's 25-parameter `?optim` example and eight other fits, `par`, `value`,
+  counts, convergence and message all equal R's.
+- Checked against R 4.5.3 in `tests/differential/cases/optim_lbfgsb.R`.
+
 ### Building block: optim (Nelder–Mead, BFGS, Hessian); last-bit parity — 2026-12-03
 
 - **New: `optim()` and `optimHess()`**, ported line for line from R's
@@ -20,8 +33,8 @@ development; that number was never released.)
   `control$type`). R's `control` (`fnscale`, `parscale`, `ndeps`, `maxit`,
   `abstol`, `reltol`, `alpha`, `beta`, `gamma`), `hessian = TRUE`, `...`,
   names from `par`, R's messages. On R's own `?optim` examples `par`, `value`
-  AND the function/gradient counts equal R's. L-BFGS-B (bounds) and SANN
-  are the next stage; asking for them, or for bounds, says so.
+  AND the function/gradient counts equal R's. SANN
+  is the next stage; asking for it says so.
 - **Fixed: `sum()` and `mean()` differed from R in the last bit.** R sums in
   long double; R2 summed in double. Both now accumulate in double-double (a
   new L1 block, `r2_arrow::rsum`) and round once, and `mean` is R's two-pass

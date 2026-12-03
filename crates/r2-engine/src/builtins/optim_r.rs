@@ -1,7 +1,7 @@
 //! `optim` and `optimHess` on the layer-4 block (r2-numerics::optim), with
 //! R's signature, control list, checks, messages and result shape.
-//! Methods: "Nelder-Mead" (default), "BFGS", "CG", and "Brent" (R's 1-D path,
-//! which is `optimize` on Brent's fmin). "L-BFGS-B" and "SANN" are
+//! Methods: "Nelder-Mead" (default), "BFGS", "CG", "L-BFGS-B" (bounds) and
+//! "Brent" (R's 1-D path, `optimize` on Brent's fmin). "SANN" is
 //! the next stage of the block.
 
 use super::args::match_args;
@@ -50,10 +50,13 @@ impl Problem for RProblem<'_> {
 fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()) }
 
 /// `control = list(...)` onto R's defaults; unknown names warn, as in R.
-fn read_control(e: &mut Engine, ctl: Option<&RVal>, n: usize, method: Method) -> Result<Control, R2Err> {
+/// Also returns `warn.1d.NelderMead`.
+fn read_control(e: &mut Engine, ctl: Option<&RVal>, n: usize, method: Method) -> Result<(Control, bool), R2Err> {
     let mut c = Control::new(n, method);
-    let Some(RVal::List(items, _)) = ctl else { return Ok(c) };
+    let mut warn1d = true;
+    let Some(RVal::List(items, _)) = ctl else { return Ok((c, warn1d)) };
     let mut unknown = Vec::new();
+    let mut tol_named = false;
     for (k, v) in items {
         let Some(k) = k.as_deref() else { continue };
         let one = || -> Result<f64, R2Err> { v.scalar_f64()?.ok_or_else(|| rt(format!("control${k} is NA"))) };
@@ -67,18 +70,25 @@ fn read_control(e: &mut Engine, ctl: Option<&RVal>, n: usize, method: Method) ->
             "parscale" => c.parscale = vec_n("parscale")?,
             "ndeps" => c.ndeps = vec_n("ndeps")?,
             "maxit" => c.maxit = one()?.max(0.0) as usize,
-            "abstol" => c.abstol = one()?,
-            "reltol" => c.reltol = one()?,
+            "abstol" => { c.abstol = one()?; tol_named = true; }
+            "reltol" => { c.reltol = one()?; tol_named = true; }
             "alpha" => c.alpha = one()?,
             "beta" => c.beta = one()?,
             "gamma" => c.gamma = one()?,
             "type" => c.cg_type = one()? as i32,
-            "trace" | "REPORT" | "lmm" | "factr" | "pgtol" | "temp" | "tmax" | "warn.1d.NelderMead" => {}
+            "lmm" => c.lmm = one()?.max(0.0) as usize,
+            "factr" => c.factr = one()?,
+            "pgtol" => c.pgtol = one()?,
+            "warn.1d.NelderMead" => warn1d = one()? != 0.0,
+            "trace" | "REPORT" | "temp" | "tmax" => {}
             other => unknown.push(other.to_string()),
         }
     }
     if !unknown.is_empty() { e.warnings.push(format!("Warning: unknown names in control: {}", unknown.join(", "))); }
-    Ok(c)
+    if method == Method::Lbfgsb && tol_named {
+        e.warnings.push("Warning: method L-BFGS-B uses 'factr' (and 'pgtol') instead of 'reltol' and 'abstol'".into());
+    }
+    Ok((c, warn1d))
 }
 
 fn method_of(m: &super::args::Matched) -> Result<String, R2Err> {
@@ -114,31 +124,41 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
         Some(v) => v.scalar_f64()?.is_some_and(|x| x != 0.0),
         None => false,
     };
-    let method = match method_name.as_str() {
+    let mut method = match method_name.as_str() {
         "Nelder-Mead" => Some(Method::NelderMead),
         "BFGS" => Some(Method::Bfgs),
         "CG" => Some(Method::Cg),
+        "L-BFGS-B" => Some(Method::Lbfgsb),
         "Brent" => None,
-        "L-BFGS-B" | "SANN" => return Err(rt(format!("optim: method \"{method_name}\" is not available yet in R2 (Nelder-Mead, BFGS, CG and Brent are)"))),
+        "SANN" => return Err(rt("optim: method \"SANN\" is not available yet in R2 (Nelder-Mead, BFGS, CG, L-BFGS-B and Brent are)")),
         other => return Err(rt(format!("'arg' should be one of \"Nelder-Mead\", \"BFGS\", \"CG\", \"L-BFGS-B\", \"SANN\", \"Brent\" (got \"{other}\")"))),
     };
-    let ctl = read_control(e, m.get("control"), n, method.unwrap_or(Method::Bfgs))?;
-    let bound = |k: &str| -> Result<Vec<f64>, R2Err> { m.get(k).map(reals).transpose().map(|v| v.unwrap_or_default()) };
-    let (lower, upper) = (bound("lower")?, bound("upper")?);
+    // lower/upper recycled to length(par), as.double(rep_len(...)).
+    let bound = |k: &str, dflt: f64| -> Result<Vec<f64>, R2Err> {
+        let v = match m.get(k) { Some(x) => reals(x)?, None => vec![dflt] };
+        if v.is_empty() { return Ok(vec![f64::NAN; n]); }
+        Ok((0..n).map(|i| v[i % v.len()]).collect())
+    };
+    let (lower, upper) = (bound("lower", f64::NEG_INFINITY)?, bound("upper", f64::INFINITY)?);
+    // R: bounds with another method warn and switch to L-BFGS-B.
+    if lower.iter().any(|&b| b > f64::NEG_INFINITY) || upper.iter().any(|&b| b < f64::INFINITY) {
+        if matches!(method, Some(Method::NelderMead | Method::Bfgs | Method::Cg)) {
+            e.warnings.push("Warning: bounds can only be used with method L-BFGS-B (or Brent)".into());
+            method = Some(Method::Lbfgsb);
+        }
+    }
+    let (mut ctl, warn1d) = read_control(e, m.get("control"), n, method.unwrap_or(Method::Bfgs))?;
+    ctl.lower = lower.clone();
+    ctl.upper = upper.clone();
     let dots = m.dots.clone();
-    if method == Some(Method::NelderMead) && n == 1 {
+    if method == Some(Method::NelderMead) && n == 1 && warn1d {
         e.warnings.push("Warning: one-dimensional optimization by Nelder-Mead is unreliable:\nuse \"Brent\" or optimize() directly".into());
     }
-    // R switches such a call to L-BFGS-B; until that stage of the block
-    // lands, say so rather than silently ignore the bounds.
-    if lower.iter().chain(&upper).any(|b| b.is_finite()) && method.is_some() {
-        return Err(rt("bounds need method \"L-BFGS-B\", which is not available yet in R2 (use \"Brent\" for one parameter)"));
-    }
     let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env };
-    let (par_out, value, counts, conv) = match method {
+    let (par_out, value, counts, conv, message) = match method {
         Some(meth) => {
             let r = r2_numerics::optim::optim(&mut prob, &par, meth, &ctl)?;
-            (r.par, r.value, [Some(r.fncount as i32), r.grcount.map(|g| g as i32)], r.fail)
+            (r.par, r.value, [Some(r.fncount as i32), r.grcount.map(|g| g as i32)], r.fail, r.message)
         }
         None => {
             // R: optimize(function(par) fn(par, ...)/fnscale, lower, upper, tol = reltol)
@@ -148,7 +168,7 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
             let fs = ctl.fnscale;
             let x = r2_numerics::fmin(|x| prob.value(&[x]).map(|v| v / fs), lo, hi, ctl.reltol)?;
             let v = prob.value(&[x])?;
-            (vec![x], v / fs * fs, [None, None], 0)
+            (vec![x], v / fs * fs, [None, None], 0, None)
         }
     };
     let counts_names = Some(vec![Arc::from("function"), Arc::from("gradient")]);
@@ -157,7 +177,7 @@ pub(crate) fn bi_optim(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
         (Some(Arc::from("value")), rnum(value)),
         (Some(Arc::from("counts")), RVal::Integer(counts.to_vec().into(), Attrs { names: counts_names, ..Default::default() })),
         (Some(Arc::from("convergence")), RVal::Integer(vec![Some(conv)].into(), Attrs::default())),
-        (Some(Arc::from("message")), RVal::Null),
+        (Some(Arc::from("message")), match message { Some(s) => RVal::Character(vec![Some(Arc::from(s.as_str()))], Attrs::default()), None => RVal::Null }),
     ];
     if hessian {
         let h = r2_numerics::optim::optimhess(&mut prob, &par_out, &ctl)?;
@@ -175,7 +195,7 @@ pub(crate) fn bi_optim_hess(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
     let n = par.len();
     let f = m.get("fn").cloned().ok_or_else(|| rt("argument \"fn\" is missing, with no default"))?;
     let gr = m.get("gr").filter(|g| !matches!(g, RVal::Null)).cloned();
-    let ctl = read_control(e, m.get("control"), n, Method::Bfgs)?;
+    let (ctl, _) = read_control(e, m.get("control"), n, Method::Bfgs)?;
     let dots = m.dots.clone();
     let mut prob = RProblem { e, f, gr, dots, names: names.clone(), env };
     let h = r2_numerics::optim::optimhess(&mut prob, &par, &ctl)?;

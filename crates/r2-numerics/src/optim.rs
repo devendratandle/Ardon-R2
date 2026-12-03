@@ -31,6 +31,12 @@ pub struct Control {
     pub gamma: f64,
     /// CG update: 1 Fletcher-Reeves, 2 Polak-Ribiere, 3 Beale-Sorenson.
     pub cg_type: i32,
+    /// L-BFGS-B: memory, factr, pgtol, and the bounds (unscaled; +-Inf free).
+    pub lmm: usize,
+    pub factr: f64,
+    pub pgtol: f64,
+    pub lower: Vec<f64>,
+    pub upper: Vec<f64>,
 }
 
 impl Control {
@@ -47,12 +53,17 @@ impl Control {
             beta: 0.5,
             gamma: 2.0,
             cg_type: 1,
+            lmm: 5,
+            factr: 1e7,
+            pgtol: 0.0,
+            lower: vec![f64::NEG_INFINITY; n],
+            upper: vec![f64::INFINITY; n],
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Method { NelderMead, Bfgs, Cg }
+pub enum Method { NelderMead, Bfgs, Cg, Lbfgsb }
 
 /// What `optim` returns: `par`, `value`, `counts` and `convergence`.
 #[derive(Debug, Clone)]
@@ -64,6 +75,8 @@ pub struct Optimum {
     pub grcount: Option<usize>,
     /// 0 converged, 1 maxit reached, 10 Nelder–Mead degenerate.
     pub fail: i32,
+    /// L-BFGS-B's message (R's `$message`); `None` is R's NULL.
+    pub message: Option<String>,
 }
 
 /// R's `fminfn` / `fmingr`: the problem seen at scaled parameters
@@ -71,6 +84,8 @@ pub struct Optimum {
 struct Scaled<'a, P: Problem> {
     p: &'a mut P,
     ctl: &'a Control,
+    /// R's OS->usebounds: only L-BFGS-B cuts difference steps at bounds.
+    usebounds: bool,
 }
 
 impl<P: Problem> Scaled<'_, P> {
@@ -90,14 +105,22 @@ impl<P: Problem> Scaled<'_, P> {
             for i in 0..n { df[i] = g[i] * self.ctl.parscale[i] / self.ctl.fnscale; }
             return Ok(());
         }
-        // Central differences, step ndeps on the scaled parameter.
+        // Central differences, step ndeps on the scaled parameter; under
+        // L-BFGS-B a step is cut back to the (scaled) bound, as R does.
         for i in 0..n {
-            let eps = self.ctl.ndeps[i];
-            x[i] = (q[i] + eps) * self.ctl.parscale[i];
+            let (mut eps, mut epsused) = (self.ctl.ndeps[i], self.ctl.ndeps[i]);
+            let mut hi = q[i] + eps;
+            let mut lo = q[i] - eps;
+            if self.usebounds {
+                let (lb, ub) = (self.ctl.lower[i] / self.ctl.parscale[i], self.ctl.upper[i] / self.ctl.parscale[i]);
+                if hi > ub { hi = ub; epsused = hi - q[i]; }
+                if lo < lb { lo = lb; eps = q[i] - lo; }
+            }
+            x[i] = hi * self.ctl.parscale[i];
             let val1 = self.p.value(&x)? / self.ctl.fnscale;
-            x[i] = (q[i] - eps) * self.ctl.parscale[i];
+            x[i] = lo * self.ctl.parscale[i];
             let val2 = self.p.value(&x)? / self.ctl.fnscale;
-            df[i] = (val1 - val2) / (2.0 * eps);
+            df[i] = (val1 - val2) / (epsused + eps);
             if !df[i].is_finite() { return Err(self.p.error(format!("non-finite finite-difference value [{}]", i + 1))); }
             x[i] = q[i] * self.ctl.parscale[i];
         }
@@ -436,8 +459,28 @@ fn cgmin<P: Problem>(s: &mut Scaled<P>, bvec: &mut [f64], ctl: &Control) -> Resu
 /// `optim(par, fn, gr, method, control)` on the block.
 pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) -> Result<Optimum, P::Error> {
     let mut q: Vec<f64> = par.iter().zip(&ctl.parscale).map(|(a, s)| a / s).collect();
-    let mut s = Scaled { p, ctl };
+    if method == Method::Lbfgsb {
+        // R: bounds scaled by parscale; nbd 0 free, 1 lower, 2 both, 3 upper.
+        let n = q.len();
+        let lower: Vec<f64> = (0..n).map(|i| ctl.lower[i] / ctl.parscale[i]).collect();
+        let upper: Vec<f64> = (0..n).map(|i| ctl.upper[i] / ctl.parscale[i]).collect();
+        let nbd: Vec<i32> = (0..n).map(|i| match (lower[i].is_finite(), upper[i].is_finite()) {
+            (false, false) => 0, (true, false) => 1, (true, true) => 2, (false, true) => 3,
+        }).collect();
+        let mut s = Scaled { p, ctl, usebounds: true };
+        let r = crate::lbfgsb::lbfgsb(&q, &lower, &upper, &nbd, ctl.lmm, ctl.factr, ctl.pgtol, ctl.maxit, &mut |x: &[f64]| {
+            let f = s.f(x)?;
+            if !f.is_finite() { return Err(s.p.error("L-BFGS-B needs finite values of 'fn'".into())); }
+            let mut g = vec![0.0; x.len()];
+            s.gr(x, &mut g)?;
+            Ok((f, g))
+        })?;
+        let par = r.x.iter().zip(&ctl.parscale).map(|(a, s)| a * s).collect();
+        return Ok(Optimum { par, value: r.f * ctl.fnscale, fncount: r.nfgv, grcount: Some(r.nfgv), fail: r.fail, message: Some(r.message) });
+    }
+    let mut s = Scaled { p, ctl, usebounds: false };
     let (qmin, val, fail, fncount, grcount) = match method {
+        Method::Lbfgsb => unreachable!("handled above"),
         Method::NelderMead => {
             let (x, f, fail, fc) = nmmin(&mut s, &mut q, ctl)?;
             (x, f, fail, fc, None)
@@ -452,7 +495,7 @@ pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) 
         }
     };
     let par = qmin.iter().zip(&ctl.parscale).map(|(a, s)| a * s).collect();
-    Ok(Optimum { par, value: val * ctl.fnscale, fncount, grcount, fail })
+    Ok(Optimum { par, value: val * ctl.fnscale, fncount, grcount, fail, message: None })
 }
 
 /// `optimHess(par, fn, gr, control)`: central differences of the gradient
@@ -460,7 +503,7 @@ pub fn optim<P: Problem>(p: &mut P, par: &[f64], method: Method, ctl: &Control) 
 pub fn optimhess<P: Problem>(p: &mut P, par: &[f64], ctl: &Control) -> Result<Vec<f64>, P::Error> {
     let n = par.len();
     let mut q: Vec<f64> = par.iter().zip(&ctl.parscale).map(|(a, s)| a / s).collect();
-    let mut s = Scaled { p, ctl };
+    let mut s = Scaled { p, ctl, usebounds: false };
     let mut ans = vec![0.0; n * n];
     let (mut df1, mut df2) = (vec![0.0; n], vec![0.0; n]);
     for i in 0..n {

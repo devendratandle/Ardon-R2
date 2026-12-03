@@ -8,6 +8,7 @@
 //! own error.
 
 pub mod brent;
+pub mod lbfgsb;
 pub mod optim;
 pub mod quadpack;
 
