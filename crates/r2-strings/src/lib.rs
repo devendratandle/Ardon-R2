@@ -523,6 +523,55 @@ fn c_exp(v: f64, prec: usize, upper: bool) -> String {
 /// digits (6 by default, 0 meaning 1), `%e` style when the exponent is
 /// below -4 or at least the precision, `%f` style otherwise, trailing
 /// zeros removed unless `#`.
+/// C's `%a` body for a non-negative finite value: `0x1.<hex>p<exp>`, the
+/// shortest exact form without a precision (trailing zeros dropped), else
+/// rounded half to even to `prec` hex digits; subnormals as `0x0.<hex>p-1022`.
+fn c_hex(v: f64, prec: Option<usize>, alt: bool, upper: bool) -> String {
+    let bits = v.to_bits();
+    let (bexp, mut frac) = (((bits >> 52) & 0x7ff) as i64, bits & ((1u64 << 52) - 1));
+    let (mut lead, mut exp) = if bexp == 0 { (0u64, 0) } else { (1u64, bexp - 1023) };
+    // subnormal: normalised, as R on Windows prints it (0x1p-1074)
+    if bexp == 0 && frac != 0 {
+        exp = -1022;
+        while frac & (1u64 << 52) == 0 { frac <<= 1; exp -= 1; }
+        frac &= (1u64 << 52) - 1;
+        lead = 1;
+    }
+    let digits = match prec {
+        None => {
+            let mut d = 13;
+            while d > 0 && frac & 0xf == 0 { frac >>= 4; d -= 1; }
+            d
+        }
+        Some(p) if p < 13 => {
+            let drop = 4 * (13 - p) as u32;
+            let (keep, rest, half) = (frac >> drop, frac & ((1u64 << drop) - 1), 1u64 << (drop - 1));
+            let mut k = keep;
+            // half to even: with no hex digits kept, the leading digit is the last
+            let odd = if p == 0 { lead & 1 == 1 } else { keep & 1 == 1 };
+            if rest > half || (rest == half && odd) { k += 1; }
+            if k >> (4 * p) != 0 { lead += 1; k &= (1u64 << (4 * p)) - 1; }
+            frac = k;
+            p
+        }
+        Some(p) => { return finish_hex(lead, &format!("{:013x}{}", frac, "0".repeat(p - 13)), exp, alt, upper); }
+    };
+    let hex = if digits == 0 { String::new() } else { format!("{:0w$x}", frac, w = digits) };
+    finish_hex(lead, &hex, exp, alt, upper)
+}
+
+fn finish_hex(lead: u64, hex: &str, exp: i64, alt: bool, upper: bool) -> String {
+    let dot = if hex.is_empty() && !alt { "" } else { "." };
+    let s = format!("0x{lead}{dot}{hex}p{}{}", if exp < 0 { '-' } else { '+' }, exp.abs());
+    if upper { s.to_uppercase() } else { s }
+}
+
+/// C's `%g` (`%#g` when `alt`) for a finite value, sign included.
+pub fn c_format_g(v: f64, prec: Option<usize>, alt: bool) -> String {
+    let body = c_g(v.abs(), prec, alt, false);
+    if v.is_sign_negative() { format!("-{body}") } else { body }
+}
+
 fn c_g(v: f64, prec: Option<usize>, alt: bool, upper: bool) -> String {
     let p = match prec { None => 6, Some(0) => 1, Some(p) => p };
     let x = if v == 0.0 { 0 } else {
@@ -596,7 +645,7 @@ fn sprintf_one(fmt: &str, args: &[RVal], k: usize) -> Result<String, R2Err> {
         }
         if i >= ch.len() { out.extend(ch[start..].iter()); break; }
         let conv = ch[i]; i += 1;
-        if !matches!(conv, 'd' | 'i' | 'f' | 'e' | 'E' | 'g' | 'G' | 'x' | 'X' | 's') {
+        if !matches!(conv, 'd' | 'i' | 'f' | 'e' | 'E' | 'g' | 'G' | 'a' | 'A' | 'x' | 'X' | 's') {
             out.extend(ch[start..i].iter()); continue;             // unknown spec: literal
         }
         let arg = args.get(arg_idx).ok_or_else(|| runtime_err("too few arguments"))?;
@@ -632,6 +681,7 @@ fn sprintf_one(fmt: &str, args: &[RVal], k: usize) -> Result<String, R2Err> {
             ('f', SpVal::Num(Some(n))) => format!("{}{:.*}", sign(n.is_sign_negative() && n != 0.0), prec.unwrap_or(6), n.abs()),
             ('e' | 'E', SpVal::Num(Some(n))) => format!("{}{}", sign(n.is_sign_negative() && n != 0.0), c_exp(n.abs(), prec.unwrap_or(6), conv == 'E')),
             ('g' | 'G', SpVal::Num(Some(n))) => format!("{}{}", sign(n.is_sign_negative() && n != 0.0), c_g(n.abs(), prec, alt, conv == 'G')),
+            ('a' | 'A', SpVal::Num(Some(n))) => format!("{}{}", sign(n.is_sign_negative()), c_hex(n.abs(), prec, alt, conv == 'A')),
             ('x', SpVal::Num(Some(n))) => format!("{:x}", n as i64),
             ('X', SpVal::Num(Some(n))) => format!("{:X}", n as i64),
             _ => String::new(),

@@ -134,30 +134,43 @@ pub(crate) fn bi_rownames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 /// `diag(x)` — matrix → its diagonal vector; vector → a diagonal matrix;
 /// a single integer k → the k×k identity matrix (R's overloaded `diag`).
+/// `diag(x = 1, nrow, ncol)`, as R: a matrix gives its diagonal; one number
+/// alone is the size of an identity; otherwise x recycled down the diagonal
+/// of an nrow x ncol matrix (nrow defaults to length(x), ncol to nrow).
 pub(crate) fn bi_diag(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Matrix(m) => {
-            let n = m.nrow.min(m.ncol);
-            let d: Vec<Real> = (0..n).map(|i| Some(m.get(i, i))).collect();
-            Ok(RVal::Numeric(d.into(), Attrs::default()))
-        }
-        v => {
-            let r = v.as_reals()?;
-            if r.len() == 1 {
-                // diag(k) → k×k identity.
-                let k = r[0].unwrap_or(0.0) as usize;
-                let mut data = vec![0.0; k * k];
-                for i in 0..k { data[i * k + i] = 1.0; }
-                Ok(RVal::Matrix(Matrix::new(data, k, k)))
-            } else {
-                // diag(v) → diagonal matrix with v on the diagonal.
-                let n = r.len();
-                let mut data = vec![0.0; n * n];
-                for i in 0..n { data[i * n + i] = r[i].unwrap_or(0.0); }
-                Ok(RVal::Matrix(Matrix::new(data, n, n)))
-            }
-        }
+    let m = super::args::match_args("diag", a, &["x", "nrow", "ncol", "names"])?;
+    if let Some(RVal::Matrix(mx)) = m.get("x") {
+        let n = mx.nrow.min(mx.ncol);
+        let d: Vec<Real> = (0..n).map(|i| Some(mx.get(i, i))).collect();
+        return Ok(RVal::Numeric(d.into(), Attrs::default()));
     }
+    let size = |k: &str| -> Result<Option<usize>, R2Err> {
+        match m.get(k) {
+            None => Ok(None),
+            Some(v) => match v.scalar_f64()? {
+                Some(x) if x >= 0.0 => Ok(Some(x as usize)),
+                _ => Err(R2Err { msg: format!("invalid '{k}' value (< 0)"), kind: ErrKind::Runtime }),
+            },
+        }
+    };
+    let (nrow, ncol) = (size("nrow")?, size("ncol")?);
+    let x: Vec<f64> = match m.get("x") {
+        Some(v) => v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect(),
+        None => vec![1.0],
+    };
+    let (n, x) = match nrow {
+        Some(n) => (n, x),
+        // diag(k): the k x k identity
+        None if m.get("x").is_some() && x.len() == 1 && ncol.is_none() => (x[0].max(0.0) as usize, vec![1.0]),
+        None if m.get("x").is_none() => (1, x),
+        None => (x.len(), x),
+    };
+    let p = ncol.unwrap_or(n);
+    let mut data = vec![0.0; n * p];
+    if !x.is_empty() {
+        for i in 0..n.min(p) { data[i * n + i] = x[i % x.len()]; }
+    }
+    Ok(RVal::Matrix(Matrix::new(data, n, p)))
 }
 
 /// `isTRUE(x)` / `isFALSE(x)` — TRUE only for a length-1, non-NA logical of
@@ -211,7 +224,7 @@ pub(crate) fn bi_all_equal(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     }
     Ok(if rval_identical(&x, &y) { rbool(true) } else { rstr("objects differ") })
 }
-pub(crate) fn bi_is_list(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { if let RVal::TypeInstance(i) = &gv(a,0) { return Ok(rbool(super::attrs::is_result_object(e, i))); } Ok(rbool(matches!(gv(a,0), RVal::List(_, _)))) }
+pub(crate) fn bi_is_list(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { if let RVal::TypeInstance(i) = &gv(a,0) { return Ok(rbool(super::attrs::is_result_object(e, i))); } Ok(rbool(matches!(gv(a,0), RVal::List(_, _) | RVal::DataFrame(_)))) }
 pub(crate) fn bi_is_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     Ok(rbool(matches!(gv(a,0), RVal::Numeric(..) | RVal::Integer(..) | RVal::Character(..) | RVal::Logical(..))))
 }
@@ -427,6 +440,13 @@ pub(crate) fn bi_format(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     // becomes the string "NA".
     let strs: Vec<String> = match &v {
         RVal::Numeric(nv, _) => r2_types::format_reals(nv, digits, nsmall),
+        // a matrix formats all its cells in one format and keeps its dim
+        RVal::Matrix(mx) => {
+            let cells: Vec<Real> = mx.data.iter().map(|&x| Some(x)).collect();
+            let strs = r2_types::format_reals(&cells, digits, nsmall);
+            return Ok(RVal::Character(strs.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(),
+                Attrs { dim: Some(vec![mx.nrow, mx.ncol]), ..Default::default() }));
+        }
         other => {
             let raw: Vec<String> = str_vec(other).into_iter().map(|s| s.map_or("NA".into(), |s| s.to_string())).collect();
             let w = raw.iter().map(|s| s.chars().count()).max().unwrap_or(0);

@@ -13,7 +13,7 @@ RSCRIPT=/usr/bin/Rscript tests/differential/run.sh           # other R
 ```
 
 Defaults: `../../target/release/r2.exe` and
-`C:/R/R-4.5.3/bin/x64/Rscript.exe` (paths relative to this directory).
+`C:/R/R-4.6.2/bin/x64/Rscript.exe` (paths relative to this directory).
 
 ## Writing a case
 

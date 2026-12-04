@@ -431,16 +431,18 @@ pub fn bi_lmer(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => "group".into(),
     };
 
-    // Compact print (matches R's default `print(m)`). The verbose summary
-    // — scaled residuals, variance column, t-values, correlation matrix
-    // — is produced by summary() via r2-engine's split-handler dispatch.
-    print_lmer_compact(
+    // Compact print (R's default `print(m)`), kept on the result as its
+    // report: shown when the fit is printed or auto-printed, never while
+    // fitting (`m <- lmer(...)` is silent, as in R). The verbose summary is
+    // summary()'s.
+    let report = print_lmer_compact(
         &group_col_name, sigma_u, sigma_e, n, n_groups,
         &x_names, &beta, reml_criterion,
     );
 
     // ── Build TypeInstance ─────────────────────────────────────────
     let mut fields = HashMap::new();
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
     fields.insert(Arc::from("method"), rstr("lmer (random-intercept REML)"));
 
     // Fixed effects as named numeric vector.
@@ -527,23 +529,25 @@ fn print_lmer_compact(
     n: usize, n_groups: usize,
     x_names: &[String], beta: &[f64],
     reml_criterion: f64,
-) {
-    soutln!();
-    soutln!("Linear mixed model fit by REML");
-    soutln!("REML criterion at convergence: {}", fmt_num(reml_criterion));
-    soutln!();
-    soutln!("Random effects:");
-    soutln!(" Groups   Name        Std.Dev.");
-    soutln!(" {:<8} (Intercept) {:>8}", group_col_name, fmt_num(sigma_u));
-    soutln!(" Residual             {:>8}", fmt_num(sigma_e));
-    soutln!("Number of obs: {}, groups: {}, {}", n, group_col_name, n_groups);
-    soutln!();
-    soutln!("Fixed Effects:");
+) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    let _ = writeln!(s, "Linear mixed model fit by REML");
+    let _ = writeln!(s, "REML criterion at convergence: {}", fmt_num(reml_criterion));
+    let _ = writeln!(s);
+    let _ = writeln!(s, "Random effects:");
+    let _ = writeln!(s, " Groups   Name        Std.Dev.");
+    let _ = writeln!(s, " {:<8} (Intercept) {:>8}", group_col_name, fmt_num(sigma_u));
+    let _ = writeln!(s, " Residual             {:>8}", fmt_num(sigma_e));
+    let _ = writeln!(s, "Number of obs: {}, groups: {}, {}", n, group_col_name, n_groups);
+    let _ = writeln!(s);
+    let _ = writeln!(s, "Fixed Effects:");
     // Print names on one line, values on the next, R-style.
-    for nm in x_names { sout!("{:>12} ", nm); }
-    soutln!();
-    for b in beta { sout!("{:>12} ", fmt_num(*b)); }
-    soutln!();
+    for nm in x_names { let _ = write!(s, "{:>12} ", nm); }
+    let _ = writeln!(s);
+    for b in beta { let _ = write!(s, "{:>12} ", fmt_num(*b)); }
+    let _ = writeln!(s);
+    s
 }
 
 /// Verbose summary matching R's `summary(lmerMod)`: adds scaled residuals

@@ -6,6 +6,122 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ---
 
+## Unreleased
+
+### Building block: nlminb — 2026-12-04
+
+- **New: `nlminb()`**, R's PORT minimiser (David Gay's routines, ported line
+  by line): unconstrained, with `gradient=`, with `hessian=`, and with box
+  bounds `lower=`/`upper=` in all three forms. `scale=`, `...` passed on, and
+  `control=list(eval.max, iter.max, trace, abs.tol, rel.tol, x.tol, xf.tol,
+  step.min, step.max, sing.tol, scale.init, diff.g)` with R's partial names,
+  its warning for unknown names, its out-of-range messages and its `trace`
+  lines. Returns `$par` (names kept), `$objective`, `$convergence`,
+  `$iterations`, `$evaluations`, `$message`.
+- Par, objective, iterations and evaluation counts equal R 4.6.2's to the
+  last bit on 20 fits, R's own `?nlminb` examples among them (the
+  25-parameter bounded `flb`), in `tests/differential/cases/nlminb.R`. An
+  objective built on `sum()` can still part from R when its terms span more
+  than ~11 binary orders: R's 80-bit running sum then rounds where R2's
+  double-double does not.
+- R up to 4.5 gives different answers for a bounded fit with a gradient:
+  its compiled code turned one in-place product into zeros, a bug R 4.6
+  fixed (PR#19086). R2 gives R 4.6's answers.
+- **Fixed: `diag(x, nrow, ncol)` ignored `nrow` and `ncol`**:
+  `diag(2, nrow = 5)` was 2×2. It now follows R: one number alone is the
+  size of an identity, otherwise x is recycled down the diagonal of an
+  nrow × ncol matrix (`tests/differential/cases/matrix_meta.R`).
+
+### R 4.6 is the reference; typeof, class, sprintf("%a"), cat — 2026-12-04
+
+- **R2 is now compared with R 4.6.2** (the differential harness and CI's R).
+  It follows two R 4.6 changes: `summary()` labels missing values `NAs`
+  (R 4.5: `NA's`), and `nlminb`'s bounded fits (above).
+- **Fixed: `typeof()` returned the class** (`"numeric"`, `"matrix"`,
+  `"data.frame"`). It is R's storage type now: `"double"` for numbers and
+  numeric matrices, `"integer"` for factors, `"list"` for data frames,
+  `"closure"`, `"symbol"`, `"language"`.
+- **Fixed: `class()` of a matrix is `c("matrix", "array")`**, as R's, so
+  `inherits(m, "array")` is TRUE; a vector with dims is a matrix or array;
+  a builtin's class is `"function"`.
+- **New: `sprintf("%a")` and `"%A"`**, C's hexadecimal floating point, as R
+  on Windows prints it (precision, `#`, width, subnormals normalised).
+- **Fixed: `cat()` and empty arguments.** A zero-length argument still takes
+  a separator, as in R (`cat("a", character(0), "b")` is `a  b`); `NULL`
+  adds nothing.
+- **Fixed: `cat()` printed large whole numbers wrongly**: `cat(1e12)` wrote
+  `1` and `cat(1.000001e12)` wrote `1000001` (trailing zeros of the integer
+  part were trimmed as if they were decimals). One number alone is now
+  written by R's own rule (7 significant digits, scientific when it is
+  narrower): `1e+12`, `1.000001e+12`, `1e+05`, `123456789012`.
+- **Writing into a vector in a loop is linear, not quadratic.**
+  `for (i in 1:n) x[i] <- v` (also `x[[i]]`, in `while` loops, at top level)
+  copied the whole vector on every write: 64,000 writes took 2.7 s, 1e6 did
+  not finish. A plain vector local to the frame is now written in place:
+  64,000 writes 0.06 s, 1e6 under 1 s. Copy-on-write still protects every
+  other holder (a caller's argument, an alias, an enclosing variable).
+- **Linux downloads run on Ubuntu 24.04 again.** The release binaries were
+  built on a glibc 2.43 image (their graphics libraries call `acosf` and
+  `atan2f`, which glibc 2.43 re-versioned), so they refused older systems.
+  The Linux release jobs now build on `ubuntu-24.04` (glibc 2.39).
+- Checked in `tests/differential/cases/types_and_format.R`.
+- Left as found: R 4.6 on Windows computes `x^3`, `x^4` one ulp away from
+  R 4.5 (its maths library's `pow()` changed); R2 keeps its own fast `pow`.
+
+### Find, Position, rapply, Vectorize, sweep, array; unlist as R — 2026-12-04
+
+- **New: `Find`, `Position`, `rapply`, `Vectorize`, `sweep`, `array`, `lengths`**
+  (573 builtins). `Vectorize` returns a function that loops over the chosen
+  arguments as `mapply` does (recycled, simplified, named); `sweep` works on
+  matrices; `array` with two dims is a matrix, other ranks a vector carrying
+  `dim`.
+- **Fixed: `unlist()` lost names and types and failed on `NULL`.** It is now
+  R's: the highest leaf type (`unlist(list(1L, TRUE))` stays integer),
+  factors combine into one factor, `NULL`s drop out, `recursive` and
+  `use.names` work, and names follow R's rules exactly (`a.b`, `a1 a2`, a
+  lone `b`, data-frame columns `a1 a2 b1 b2`). Factor results carry no
+  names yet (R2 factors have no names attribute).
+- **Fixed: `lapply()` dropped names**, and `vapply()` too when it
+  simplified; both name their results as R does (a character input names
+  itself under `sapply`/`vapply`).
+- **Fixed: `x[] <- v`** errored; it fills every element, as in R.
+- **Fixed: `lmer()` printed itself when assigned.** The fit prints only when
+  shown, like every other model.
+- **Fixed: `format()` of a matrix** returned `"<matrix>"`; it formats every
+  cell in one format and keeps the dims.
+- **Fixed: `seq()` ignored a positional `by`.** `seq(1, 100, 10)` returned
+  `1:100`, so `x[seq(1, n, 100)] <- NA` set every element to NA. `seq` is
+  now R's `seq.default`: `seq(5)` is `1:5` (it counted down from 5),
+  `to =`, `along.with =`, `length =` (partial names), R's errors, the
+  integer/double result type, and elements `from + i*by` (it summed `by`
+  repeatedly, drifting).
+- **Fixed: `is.list()` of a data frame** is TRUE, as in R; `seq_along()`
+  counts what `length()` counts.
+- **Fixed: `sum()` of integers or logicals is an integer**, as in R (it was
+  a double); past the integer range it is the exact double, as R 4.6 gives.
+- **New: `.Machine`** (`double.eps`, `double.xmin`, `double.xmax`,
+  `integer.max`, `double.digits` and the other common fields).
+- **Faster: reading a vector's length no longer copies it.** `length()`,
+  recycling and the attribute rules of every operator went through the
+  slice `len`, which rebuilt the whole vector as boxed `Option`s (160 MB
+  for 1e7 doubles) to count it. `x + y` at 1e7: 67 → 20 ms (R: ~25);
+  `x^2.5` at 1e6: 19.5 → 4.3 ms.
+- **Faster: NA-free arithmetic runs on the parallel dense kernel**
+  (`r2_kernel::binary_dense`, Oracle-dispatched like the maths functions).
+- **Faster: `match()` and `%in%` on numbers** read the columns in place,
+  with a direct index for whole-number tables of compact range: 1e6
+  lookups 80 → 6.5 ms (`match`, R: 5) and 39 → 6.5 ms (`%in%`, R: 13).
+  Checked in `tests/differential/cases/seq_match.R` (with `seq`, `sum`,
+  `.Machine`).
+- Known gaps found on the way, not fixed here: a `by()` result is a
+  printable record, not R's classed array (`r[[i]]` works, `unlist(r)` and
+  `as.numeric(r)` do not); an `aov` fit is a one-way summary record (no
+  `coef`, not R's `lm` object), and `summary(aov)` a record with `f.statistic`
+  and friends, not R's list of ANOVA tables (`[[1]][["F value"]]`).
+- Checked in `tests/differential/cases/functional.R`.
+
+---
+
 ## v0.4.2 (December 2026)
 
 Everything since v0.4.1: building blocks ported from R (least-squares QR,

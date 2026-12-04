@@ -52,13 +52,16 @@ summary(fit)
 hist(d$score, plot = FALSE)$counts
 ```
 
-| Compared with R 4.5.3 (reference BLAS) | R2 |
+| Compared with R 4.6.2 (reference BLAS), v0.4.2 | R2 |
 |---|---|
-| Accuracy | **agrees to 15–16 significant figures**, 44/44 differential cases |
-| R's own C internals (`sum`, `sort`, `sd`, `cor`) | about level: ahead on `sum`, behind on `cor` |
-| Matrix multiply | **11–25× faster** |
-| LU, Cholesky, eigen, SVD at n = 1000 | **2–6× faster** |
-| Your own loops and library code | **6–40,000× faster**, JIT-compiled |
+| Accuracy | **R's answer on every benchmark row** (42 of 56 bit-identical, the rest within 2e-14); 77/77 differential cases |
+| Built-ins (`sum`, `mean`, `sd`, `cor`, `sort`, `colSums`, `na.rm`) | **1.0–3.1× faster** |
+| Maths and distributions (`exp`, `log`, `pnorm`, `pgamma`, `pbeta`, …) | **2.3–28× faster**; `qt` 5× slower |
+| Data handling (`aggregate`, `merge`, `table`, `tapply`, `split`) | **1.9–13× faster**; `by`, `unique`, `match` 1.5–1.7× slower |
+| Models | `glm` **3.7×**, `aov` **1.6×** faster; `lm` 2.2× slower |
+| Matrix multiply; LU, Cholesky, QR, eigen, SVD at n = 1000 | **34×**; **2.6–6.3× faster** |
+| Your own formulas and loops | **6–29,000× faster**, JIT-compiled |
+| Many calls of small R functions (`optim`, `uniroot`, element-by-element loops) | **5–20× slower** (R2's function call costs 1.7 µs, R's 0.3) |
 
 The large matrix gaps are because stock R ships a single-threaded reference BLAS;
 against R on OpenBLAS or MKL they would be far smaller. Timings and method are in
@@ -74,7 +77,7 @@ fit <- mmap.lm(cols, "y", c("x1", "x2"))          # least squares in one streami
 
 **Also built in:**
 
-- **564 built-in functions and operators**, every one with `?help`.
+- **573 built-in functions and operators**, every one with `?help`.
 - **Statistics:** `lm`/`glm`/`aov` (including repeated-measures `Error()`),
   `t.test`, `cor.test`, `chisq.test`, `shapiro.test`, Hotelling's T², MANOVA.
 - **Machine learning:** decision tree, random forest, gradient boosting, KNN,

@@ -3,8 +3,7 @@
 Reproducible head-to-head of the same operations in R and Ardon-R2.
 
 ```sh
-Rscript benchmarks/v038/bench_r.R       # R side
-r2 benchmarks/v038/bench_r2.r2          # R2 side (release build)
+R2_BIN=target/release/r2.exe bash benchmarks/v042/run.sh 3   # both, interleaved
 ```
 
 ## Results
@@ -15,13 +14,16 @@ opponents. Neither one's numbers belong in the other.
 
 | Report | Compares | Status |
 |---|---|---|
-| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-09-28 (GPU table from v0.3.8); 27/27 differential cases |
+| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-12-04 against R 4.6.2, 63 rows (GPU table from v0.3.8); 77/77 differential cases |
 | [`llm/REPORT.md`](llm/REPORT.md) | **R2 vs PyTorch and JAX** — f32 LLM training, `sgemm`, attention, tokenizer | Current. Also lists what measured *worse*, so it isn't retried |
 
-Runnable scripts for the R comparison are in [`v038/`](v038/)
-(`bench_r2.r2` + `bench_r.R`, identical algorithms and sizes);
-[`linalg_vs_r.R`](linalg_vs_r.R) runs unchanged in both engines for the
-linear-algebra table. Kernel-to-kernel against Intel MKL:
+The R comparison is one script, [`v042/suite.R`](v042/suite.R), run unchanged
+in both engines on deterministic inputs; each row also prints a digest of
+its result, so the table says whether R2 gave R's answer.
+[`linalg_vs_r.R`](linalg_vs_r.R) does the same for the linear-algebra table,
+and [`v042/run.sh`](v042/run.sh) runs both, interleaved, into
+`v042/out/table.md`. The v0.3.8 scripts in [`v038/`](v038/) are kept for
+history; per-release snapshots are in [`history/`](history/). Kernel-to-kernel against Intel MKL:
 `python benchmarks/dgemm_cases.py` and `python benchmarks/lapack_cases.py`. For the LLM
 comparison see section 7 of `llm/REPORT.md` — every figure there names the
 command that reproduces it.
@@ -35,5 +37,9 @@ command that reproduces it.
 - `crossprod` / `sum` are **memory-bandwidth-bound**, so the wins are
   modest regardless of SIMD — expected, not a shortfall.
 - R2's edge comes from runtime **AVX2/AVX-512 multiversioning** +
-  **Oracle-gated multicore** in one portable binary; results match R
-  exactly.
+  **Oracle-gated multicore** in one portable binary. Results give R's
+  answer: 42 of 56 suite digests bit-identical, the rest within 2e-14
+  (summation order, R2's own <1-ulp maths kernels).
+- **Where R wins** (v0.4.2): many calls of small R functions (optimisers,
+  `uniroot`, `by`, element-by-element loops; R2's closure call is 1.74 µs
+  vs R's 0.28 µs), `lm`, `qt`, `unique`, `match`. See PERFORMANCE.md §3.

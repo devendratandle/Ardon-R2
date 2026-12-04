@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04   # glibc 2.39: ubuntu-latest (glibc 2.43) made the binary refuse Ubuntu 24.04
             asset: r2-linux-x86_64.tar.gz
           - os: macos-latest
             asset: r2-macos-arm64.tar.gz
@@ -93,7 +93,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04   # glibc 2.39, as the CLI
             asset: R2Gui-linux-x86_64.tar.gz
           - os: macos-latest
             asset: R2Gui-macos-arm64.zip

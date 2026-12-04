@@ -14,7 +14,38 @@ use crate::Engine;
 // ─── summary stats ──────────────────────────────────────────────────
 pub(crate) fn bi_sum(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "sum") { return r; } }
+    if let Some(r) = sum_integer(a) { return Ok(r); }
     r2_stats::bi_sum(a)
+}
+
+/// R's `sum` of integers and logicals only: exact (64-bit), an integer
+/// result, or (R 4.6) the exact double when it leaves the integer range.
+fn sum_integer(a: &[EvalArg]) -> Option<RVal> {
+    let vals: Vec<&RVal> = a.iter().filter(|x| x.name.is_none()).map(|x| &x.value).collect();
+    let int_like = |v: &RVal| match v {
+        RVal::Integer(_, at) | RVal::Logical(_, at) => at.class.is_none(),
+        _ => false,
+    };
+    if vals.is_empty() || !vals.iter().all(|v| int_like(v)) { return None; }
+    let na_rm = gn(a, "na.rm").is_some_and(|v| matches!(v, RVal::Logical(l, _) if l.first() == Some(&Some(true))));
+    let mut s: i64 = 0;
+    for v in vals {
+        match v {
+            RVal::Integer(x, _) => {
+                let c = x.columnar();
+                if c.is_dense() { s += c.values().iter().map(|&i| i as i64).sum::<i64>(); continue; }
+                for z in x.iter() {
+                    match z { Some(i) => s += *i as i64, None if na_rm => {}, None => return Some(RVal::Integer(vec![None].into(), Attrs::default())) }
+                }
+            }
+            RVal::Logical(x, _) => for z in x.iter() {
+                match z { Some(b) => s += *b as i64, None if na_rm => {}, None => return Some(RVal::Integer(vec![None].into(), Attrs::default())) }
+            },
+            _ => unreachable!(),
+        }
+    }
+    if s.abs() > i32::MAX as i64 { return Some(RVal::Numeric(vec![Some(s as f64)].into(), Attrs::default())); }
+    Some(RVal::Integer(vec![Some(s as i32)].into(), Attrs::default()))
 }
 pub(crate) fn bi_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "mean") { return r; } }

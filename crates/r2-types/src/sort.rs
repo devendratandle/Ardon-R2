@@ -354,6 +354,42 @@ pub fn match_positions(x: &RVal, table: &RVal) -> Option<Vec<Option<usize>>> {
     Some(xs.iter().map(|e| match e { None => na_at, Some(d) => first.get(&match_key(*d)).copied() }).collect())
 }
 
+/// An NA-free numeric or integer vector as doubles, read in place when it is
+/// already a dense double column.
+fn dense_f64(v: &RVal) -> Option<std::borrow::Cow<'_, [f64]>> {
+    match v {
+        RVal::Numeric(r, _) if r.columnar().is_dense() => Some(std::borrow::Cow::Owned(r.columnar().values().to_vec())),
+        RVal::Integer(r, _) => {
+            let c = r.columnar();
+            c.is_dense().then(|| std::borrow::Cow::Owned(c.values().iter().map(|&i| i as f64).collect()))
+        }
+        _ => None,
+    }
+}
+
+/// `match(x, table)` for two NA-free numeric/integer vectors, without the
+/// boxed `Option` round trips: 1-based positions, 0 for no match. Whole-
+/// number tables with a compact range use a direct index (one array read
+/// per element); others a hash of the bits (0 and -0 one key, NaN its own).
+/// `None` when either side is not such a vector (callers fall back).
+pub fn match_dense(x: &RVal, table: &RVal) -> Option<Vec<i32>> {
+    let (xs, ts) = (dense_f64(x)?, dense_f64(table)?);
+    if ts.is_empty() { return Some(vec![0; xs.len()]); }
+    let whole = |v: f64| v == v.trunc() && v.abs() < 2147483648.0;
+    if ts.iter().all(|&v| whole(v)) {
+        let (lo, hi) = ts.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        let span = (hi - lo) as usize + 1;
+        if span <= 4 * ts.len() + 4096 {
+            let mut pos = vec![0i32; span];
+            for (j, &v) in ts.iter().enumerate().rev() { pos[(v - lo) as usize] = j as i32 + 1; }
+            return Some(xs.iter().map(|&v| if v >= lo && v <= hi && v == v.trunc() { pos[(v - lo) as usize] } else { 0 }).collect());
+        }
+    }
+    let mut first: crate::intern::FxMap<u64, i32> = crate::intern::FxMap::default();
+    for (j, &v) in ts.iter().enumerate() { first.entry(match_key(v)).or_insert(j as i32 + 1); }
+    Some(xs.iter().map(|&v| first.get(&match_key(v)).copied().unwrap_or(0)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

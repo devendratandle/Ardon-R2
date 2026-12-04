@@ -58,6 +58,9 @@ use builtins::math_extra::*;
 use builtins::env_access::*;
 use builtins::numerics::*;
 use builtins::optim_r::*;
+use builtins::nlminb_r::*;
+use builtins::functional_r::*;
+use builtins::unlist_r::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
 use builtins::ml_data::*;
@@ -392,6 +395,22 @@ impl Engine {
         base.set(Arc::from("NA_real_"), RVal::Numeric(vec![None].into(), Attrs::default()));
         base.set(Arc::from("NA_integer_"), RVal::Integer(vec![None].into(), Attrs::default()));
         base.set(Arc::from("NA_character_"), RVal::Character(vec![None].into(), Attrs::default()));
+        // R's .Machine: the IEEE double and 32-bit integer limits scripts use
+        let int = |i: i32| RVal::Integer(vec![Some(i)].into(), Attrs::default());
+        base.set(Arc::from(".Machine"), RVal::list(vec![
+            (Some(Arc::from("double.eps")), scalar(f64::EPSILON)),
+            (Some(Arc::from("double.neg.eps")), scalar(f64::EPSILON / 2.0)),
+            (Some(Arc::from("double.xmin")), scalar(f64::MIN_POSITIVE)),
+            (Some(Arc::from("double.xmax")), scalar(f64::MAX)),
+            (Some(Arc::from("double.base")), int(2)),
+            (Some(Arc::from("double.digits")), int(53)),
+            (Some(Arc::from("double.min.exp")), int(-1022)),
+            (Some(Arc::from("double.max.exp")), int(1024)),
+            (Some(Arc::from("integer.max")), int(i32::MAX)),
+            (Some(Arc::from("sizeof.long")), int(if cfg!(windows) { 4 } else { 8 })),
+            (Some(Arc::from("sizeof.longlong")), int(8)),
+            (Some(Arc::from("sizeof.pointer")), int(8)),
+        ]));
         // R's character constants.
         let chars = |v: Vec<String>| RVal::Character(v.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(), Attrs::default());
         base.set(Arc::from("letters"), chars(('a'..='z').map(String::from).collect()));

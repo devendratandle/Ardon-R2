@@ -10,6 +10,7 @@
 pub mod brent;
 pub mod lbfgsb;
 pub mod nlm;
+pub mod port;
 pub mod optim;
 pub mod quadpack;
 pub mod random;

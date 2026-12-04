@@ -215,6 +215,11 @@ impl Engine {
                     };
                     let ac = a.columnar();
                     let bc = b.columnar();
+                    // NA-free both sides: the parallel dense kernel
+                    if ac.is_dense() && bc.is_dense() {
+                        let out = r2_kernel::binary_dense(kernel_op(op), ac.values(), bc.values());
+                        return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
+                    }
                     let result = ac.binary(arrow_op, &bc)
                         .map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
                     return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
@@ -235,6 +240,10 @@ impl Engine {
                             _ => unreachable!(),
                         };
                         let ac = a.columnar();
+                        if ac.is_dense() {
+                            let out = r2_kernel::binary_dense_scalar(kernel_op(op), ac.values(), s);
+                            return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
+                        }
                         let result = ac.binary_scalar(arrow_op, s);
                         return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                     }
@@ -324,4 +333,16 @@ impl Engine {
     // ColumnarI32 directly; the boxed Vec<Option<i32>> view materialises
     // only if a caller walks elements.
     pub(crate) fn seq_colon(&self, l: &RVal, r: &RVal) -> Result<RVal, R2Err> { let from = self.scalar_f64(l)?.ok_or(R2Err{msg:"NA in seq".into(),kind:ErrKind::Runtime})? as i32; let to = self.scalar_f64(r)?.ok_or(R2Err{msg:"NA in seq".into(),kind:ErrKind::Runtime})? as i32; let s: Vec<i32> = if from<=to { (from..=to).collect() } else { (to..=from).rev().collect() }; Ok(RVal::Integer(Ints::from_dense_i32(s), Attrs::default())) }
+}
+
+/// The kernel's name for an arithmetic operator (callers match first).
+fn kernel_op(op: BinOp) -> r2_kernel::BinaryOp {
+    match op {
+        BinOp::Add => r2_kernel::BinaryOp::Add,
+        BinOp::Sub => r2_kernel::BinaryOp::Sub,
+        BinOp::Mul => r2_kernel::BinaryOp::Mul,
+        BinOp::Div => r2_kernel::BinaryOp::Div,
+        BinOp::Pow => r2_kernel::BinaryOp::Pow,
+        _ => r2_kernel::BinaryOp::Mod,
+    }
 }

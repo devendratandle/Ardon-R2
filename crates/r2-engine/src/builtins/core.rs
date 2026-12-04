@@ -107,9 +107,12 @@ pub(crate) fn bi_cat(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     let sep = gn(a,"sep").map(|v| val_to_str(&v)).unwrap_or(" ".into());
     // `sep` goes between every ELEMENT, not only between arguments:
     // cat(c(1, 2), sep = ",") is "1,2".
+    // R: NULL adds nothing; any other zero-length argument is one empty
+    // item, so it still takes a separator (cat("a", character(0), "b")
+    // is "a  b").
     let parts: Vec<String> = a.iter()
-        .filter(|x| x.name.as_ref().map(|n| n.as_ref()) != Some("sep"))
-        .flat_map(|x| cat_elems(&x.value))
+        .filter(|x| x.name.as_ref().map(|n| n.as_ref()) != Some("sep") && !matches!(x.value, RVal::Null))
+        .flat_map(|x| { let e = cat_elems(&x.value); if e.is_empty() { vec![String::new()] } else { e } })
         .collect();
     // cat() writes exactly its text: no newline is added (R behaviour), so
     // cat("a"); cat("b\n") prints "ab". emit_output would append one.
@@ -138,7 +141,20 @@ pub(crate) fn bi_view(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     Ok(RVal::Null)
 }
 
-pub(crate) fn bi_typeof(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(rstr(gv(a,0).type_name())) }
+/// `typeof(x)`: R's storage type, not the class (`type_name()` is R2's
+/// internal name: "numeric" for doubles, "matrix", "data.frame", ...).
+pub(crate) fn bi_typeof(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let v = gv(a,0);
+    Ok(rstr(match &v {
+        RVal::Numeric(..) | RVal::Matrix(..) => "double",
+        RVal::Integer(..) | RVal::Factor(..) => "integer",
+        RVal::DataFrame(..) => "list",
+        RVal::Lang(e) if matches!(e.as_ref(), r2_types::Expr::Symbol(_)) => "symbol",
+        RVal::Formula(..) | RVal::Lang(..) => "language",
+        RVal::Closure(..) => "closure",
+        other => other.type_name(),
+    }))
+}
 pub(crate) fn bi_class(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // Read the class attribute (so a Date reports "Date", not "numeric");
     // class_names() falls back to the implicit type when none is set.
@@ -187,27 +203,9 @@ pub(crate) fn bi_seq(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     if matches!(&gv(a,0), RVal::Numeric(_, at) if at.class.as_deref() == Some("Date")) {
         return crate::ops_attrs::seq_dates(e, a);
     }
-    let from = e.scalar_f64(&gv(a,0))?.unwrap_or(1.0);
-    let to = e.scalar_f64(&gv(a,1))?.unwrap_or(1.0);
-    // `length.out =` wins when supplied: exactly n evenly spaced points from
-    // `from` to `to` (R semantics). Previously ignored, so `seq(0, 2*pi,
-    // length.out=100)` fell back to by=1 and returned only 7 points.
-    let lengthout = gn(a,"length.out").or_else(|| gn(a,"length_out"))
-        .and_then(|v| e.scalar_f64(&v).ok().flatten()).map(|n| n as usize);
-    if let Some(n) = lengthout {
-        let r: Vec<Option<f64>> = match n {
-            0 => Vec::new(),
-            1 => vec![Some(from)],
-            _ => { let step = (to - from) / (n as f64 - 1.0);
-                   (0..n).map(|i| Some(from + step * i as f64)).collect() }
-        };
-        return Ok(RVal::Numeric(r.into(), Attrs::default()));
-    }
-    let by = gn(a,"by").and_then(|v| e.scalar_f64(&v).ok().flatten()).unwrap_or(if from<=to {1.0} else {-1.0});
-    let mut r = Vec::new(); let mut c = from;
-    if by>0.0 { while c<=to+1e-10 { r.push(Some(c)); c+=by; } } else if by<0.0 { while c>=to-1e-10 { r.push(Some(c)); c+=by; } }
-    Ok(RVal::Numeric(r.into(), Attrs::default()))
+    super::seq_r::seq_default(e, a)
 }
+
 pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let v = gv(a, 0);
     // `times = ` (default 1) and `each = ` (default 1). Both supported,
@@ -397,9 +395,16 @@ pub(crate) fn class_names(v: &RVal) -> Vec<String> {
         RVal::Numeric(_, at) | RVal::Integer(_, at)
         | RVal::Character(_, at) | RVal::Logical(_, at) | RVal::List(_, at) => {
             let classes = at.classes();
-            if classes.is_empty() { vec![v.type_name().to_string()] }
-            else { classes.iter().map(|c| c.to_string()).collect() }
+            if !classes.is_empty() { return classes.iter().map(|c| c.to_string()).collect(); }
+            // R's implicit class: a dim makes it a matrix (2-D) or an array
+            match at.dim.as_ref().map(|d| d.len()) {
+                Some(2) => vec!["matrix".into(), "array".into()],
+                Some(_) => vec!["array".into()],
+                None => vec![v.type_name().to_string()],
+            }
         }
+        RVal::Matrix(_) => vec!["matrix".into(), "array".into()],
+        RVal::BuiltinFn(..) => vec!["function".into()],
         RVal::TypeInstance(i) => vec![i.type_name.to_string()],
         _ => vec![v.type_name().to_string()],
     }
@@ -421,8 +426,9 @@ pub(crate) fn bi_seq_len(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     let n = e.scalar_f64(&gv(a,0))?.unwrap_or(0.0) as i64;
     Ok(rints(&(1..=n.max(0)).map(|i| i as i32).collect::<Vec<_>>()))
 }
-pub(crate) fn bi_seq_along(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let n = rval_length(&gv(a,0)) as i32;
+pub(crate) fn bi_seq_along(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    // as many as length() says (a model or "by" object counts its parts)
+    let n = match bi_length(e, a, env)? { RVal::Integer(v, _) => v.first().copied().flatten().unwrap_or(0), _ => 0 };
     Ok(rints(&(1..=n).collect::<Vec<_>>()))
 }
 pub(crate) fn bi_invisible(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -529,6 +535,9 @@ pub(crate) fn bi_setdiff(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 pub(crate) fn bi_in(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a,0); let y = gv(a,1);
     // R: x %in% table is match(x, table, nomatch = 0) > 0, hashed.
+    if let Some(pos) = r2_types::match_dense(&x, &y) {
+        return Ok(RVal::Logical(pos.into_iter().map(|p| Some(p > 0)).collect::<Vec<_>>().into(), Attrs::default()));
+    }
     if let Some(pos) = r2_types::match_positions(&x, &y) {
         return Ok(RVal::Logical(pos.into_iter().map(|p| Some(p.is_some())).collect::<Vec<_>>().into(), Attrs::default()));
     }
@@ -564,23 +573,6 @@ pub(crate) fn bi_append(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     }
 }
 
-pub(crate) fn collect_leaves<'a>(v: &'a RVal, out: &mut Vec<&'a RVal>) {
-    if let RVal::List(items, _) = v { for (_, x) in items { collect_leaves(x, out); } } else { out.push(v); }
-}
-pub(crate) fn bi_unlist(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = gv(a,0);
-    let mut leaves = Vec::new(); collect_leaves(&v, &mut leaves);
-    let has_chr = leaves.iter().any(|l| matches!(l, RVal::Character(..)|RVal::Factor(..)));
-    if has_chr {
-        let mut out: Vec<Option<Arc<str>>> = Vec::new();
-        for l in &leaves { out.extend(str_vec(l)); }
-        Ok(RVal::Character(out.into(), Attrs::default()))
-    } else {
-        let mut out: Vec<Option<f64>> = Vec::new();
-        for l in &leaves { out.extend(e.as_reals(l)?); }
-        Ok(RVal::Numeric(out.into(), Attrs::default()))
-    }
-}
 
 /// A break as `cut` labels it: `digits` significant digits, no trailing zeros
 /// (R's `formatC(x, digits, format = "g")`).
@@ -869,6 +861,13 @@ pub(crate) fn bi_match(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     let x = gn(a, "x").unwrap_or_else(|| a.iter().filter(|e| e.name.is_none()).next().map(|e| e.value.clone()).unwrap_or(RVal::Null));
     let table = gn(a, "table").unwrap_or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| e.value.clone()).unwrap_or(RVal::Null));
     let nomatch = gn(a, "nomatch").and_then(|v| v.scalar_f64().ok().flatten()).map(|v| v as i32);
+    if let Some(pos) = r2_types::match_dense(&x, &table) {
+        return Ok(RVal::Integer(match nomatch {
+            Some(nm) => r2_types::Ints::from_dense_i32(pos.into_iter().map(|p| if p > 0 { p } else { nm }).collect()),
+            None if pos.iter().all(|&p| p > 0) => r2_types::Ints::from_dense_i32(pos),
+            None => pos.into_iter().map(|p| (p > 0).then_some(p)).collect::<Vec<_>>().into(),
+        }, Attrs::default()));
+    }
     let pos = r2_types::match_positions(&x, &table)
         .ok_or_else(|| R2Err { msg: "'match' requires vector arguments".into(), kind: ErrKind::Runtime })?;
     Ok(RVal::Integer(pos.into_iter().map(|p| p.map(|i| (i + 1) as i32).or(nomatch)).collect::<Vec<_>>().into(), Attrs::default()))

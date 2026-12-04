@@ -1,84 +1,155 @@
 # Performance — Ardon-R2 vs R
 
-**Sections 1–4 re-timed 2026-09-28 (0.4.1 in development); the GPU
+**Sections 1–5 re-timed 2026-12-04 for v0.4.2 against R 4.6.2; the GPU
 section is from v0.3.8 (2026-07-15); accuracy re-verified at v0.4.0.**
 
-Head-to-head timing and numerical accuracy of Ardon-R2 against CRAN R,
-measured on one 6-core AVX2 laptop (AMD Ryzen 5 4500U, no AVX-512, held
-2375 MHz on AC power) with an **AMD Radeon integrated GPU**. Elapsed
-seconds, best of 3 warm runs, two interleaved passes (R2 then R, twice),
-R2 (release, no-LTO CI profile) vs CRAN R 4.5.3 (default reference Rblas).
-Ranges are the two passes. Reproduce:
-`benchmarks/v038/bench_r2.r2` and `bench_r.R` (identical algorithms and
-sizes), GPU: `cargo run -p r2-gpu --release --features gpu --example flops`.
+Head-to-head timing of Ardon-R2 against CRAN R on one 6-core AVX2 laptop
+(AMD Ryzen 5 4500U, no AVX-512, held 2375 MHz on AC power before and after
+every pass). R 4.6.2 with its default reference BLAS/LAPACK; R2 v0.4.2
+release build, no-LTO profile (the shipped fat-LTO binary is the same code
+with more inlining, so R2's figures here are if anything conservative).
 
-> **What changed since these timings were taken, and why they still stand.**
-> v0.3.9/v0.4.0 rewrote the **single-precision** matrix path — a
-> blocked/packed `sgemm` with a runtime-dispatched AVX2 micro-kernel — for
-> LLM training. R's `%*%` and every statistical routine here run in
-> **double** precision through `level3::dgemm`, which that work left alone
-> until 2026-09-20, when its AVX2 tier gained the fused multiply-adds it
-> had claimed all along (500×500: 16–20 → 19–27 GFLOP/s). So the table
-> below is, if anything, conservative for `%*%`; the f32 numbers live in
-> `benchmarks/llm/REPORT.md` and are a different measurement of a
-> different kernel. Re-run the harness above if you want them re-taken on
-> your own machine.
+**One script, both engines.** [`benchmarks/v042/suite.R`](benchmarks/v042/suite.R)
+runs unchanged in R and in R2, on deterministic inputs (no RNG), so both
+engines compute on identical data. Each row is the median of 5 timed
+blocks, each block repeated until it lasts at least 250 ms (R's clock on
+Windows ticks in 10 ms steps); milliseconds per call. Three passes, R and
+R2 interleaved; ranges are the three passes; **R/R2 > 1 means R2 is
+faster**. "Agree" compares a digest of each result (the sum of the
+absolute values; coefficients for a model): *identical* to all 17 digits,
+or the relative gap. Reproduce:
+
+```sh
+R2_BIN=target/release/r2.exe bash benchmarks/v042/run.sh 3
+```
 
 **This file is R-vs-R2.** For R2 against PyTorch and JAX on LLM training,
 see **[`benchmarks/llm/REPORT.md`](benchmarks/llm/REPORT.md)** — that is the
 single source for those numbers, and none of them appear here.
 
-The comparison is split by **class of workload**, because that is what
-decides who wins — R runs C internals natively but user code interpreted,
-while R2 JIT-compiles user code to the same native kernels.
+## Summary
 
-## 1. C internals — R2 builtins vs R builtins
+Every one of the 56 suite rows gives R's answer: 42 bit-identical digests,
+the other 14 within 2e-14 relative except `aov` (1e-13). Those gaps are
+summation order (R's `sum` accumulates in 80-bit long double, R2's in
+double-double; R2's compiled loops reassociate) and, for `sin`, `dnorm`,
+`qt` and `dbinom` (1e-16 to 1e-15), R2's own maths kernels, which are
+within 1 ulp of the exact value rather than copies of R's libm.
 
-Both engines run native machine code here (R's C, R2's Rust). Parity or
-better is the realistic ceiling.
+- **Built-ins, element-wise maths, distributions:** R2 ahead on 29 of 30
+  rows, 1.0–28×; the exception is `qt` (R 5×).
+- **Data handling:** R2 ahead on 7 of 10 (`merge` 13×, `aggregate` 5×);
+  R ahead on `by` (1.7×), `unique` (1.5×) and `match` (1.7×).
+- **Models:** `glm` 3.7× and `aov` 1.6× R2; `lm` R 2.2×.
+- **Optimisers and root finders on small problems:** R 5–7× — see §3.
+- **Linear algebra at n = 1000:** R2 2.6–34× (against R's reference
+  BLAS; see the MKL comparison below).
+- **User code:** compiled formulas and loops R2 6–29,000×; a loop that
+  writes one element per step, R 20× — see §5.
 
-| Operation | R | R2 | Result |
-|---|---:|---:|---|
-| Vector add (1e7) | 0.0265–0.0336 | **0.0231–0.0297** | R2 1.1× |
-| Sum (1e7) | 0.0129–0.0139 | **0.0081–0.0091** | R2 1.5–1.6× |
-| Sort (1e6) | **0.0650–0.0675** | 0.0700 | R 1.05× (tie) |
-| sd (1e6) | **0.0048** | 0.0056–0.0057 | R 1.2× |
-| cor (1e6) | **0.0108–0.0111** | 0.0316 | R 2.9× |
-| Matrix multiply (500×500) | 0.0490–0.0518 | **0.0043–0.0047** | R2 11× |
+## 1. Built-in operations
 
-(`sort` on 1e6 doubles regressed to 0.45 s with the 2026-09-23 R-order
-rewrite of sort/order — every comparison went through the general
-NA-aware path — and was restored the same day by a numeric fast path.)
+Both engines run native code here (R's C, R2's Rust).
 
-### Linear algebra at n = 1000 (re-timed 2026-09-25)
+| Row | R ms | R2 ms | R/R2 | Agree |
+|---|---:|---:|---:|---|
+| `x + y` (1e7) | 23.1–27.5 | 18.8–23.4 | **1.09×** | identical |
+| `sum` (1e7) | 13.0–13.5 | 4.30–4.76 | **3.12×** | identical |
+| `mean` (1e7) | 26.2 | 10.0–10.7 | **2.60×** | identical |
+| `cumsum` (1e6) | 6.25–7.00 | 2.76–3.63 | **2.26×** | identical |
+| `var` (1e6) | 4.75–4.88 | 2.43–2.53 | **1.99×** | identical |
+| `sd` (1e6) | 4.88 | 2.43–2.57 | **1.99×** | identical |
+| `cor` (1e6) | 10.8–11.0 | 3.62–3.91 | **3.03×** | 1e-16 |
+| `sort` (1e6) | 70.0–72.5 | 56.7–57.1 | **1.27×** | identical |
+| `order` (1e6) | 45.0 | 44.1–46.1 | **1.02×** | identical |
+| `colSums` (1000²) | 1.25–1.30 | 0.86–0.90 | **1.44×** | identical |
+| `rowSums` (1000²) | 2.35–2.40 | 1.20–1.22 | **1.94×** | identical |
+| `mean(x, na.rm = TRUE)` (1e6) | 9.75–10.2 | 3.40–3.42 | **2.86×** | identical |
+| `sum(x, na.rm = TRUE)` (1e6) | 1.30–1.40 | 0.54–0.55 | **2.57×** | identical |
+| `A %*% B` (500²) | 48.8–52.5 | 2.90–3.68 | **16.5×** | identical |
 
-The same user-level calls in both engines on the same deterministic,
-full-rank 1000×1000 matrices (condition number ~1e4), median of 5,
-milliseconds, two interleaved passes on this machine (AMD Ryzen 5 4500U,
-held 2375 MHz, on AC power, 2026-09-28). R 4.5.3 with its reference
-BLAS/LAPACK; R2 release build (no LTO). Reproduce:
-`Rscript benchmarks/linalg_vs_r.R` then `r2 benchmarks/linalg_vs_r.R`.
+### Element-wise maths and distributions (1e6 values; `qgamma`, `qt` 1e5)
 
-| Call | R | R2 | Result |
-|---|---:|---:|---|
-| `A %*% A` | 530–540 | **22–26** | R2 20–25× |
-| `solve(S)` (inverse) | 700–730 | **118–124** | R2 5.8–6.2× |
-| `chol(S)` | 120–130 | **33–34** | R2 3.6–3.9× |
-| `eigen(S, symmetric = TRUE)` | 1,060–1,070 | **372–430** | R2 2.5–2.9× |
-| `svd(A, nu = 0, nv = 0)` | 870–890 | **402–425** | R2 2.0–2.2× |
-| `svd(A)` | 2,610–2,640 | **794–806** | R2 3.2–3.3× |
-| `qr(A)` | 450–460 | not re-timed | `qr()` exists since 2026-11-05 |
+| Row | R ms | R2 ms | R/R2 | Agree |
+|---|---:|---:|---:|---|
+| `exp` | 18.5–19.0 | 2.44–2.52 | **7.6×** | identical |
+| `log` | 26.2–27.0 | 2.44–2.55 | **10.5×** | identical |
+| `sqrt` | 6.50–7.00 | 2.48–2.56 | **2.6×** | identical |
+| `sin` | 35.0 | 2.59–2.65 | **13.4×** | 2e-16 |
+| `x^2.5` | 108–112 | 3.90–4.05 | **27.9×** | identical |
+| `dnorm` | 52.5 | 2.62–2.64 | **20.0×** | 1e-16 |
+| `pnorm` | 90.0 | 4.87–5.49 | **18.3×** | identical |
+| `qnorm` | 32.5–33.8 | 3.04–3.10 | **10.5×** | identical |
+| `dgamma` | 165 | 9.16–9.26 | **18.0×** | identical |
+| `pgamma` | 175–180 | 21.8–22.4 | **8.2×** | identical |
+| `qgamma` | 102 | 43.4–44.4 | **2.3×** | identical |
+| `pbeta` | 280–300 | 37.0–39.7 | **8.1×** | identical |
+| `pt` | 310–320 | 71.8–78.8 | **4.4×** | identical |
+| `qt` | **112–115** | 592–601 | 0.19× | 5e-16 |
+| `pchisq` | 180 | 21.6–24.6 | **8.2×** | identical |
+| `dbinom` | 290–300 | 32.2–34.7 | **9.1×** | 1e-15 |
 
-(An earlier version of this table, 2026-09-25, timed a rank-2 matrix —
-`matrix(sin(1:n^2), n)` — which made `qr` and `svd` atypical on both
-sides. R2's `svd` also now pays for accurate small singular values and an
-orthonormal `u`; see CHANGELOG, 2026-09-28.)
+R2's maths functions are its own (no libm), within 1 ulp and parallel over
+the cores; R's are serial. **`qt` is the open loss**: R2 brackets, bisects
+and polishes with Newton (~40 `pt` evaluations a value), where R starts from
+Hill's approximation and corrects once or twice; same answer, 5× slower.
 
-**The `eigen` and `svd` rows predate 2026-11-07**, when both moved to divide and
-conquer, blocked reductions and a bidiagonal QR (CHANGELOG). Re-timing this table
-waits for a quiet machine: on 2026-11-09 an antivirus scan doubled MKL's own times.
-Old and new R2 builds interleaved on this script that day: `svd(A)` 822–927 ms against
-1,139–1,971, values only 459–486 against 585–782, `eigen` level.
+## 2. Data handling
+
+| Row | R ms | R2 ms | R/R2 | Agree |
+|---|---:|---:|---:|---|
+| `tapply(x, g, mean)` (1e6, 1000 groups) | 70.0–77.5 | 39.4–41.6 | **1.87×** | identical |
+| `aggregate(x ~ g, df, mean)` (1e6) | 280 | 52.1–53.4 | **5.26×** | identical |
+| `by(df, g, f)` (1e5, 100 groups) | **10.5–11.0** | 18.1–18.4 | 0.58× | identical |
+| `table` (1e6) | 27.0–28.1 | 6.01–6.11 | **4.59×** | identical |
+| `factor` (1e6) | 13.0–14.5 | 5.21–5.30 | **2.66×** | identical |
+| `unique` (1e6 integers) | **9.75** | 14.1–15.0 | 0.66× | identical |
+| `match` (1e6 in 1000) | **3.62–3.75** | 6.01–7.11 | 0.60× | identical |
+| `%in%` (1e6 in 334) | 14.0–15.0 | 6.15–6.51 | **2.31×** | identical |
+| `merge` (1e5 × 1000 keys) | 118–125 | 8.83–9.93 | **13.5×** | identical |
+| `split` (1e6, 1000 groups) | 60.0–62.5 | 25.1–25.6 | **2.49×** | identical |
+
+`match` and `%in%` were 80 and 39 ms before this release (CHANGELOG,
+2026-12-04); `match` still trails R's integer hash.
+
+## 3. Models and optimisers
+
+| Row | R ms | R2 ms | R/R2 | Agree |
+|---|---:|---:|---:|---|
+| `lm(y ~ a + b + c)` (1e5) | **9.75–10.2** | 20.8–21.8 | 0.46× | 1e-14 |
+| `glm(binomial)` (1e5) | 180–185 | 48.8–52.2 | **3.67×** | 8e-15 |
+| `aov(y ~ f)` + `summary` (1e5) | 32.5–34.0 | 20.8–20.9 | **1.61×** | 1e-13 |
+| `optim` Nelder–Mead (Rosenbrock) | **0.18** | 1.10–1.11 | 0.16× | identical |
+| `optim` BFGS | **0.16–0.17** | 1.03–1.04 | 0.16× | identical |
+| `nlm` | **0.09–0.10** | 0.53 | 0.17× | identical |
+| `nlminb` | **0.10** | 0.60–0.61 | 0.16× | identical |
+| `integrate(dnorm, -Inf, Inf)` | 0.04 | 0.02 | **1.95×** | identical |
+| `uniroot` (tol 1e-12) | **0.04** | 0.29–0.30 | 0.14× | identical |
+
+Every optimiser lands on R's answer to the last digit, with R's iteration
+and evaluation counts. **The gap is the cost of calling an R function**:
+these fits are a few hundred calls of a tiny objective, and R2's closure
+call costs 1.74 µs where R's bytecode call costs 0.28 µs (a million calls
+of `function(v) v + 1`, measured in both). `integrate` (vectorised: few
+calls) is R2's. The same overhead shows in
+`by` (one call per group) and §5's element loop. Making a closure call
+cheap is the next interpreter task; it would move all of these at once.
+
+## 4. Linear algebra at n = 1000
+
+The same user-level calls on deterministic, full-rank 1000×1000 matrices
+(condition number ~1e4), median of 5, ms, interleaved with the suite
+([`benchmarks/linalg_vs_r.R`](benchmarks/linalg_vs_r.R)).
+
+| Call | R | R2 | R/R2 |
+|---|---:|---:|---:|
+| `A %*% A` | 500–510 | 14.0–15.1 | **33.6×** |
+| `solve(S)` (inverse) | 690–710 | 110–115 | **6.1×** |
+| `chol(S)` | 130 | 27.7–28.6 | **4.7×** |
+| `qr(A)` | 440 | 69.8–84.3 | **6.3×** |
+| `eigen(S, symmetric = TRUE)` | 1,000 | 289–297 | **3.4×** |
+| `svd(A, nu = 0, nv = 0)` | 830–840 | 317–326 | **2.6×** |
+| `svd(A)` | 2,400–2,410 | 540–563 | **4.3×** |
 
 Against R built on an optimized BLAS (OpenBLAS, MKL) these gaps would be
 far smaller. R2's own routines against Intel MKL (PyTorch 2.13 float64, six
@@ -90,46 +161,28 @@ threads, `benchmarks/lapack_cases.py`, quiet machine, 2026-11-07):
 
 At n = 500 the same six are 0.15×, 0.32×, 0.21×, 0.44×, 0.33× and 0.38×.
 
-## 2. User statistical formulas — R2 JIT vs R interpreter
+## 5. User code — formulas, loops, composed helpers
 
-The same one-line formula: R interprets it, R2 compiles it to fused SIMD
-kernels.
+The same code, character for character. R interprets it (bytecode); R2
+compiles what it can to native kernels and interprets the rest.
 
-| Formula | R | R2 | Speed-up |
-|---|---:|---:|---|
-| Variance `sum((x-mean(x))^2)/(n-1)` (1e6) | 0.0072–0.0076 | **0.0055–0.0063** | 1.2–1.3× |
-| Correlation one-liner (1e6) | 0.0239–0.0245 | **0.0096–0.0114** | 2.1–2.5× |
+| Row | R ms | R2 ms | R/R2 | Agree |
+|---|---:|---:|---:|---|
+| Variance formula `sum((x-mean(x))^2)/(n-1)` (1e6) | 6.25–6.38 | 1.02–1.03 | **6.1×** | 2e-14 |
+| Correlation one-liner (1e6) | 23.5–24.4 | 1.69–1.78 | **14.3×** | 1e-14 |
+| Variance loop, `mean(x)` inside (1e4) | 300 | 0.01 | **≈ 29,000×** | 1e-15 |
+| Dot-product loop (1e6) | 48.8–51.2 | 0.75 | **68×** | 2e-14 |
+| Gradient descent, 500 iterations (1e6) | 2,270–2,440 | 249–254 | **9.1×** | 3e-15 |
+| Fill loop `out[j] <- j^2` (1e6) | **45.0–47.5** | 959–971 | 0.05× | identical |
+| Standardize via composed helpers (1e6) | 9.50–10.2 | 8.40–9.36 | **1.10×** | 1e-14 |
 
-## 3. Textbook loops — the decisive gap
+The variance loop recomputes `mean(x)` every step: R does the O(n²) work,
+R2 hoists the reduction. Loops that reduce compile to native code; **a loop
+that writes an element per step is interpreted**, at about 1 µs a step
+(the copy on every write is gone since 2026-12-04; what is left is the
+per-step interpreter cost, the same cost as §3's function calls).
 
-The same `for` loop, character-for-character. R executes it in its
-bytecode interpreter; R2 normalizes and JIT-compiles it.
-
-| Loop | R | R2 | Speed-up |
-|---|---:|---:|---|
-| Variance loop `for(i…) s <- s+(x[i]-mean(x))^2` (1e5) | 26.07–26.60 | **0.0006–0.0007** | **≈ 40,000×** |
-| Dot-product loop (1e6) | 0.0499–0.0519 | **0.0083–0.0087** | 6.0× |
-| Gradient descent, 500 iters (1e6) | 2.59–2.60 | **0.259–0.270** | 9.6–10× |
-
-The variance loop recomputes `mean(x)` every iteration — R does the literal
-O(n²) work; R2 recognizes the pattern, hoists the reduction, and emits one
-pass. (Note the 1e5 size: at 1e6 R would take ~40 minutes; R2 stays sub-
-millisecond.)
-
-## 4. Addon-library code — composed helpers
-
-Library-style functions built from small helpers with local variables and
-guards (the r2sem pattern). R2 inlines and compiles the whole chain native.
-
-| Workload | R | R2 | Result |
-|---|---:|---:|---|
-| Standardize `(x-mean)/sd` via composed helpers (1e6) | **0.0096–0.0099** | 0.0115–0.0116 | R 1.2× |
-
-(At this vectorized size both are native-fast; the R2 win shows on the
-*loop* and *repeated-call* forms above and in the r2sem library, which runs
-~13× faster than R's cSEM — see `benchmarks/csem_vs_r2sem.md`.)
-
-## 5. GPU — CPU vs integrated GPU (element maps, f32)
+## 6. GPU — CPU vs integrated GPU (element maps, f32)
 
 *The LLM training step also runs on the GPU end to end (`R2_GPU=1`) and
 is 1.34-1.37x faster than PyTorch-DirectML at 7M parameters, 1.5-2.0x at
@@ -209,14 +262,19 @@ afterthought.
 
 ## Headline
 
-Ardon-R2 is **at parity with R on most of R's own C internals** (ahead on
-`sum` 1.5×, behind on `cor` 2.9× and `sd` 1.2×), **11–25× faster on matrix
-multiply and 2–6× on linear algebra** against R's reference BLAS/LAPACK, and
-**dramatically faster on the code users and libraries actually write** —
-6–10× on real loops, and ~40,000× where R does redundant interpreted work
-R2 compiles away. Accuracy matches CRAN R (27/27 differential cases). The GPU dispatcher is a correct, accurate foundation that
-brings integrated-GPU capability to any machine; performance tuning of the
-GPU path is ongoing.
+Against R 4.6.2, Ardon-R2 v0.4.2 is **ahead on 29 of 30 built-in,
+maths and distribution rows** (1.0–28×), **2.6–34× on linear algebra**
+against R's reference BLAS/LAPACK, **2–14× on most data handling**
+(`merge`, `aggregate`, `table`), **3.7× on `glm`**, and **6–29,000× on
+compiled user formulas and loops** — while giving R's answer on every row
+(42 of 56 bit-identical, the rest within summation-order rounding; 77/77
+differential cases).
 
-*All numbers are one machine, one run-set — treat sub-15 ms results as
-"comparable," and reproduce with the scripts in `benchmarks/v038/`.*
+**R is ahead where R functions are called many times**: the optimisers
+and `uniroot` on small problems (5–7×), `by` (1.7×), and loops that write
+an element per step (20×) — one cause, R2's 1.74 µs closure call against
+R's 0.28 µs. Also `lm` (2.2×), `qt` (5×), `unique` and `match` (1.5–1.7×).
+Those are the next performance tasks, in that order of reach.
+
+*One machine, three interleaved passes; reproduce with
+`benchmarks/v042/run.sh`.*

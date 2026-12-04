@@ -193,7 +193,9 @@ pub fn bi_lapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let func = nth_arg(a, 1);
     let items = x.to_items()?;
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN"]), env)?;
-    Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect()))
+    // R: the result keeps names(X)
+    let names = result_names(&x, true, false, results.len());
+    Ok(RVal::list(results.into_iter().enumerate().map(|(i, v)| (names.as_ref().map(|n| n[i].clone()), v)).collect()))
 }
 
 // ── sapply ──────────────────────────────────────────────────────────
@@ -205,19 +207,7 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN", "simplify", "USE.NAMES"]), env)?;
     // R's simplification: length-1 atomic results combine as c() would
     // (logical < integer < double < character), named by a character X.
-    let use_names = !matches!(arg_named(a, "USE.NAMES"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)));
-    // the result is named by X's names: a data frame's columns, a list's or a
-    // vector's names, or a character X's own values
-    let x_names: Option<Vec<Arc<str>>> = if !use_names { None } else {
-        match &x {
-            RVal::DataFrame(df) => Some(df.columns.iter().map(|(n, _)| n.clone()).collect()),
-            RVal::List(items, _) if items.iter().any(|(n, _)| n.is_some()) =>
-                Some(items.iter().map(|(n, _)| n.clone().unwrap_or_else(|| Arc::from(""))).collect()),
-            RVal::Character(xs, at) => at.names.clone().or_else(|| Some(xs.iter().map(|s| s.clone().unwrap_or_else(|| Arc::from("NA"))).collect())),
-            RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => at.names.clone(),
-            _ => None,
-        }
-    }.filter(|n| n.len() == results.len());
+    let x_names = result_names(&x, use_names(a), true, results.len());
     match simplify_scalars(&results)? {
         Some(mut v) => {
             if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at)) = (&x_names, &mut v) {
@@ -228,6 +218,27 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
         None => Ok(RVal::list(results.into_iter().enumerate()
             .map(|(i, v)| (x_names.as_ref().map(|n| n[i].clone()), v)).collect())),
     }
+}
+
+/// `USE.NAMES` (TRUE unless given FALSE).
+fn use_names(a: &[EvalArg]) -> bool {
+    !matches!(arg_named(a, "USE.NAMES"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)))
+}
+
+/// The names an apply result carries, as R: X's names (a data frame's
+/// columns, a list's or a vector's names) and, for sapply/vapply
+/// (`char_values`), a character X's own values when it has no names.
+fn result_names(x: &RVal, use_names: bool, char_values: bool, n: usize) -> Option<Vec<Arc<str>>> {
+    if !use_names { return None; }
+    match x {
+        RVal::DataFrame(df) => Some(df.columns.iter().map(|(n, _)| n.clone()).collect()),
+        RVal::List(items, _) if items.iter().any(|(n, _)| n.is_some()) =>
+            Some(items.iter().map(|(n, _)| n.clone().unwrap_or_else(|| Arc::from(""))).collect()),
+        RVal::Character(xs, at) => at.names.clone().or_else(|| char_values.then(||
+            xs.iter().map(|s| s.clone().unwrap_or_else(|| Arc::from("NA"))).collect())),
+        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => at.names.clone(),
+        _ => None,
+    }.filter(|v| v.len() == n)
 }
 
 /// `c(results...)` when every result is a length-1 atomic vector, else None.
@@ -248,8 +259,13 @@ pub fn bi_vapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let items = x.to_items()?;
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 3, &["X", "FUN", "FUN.VALUE", "USE.NAMES"]), env)?;
     if results.is_empty() { return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default())); }
-    simplify_scalars(&results)?.ok_or_else(|| R2Err {
-        msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })
+    let mut v = simplify_scalars(&results)?.ok_or_else(|| R2Err {
+        msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })?;
+    if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at))
+        = (result_names(&x, use_names(a), true, results.len()), &mut v) {
+        if at.names.is_none() { at.names = Some(ns); }
+    }
+    Ok(v)
 }
 
 // ── mapply (multivariate apply) ─────────────────────────────────────

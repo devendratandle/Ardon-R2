@@ -1,6 +1,6 @@
-# Ardon-R2 Function Reference — 564 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 573 Built-in Functions and Operators
 
-## Core (104)
+## Core (105)
 ```
 seq(from,to,by=)   Regular sequence; also seq(along=x), seq_len(n)
 rep(x,times=,each=)   Repeat a vector
@@ -47,6 +47,7 @@ unclass(x)          x without its class; a classed result becomes a list
 list(...)           Create named list
 data.frame(...)     Create data frame: data.frame(x=1:3, y=c("a","b","c"))
 matrix(data,nrow,ncol) Create matrix
+array(data,dim,dimnames) Array: two dims give a matrix, others a vector with dim (data recycled)
 as.numeric(x)       Convert to numeric
 as.character(x)     Convert to character
 as.integer(x)       Convert to integer
@@ -70,7 +71,7 @@ NA                  Missing value
 NULL                Null value
 seq_len(n)          1:n (length-safe; empty when n=0)
 seq_along(x)        1:length(x)
-unlist(x)           Flatten a list to an atomic vector
+unlist(x,recursive=TRUE,use.names=TRUE) Flatten a list: highest leaf type, factors combine, names as R (a.b, a1 a2)
 setNames(x,nm)      Return x with names set
 append(x,vals,after) Insert values into a vector
 invisible(x)        Return x without auto-printing
@@ -107,7 +108,7 @@ match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received
 ```
 
-## Math (51)
+## Math (52)
 ```
 abs(x)      Absolute value          sqrt(x)     Square root
 round(x,n)  Round to n digits       log(x)      Natural log
@@ -155,6 +156,7 @@ optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's metho
 optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, CG, L-BFGS-B (lower=, upper=), SANN, Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
 optimHess(par,fn,gr,...) Numerical Hessian as R's optimHess (central differences of the gradient)
 nlm(f,p,...)             Newton-type minimiser as R (UNCMIN line search, BFGS factor updates; gradient attr used) (→ $minimum, $estimate, $gradient, $code, $iterations)
+nlminb(start,objective,...) PORT minimiser as R (D. Gay; gradient=, hessian=, lower=, upper=, scale=, control=list(eval.max, iter.max, trace, abs.tol, rel.tol, x.tol, ...)) (→ $par, $objective, $convergence, $iterations, $evaluations, $message)
 ```
 
 ## Statistics (91)
@@ -434,7 +436,7 @@ regexpr(pat,x)      Find match position
 substring(x,first,last) Substring (vectorized first/last)
 ```
 
-## Apply Family (13)
+## Apply Family (20)
 ```
 mapply(FUN, ...)   Apply FUN element-wise over several vectors in parallel
 vapply(x,FUN,FUN.VALUE)   sapply with a declared result type and length
@@ -449,6 +451,13 @@ do.call(fun,args)   Call function with arg list
 Reduce(f,x,init)    Left-fold a binary function over x
 Filter(f,x)         Keep elements where f(x) is TRUE
 Map(f,...)          Apply f element-wise across vectors → list
+Find(f,x,right=FALSE,nomatch=NULL) First (last) element of x where f is TRUE
+lengths(x,use.names=TRUE) Length of each element of a list (names kept)
+Position(f,x,right=FALSE,nomatch=NA) Index of that element
+rapply(object,f,classes="ANY",deflt=NULL,how="unlist") Apply f recursively to the leaves of a list
+Vectorize(FUN,vectorize.args,SIMPLIFY=TRUE,USE.NAMES=TRUE) A version of FUN that loops over its arguments, as mapply
+.vectorize_call(...) Internal body of a Vectorize()d function
+sweep(x,MARGIN,STATS,FUN="-") FUN(x, STATS spread over rows (1) or columns (2)) for a matrix
 ```
 
 ## I/O (16)
