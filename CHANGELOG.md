@@ -8,6 +8,45 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### One NA module: NA and NaN alike in every reduction — 2026-12-14
+
+`r2_types::na` holds R's missing-value rules once. It has one reader for
+`na.rm`: TRUE/FALSE or a number; NA or a vector of another length is an
+error. It also holds the clean/reduce step for the columnar and boxed
+forms, and a warning queue for crates with no engine access. The
+reductions now built on it are sum, prod, mean, min, max, var, sd,
+median, range, and the sapply/apply fast paths. Those fast paths had
+their own copies of these reductions, in r2-engine and r2-data, and the
+copies disagreed with the builtins.
+
+Fixed, compared with R 4.6.2 (`tests/differential/cases/na_rules.R`):
+
+- `na.rm = TRUE` now drops NaN as well as NA (R's `is.na`). Before,
+  `sum(c(1, NA, NaN, 3), na.rm = TRUE)` gave NaN instead of 4.
+- min, max and range no longer skip NA and NaN: `max(c(1, NaN))` is NaN
+  and `range(c(1, NA))` is `NA NA`.
+- `min`/`max` of nothing is ±Inf with R's warning (was NA).
+- `mean(numeric(0))` is NaN (was NA).
+- var and sd of data holding NaN are NA, as in R (were NaN).
+- `median(c(1, NaN))` is NA (it panicked).
+- In the sapply fast path, sd and var now propagate NA instead of
+  dropping it.
+
+Where R does not fix the answer, R2 does: NA wins over NaN, so
+`sum(c(NaN, NA))` is NA (R documents that this can be either).
+
+Speed: the NA rules cost nothing on the common path. The values are
+reduced first and searched for NaN only when the result is NaN. min and
+max now run in eight SIMD lanes. At 1e7 against R 4.6.2: sum 6 vs 15 ms,
+mean 14 vs 36, max 6 vs 13 (was 12), var 34 vs 61, median 70 vs 296.
+
+Not changed yet: rowSums/colMeans, grouped reductions (r2-data,
+r2-arrow) and cumsum keep their own NA code, and move onto the module
+next. Matrices still store NA as NaN. Known gaps found on the way:
+`tryCatch(warning = )` is not supported, `min`/`max` of character
+vectors is unsupported, and function arguments are evaluated eagerly,
+so an error in one escapes a tryCatch inside the function.
+
 ### Building block: nlminb — 2026-12-04
 
 - **New: `nlminb()`**, R's PORT minimiser (David Gay's routines, ported line

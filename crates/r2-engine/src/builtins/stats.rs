@@ -27,7 +27,7 @@ fn sum_integer(a: &[EvalArg]) -> Option<RVal> {
         _ => false,
     };
     if vals.is_empty() || !vals.iter().all(|v| int_like(v)) { return None; }
-    let na_rm = gn(a, "na.rm").is_some_and(|v| matches!(v, RVal::Logical(l, _) if l.first() == Some(&Some(true))));
+    let na_rm = r2_types::na::na_rm(a).ok()? == r2_types::na::Na::Remove;
     let mut s: i64 = 0;
     for v in vals {
         match v {
@@ -61,11 +61,11 @@ pub(crate) fn bi_var(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
 }
 pub(crate) fn bi_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "max") { return r; } }
-    r2_stats::bi_max(a)
+    let r = r2_stats::bi_max(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_min(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "min") { return r; } }
-    r2_stats::bi_min(a)
+    let r = r2_stats::bi_min(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_prod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "prod") { return r; } }
@@ -440,4 +440,10 @@ pub(crate) fn bi_iqr(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     let q1 = x[n / 4];
     let q3 = x[3 * n / 4];
     Ok(rnum(q3 - q1))
+}
+
+/// Move warnings the shared NA module queued (r2_types::na::warn) into the
+/// engine's list, right after the builtin that raised them.
+pub(crate) fn flush_na_warnings(e: &mut Engine) {
+    for w in r2_types::na::take_warnings() { e.warnings.push(format!("Warning: {w}")); }
 }

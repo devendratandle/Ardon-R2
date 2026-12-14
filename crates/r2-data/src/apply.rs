@@ -43,30 +43,17 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
         }
     };
     match name {
-        "sum"  => { let v = coerce_reals(arg)?; let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|n| acc + n));
-                    Some(Ok(RVal::Numeric(vec![s].into(), Attrs::default()))) }
-        "mean" => { let v = coerce_reals(arg)?; let n = v.len() as f64;
-                    let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|val| acc + val));
-                    Some(Ok(RVal::Numeric(vec![s.map(|t| t / n)].into(), Attrs::default()))) }
-        "sd"   => { let v = coerce_reals(arg)?; let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-                    let n = nums.len(); if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-                    let mean = nums.iter().sum::<f64>() / n as f64;
-                    let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-                    Some(Ok(RVal::Numeric(vec![Some(var.sqrt())].into(), Attrs::default()))) }
-        "var"  => { let v = coerce_reals(arg)?; let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-                    let n = nums.len(); if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-                    let mean = nums.iter().sum::<f64>() / n as f64;
-                    let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-                    Some(Ok(RVal::Numeric(vec![Some(var)].into(), Attrs::default()))) }
-        "min"  => { let v = coerce_reals(arg)?;
-                    let m = v.iter().filter_map(|x| *x).fold(f64::INFINITY, f64::min);
-                    Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default()))) }
-        "max"  => { let v = coerce_reals(arg)?;
-                    let m = v.iter().filter_map(|x| *x).fold(f64::NEG_INFINITY, f64::max);
-                    Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default()))) }
-        "prod" => { let v = coerce_reals(arg)?;
-                    let p: Real = v.iter().try_fold(1.0f64, |acc, x| x.map(|n| acc * n));
-                    Some(Ok(RVal::Numeric(vec![p].into(), Attrs::default()))) }
+        // The same reductions as the builtins: r2_types::na rules.
+        "sum" | "mean" | "sd" | "var" | "min" | "max" | "prod" => {
+            coerce_reals(arg)?;
+            let a = [EvalArg { name: None, value: arg.clone() }];
+            Some(match name {
+                "sum" => r2_stats::bi_sum(&a), "mean" => r2_stats::bi_mean(&a),
+                "sd" => r2_stats::bi_sd(&a), "var" => r2_stats::bi_var(&a),
+                "min" => r2_stats::bi_min(&a), "max" => r2_stats::bi_max(&a),
+                _ => r2_stats::bi_prod(&a),
+            })
+        }
         "length" => {
             let n = match arg {
                 RVal::Numeric(v, _) => v.len(), RVal::Integer(v, _) => v.len(),

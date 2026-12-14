@@ -352,10 +352,10 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 pub fn bi_range(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let v = first(a).as_reals()?;
-    let min = v.iter().filter_map(|x| *x).fold(f64::INFINITY, f64::min);
-    let max = v.iter().filter_map(|x| *x).fold(f64::NEG_INFINITY, f64::max);
-    Ok(RVal::Numeric(vec![Some(min), Some(max)].into(), Attrs::default()))
+    // R's range: c(min, max) under the shared NA rules (r2_types::na).
+    let r = crate::on_clean(a, true, |x| (crate::extreme(x, false), crate::extreme(x, true)), |t| t.0.is_nan())?;
+    let (lo, hi) = match r { Ok((lo, hi)) => (Some(lo), Some(hi)), Err(m) => (m, m) };
+    Ok(RVal::Numeric(vec![lo, hi].into(), Attrs::default()))
 }
 
 // Phase K.8: which.min / which.max now route through r2-kernel's

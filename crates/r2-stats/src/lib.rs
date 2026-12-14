@@ -160,110 +160,102 @@ fn coerce_reals(arg: &RVal) -> Result<Vec<Real>, R2Err> {
     }
 }
 
-/// Whether `na.rm=TRUE` (or `=T`, or a non-zero numeric) was passed.
-fn na_rm_flag(args: &[EvalArg]) -> bool {
-    args.iter()
-        .find(|a| a.name.as_deref() == Some("na.rm"))
-        .map(|a| match &a.value {
-            RVal::Logical(l, _) => matches!(l.as_vec().first(), Some(Some(true))),
-            RVal::Numeric(n, _) => matches!(n.as_vec().first(), Some(Some(x)) if *x != 0.0),
-            RVal::Integer(i, _) => matches!(i.as_vec().first(), Some(Some(x)) if *x != 0),
-            _ => false,
-        })
-        .unwrap_or(false)
-}
-
-/// Columnar-aware reduction: for `RVal::Numeric` input, dispatches to
-/// `ColumnarF64::{sum,mean,min,max,prod}` on the cached `&[f64]` slice
-/// — no `Vec<Option<f64>>` materialisation. For other input types
-/// (Integer/Logical/Matrix) falls back to coercing into `Vec<Real>` and
-/// then the legacy `&[Real]` kernel path.
-///
-/// The R-style `na.rm=` flag is honored: `na.rm=TRUE` drops NAs before
-/// reducing (the columnar path passes the flag to `ColumnarF64`; the
-/// fallback path filters `None` out of the boxed form). Default `false`
-/// → NA propagates, matching R.
-macro_rules! reduce_builtin {
-    ($name:ident, $stats_fn:path, $col_method:ident, $variadic:expr) => {
-        pub fn $name(args: &[EvalArg]) -> Result<RVal, R2Err> {
-            let na_rm = na_rm_flag(args);
-            let data_args: Vec<&EvalArg> =
-                args.iter().filter(|a| a.name.as_deref() != Some("na.rm")).collect();
-            // Single data arg: F.3 columnar fast path on the cached &[f64].
-            if data_args.len() <= 1 {
-                if let Some(arg) = data_args.first() {
-                    if let RVal::Numeric(v, _) = &arg.value {
-                        let col = v.columnar();
-                        return Ok(RVal::Numeric(vec![col.$col_method(na_rm)].into(), Attrs::default()));
-                    }
-                }
-                let arg = data_args.first().map(|a| a.value.clone()).unwrap_or(RVal::Null);
-                let mut opts = coerce_reals(&arg)?;
-                if na_rm { opts.retain(|x| x.is_some()); }
-                return Ok(RVal::Numeric(vec![$stats_fn(&opts)].into(), Attrs::default()));
-            }
-            // Multiple data args: variadic fns (sum/min/max) combine ALL of
-            // them; non-variadic (mean) use only the first, matching R.
-            let mut opts: Vec<Real> = Vec::new();
-            if $variadic { for a in &data_args { opts.extend(coerce_reals(&a.value)?); } }
-            else { opts = coerce_reals(&data_args[0].value)?; }
-            if na_rm { opts.retain(|x| x.is_some()); }
-            Ok(RVal::Numeric(vec![$stats_fn(&opts)].into(), Attrs::default()))
+/// Run `f` on the present values of the data arguments (every one when
+/// `variadic`, else the first), cleaned by `r2_types::na`: `na.rm` read
+/// once, NA and NaN dropped together, NA winning over NaN when kept.
+/// A missing input gives `Err(missing)` without calling `f`.
+/// `nan_out` says whether a result is NaN (see `na::reduce_columnar`).
+pub(crate) fn on_clean<T>(
+    args: &[EvalArg], variadic: bool, f: impl Fn(&[f64]) -> T, nan_out: impl Fn(&T) -> bool,
+) -> Result<Result<T, Real>, R2Err> {
+    use r2_types::na::{self, Clean};
+    let na_mode = na::na_rm(args)?;
+    let data = na::data_args(args);
+    let data = if variadic { &data[..] } else { &data[..data.len().min(1)] };
+    if let [one] = data {
+        if let RVal::Numeric(v, _) = &one.value {
+            let col = v.columnar();
+            return Ok(na::reduce_columnar(col.values(), col.valid_bits(), col.null_count(), na_mode, f, nan_out));
         }
-    };
-}
-
-reduce_builtin!(bi_sum,  sum,  sum,  true);
-reduce_builtin!(bi_mean, mean, mean, false);
-reduce_builtin!(bi_min,  min,  min,  true);
-reduce_builtin!(bi_max,  max,  max,  true);
-
-/// Var/Sd/Median don't have ColumnarF64 implementations yet — keep the
-/// legacy `Vec<Real>` path via the kernel `reduce` dispatcher. (Migrating
-/// these is a follow-up; their cost is dominated by the algorithm, not
-/// the boxed-form conversion.)
-macro_rules! reduce_builtin_legacy {
-    ($name:ident, $stats_fn:path, $variadic:expr, $dense:expr) => {
-        pub fn $name(args: &[EvalArg]) -> Result<RVal, R2Err> {
-            let na_rm = na_rm_flag(args);
-            let data_args: Vec<&EvalArg> =
-                args.iter().filter(|a| a.name.as_deref() != Some("na.rm")).collect();
-            if data_args.len() <= 1 {
-                if let Some(arg) = data_args.first() {
-                    if let RVal::Numeric(v, _) = &arg.value {
-                        // No NA: the L1 block on the stored slice, no boxing.
-                        let dense: Option<fn(&[f64]) -> Option<f64>> = $dense;
-                        if let Some(f) = dense {
-                            let col = v.columnar();
-                            if col.is_dense() { return Ok(RVal::Numeric(vec![f(col.values())].into(), Attrs::default())); }
-                            if na_rm { return Ok(RVal::Numeric(vec![f(&col.valid_values())].into(), Attrs::default())); }
-                        }
-                        if na_rm {
-                            let opts: Vec<Real> =
-                                v.as_vec().iter().copied().filter(|x| x.is_some()).collect();
-                            return Ok(RVal::Numeric(vec![$stats_fn(&opts)].into(), Attrs::default()));
-                        }
-                        return Ok(RVal::Numeric(vec![$stats_fn(v)].into(), Attrs::default()));
-                    }
-                }
-                let arg = data_args.first().map(|a| a.value.clone()).unwrap_or(RVal::Null);
-                let mut opts = coerce_reals(&arg)?;
-                if na_rm { opts.retain(|x| x.is_some()); }
-                return Ok(RVal::Numeric(vec![$stats_fn(&opts)].into(), Attrs::default()));
-            }
-            let mut opts: Vec<Real> = Vec::new();
-            if $variadic { for a in &data_args { opts.extend(coerce_reals(&a.value)?); } }
-            else { opts = coerce_reals(&data_args[0].value)?; }
-            if na_rm { opts.retain(|x| x.is_some()); }
-            Ok(RVal::Numeric(vec![$stats_fn(&opts)].into(), Attrs::default()))
+    }
+    let (mut all, mut miss) = (Vec::new(), None);
+    for a in data {
+        match na::clean_reals(&coerce_reals(&a.value)?, na_mode) {
+            Clean::Values(xs) => all.extend_from_slice(&xs),
+            Clean::Missing(m) => miss = na::worst(miss, m),
         }
-    };
+    }
+    Ok(match miss { Some(m) => Err(m), None => Ok(f(&all)) })
 }
 
-reduce_builtin_legacy!(bi_prod,   prod,   true,  Some(|x| Some(r2_arrow::rsum::prod(x))));
-reduce_builtin_legacy!(bi_var,    var,    false, Some(|x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x))));
-reduce_builtin_legacy!(bi_sd,     sd,     false, Some(|x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x).sqrt())));
-reduce_builtin_legacy!(bi_median, median, false, None);
+fn num(x: Real) -> RVal { RVal::Numeric(vec![x].into(), Attrs::default()) }
+
+/// R's `min`/`max`: NaN if any value is NaN, +-Inf with R's warning when
+/// there is no value.
+pub(crate) fn extreme(xs: &[f64], is_max: bool) -> f64 {
+    if xs.is_empty() {
+        let (name, inf) = if is_max { ("max", "-Inf") } else { ("min", "Inf") };
+        r2_types::na::warn(format!("no non-missing arguments to {name}; returning {inf}"));
+        return if is_max { f64::NEG_INFINITY } else { f64::INFINITY };
+    }
+    if is_max { lanes::<true>(xs) } else { lanes::<false>(xs) }
+}
+
+/// Eight lanes of plain compares (they vectorise; `f64::max` would not),
+/// NaN tracked on the side and returned when seen.
+fn lanes<const MAX: bool>(xs: &[f64]) -> f64 {
+    #[inline(always)]
+    fn better<const MAX: bool>(x: f64, m: f64) -> bool { if MAX { x > m } else { x < m } }
+    let init = if MAX { f64::NEG_INFINITY } else { f64::INFINITY };
+    let mut acc = [init; 8];
+    let mut nan = false;
+    let chunks = xs.chunks_exact(8);
+    let tail = chunks.remainder();
+    for c in chunks {
+        for i in 0..8 { let x = c[i]; nan |= x.is_nan(); if better::<MAX>(x, acc[i]) { acc[i] = x; } }
+    }
+    for &x in tail { nan |= x.is_nan(); if better::<MAX>(x, acc[0]) { acc[0] = x; } }
+    if nan { return f64::NAN; }
+    acc.iter().copied().fold(init, |m, x| if better::<MAX>(x, m) { x } else { m })
+}
+
+/// The median; NaN if any value is NaN (made NA by the caller), NA if empty.
+fn median_clean(xs: &[f64]) -> Real {
+    let n = xs.len();
+    if n == 0 { return None; }
+    if xs.iter().any(|x| x.is_nan()) { return Some(f64::NAN); }
+    let mut buf = xs.to_vec();
+    let (lower, mid, _) = buf.select_nth_unstable_by(n / 2, f64::total_cmp);
+    let hi = *mid;
+    if n % 2 == 1 { return Some(hi); }
+    let lo = lower.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some((lo + hi) / 2.0)
+}
+
+fn nan(x: &f64) -> bool { x.is_nan() }
+fn nan_opt(x: &Real) -> bool { x.is_some_and(f64::is_nan) }
+
+/// A reduction to one double: the value, or the missing value it became.
+fn one(r: Result<f64, Real>) -> RVal { num(r.map(Some).unwrap_or_else(|m| m)) }
+/// var/sd/median: any missing value (NA or NaN) makes the result NA, as in R.
+fn one_na(r: Result<Real, Real>) -> RVal { num(r.unwrap_or(None)) }
+
+pub fn bi_sum(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::sum, nan)?)) }
+pub fn bi_prod(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::prod, nan)?)) }
+pub fn bi_mean(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    Ok(one(on_clean(args, false, |x| if x.is_empty() { f64::NAN } else { r2_arrow::rsum::mean(x) }, |m| m.is_nan())?))
+}
+pub fn bi_min(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, false), nan)?)) }
+pub fn bi_max(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, true), nan)?)) }
+pub fn bi_var(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    Ok(one_na(on_clean(args, false, |x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x)), nan_opt)?))
+}
+pub fn bi_sd(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    Ok(one_na(on_clean(args, false, |x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x).sqrt()), nan_opt)?))
+}
+pub fn bi_median(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    Ok(one_na(on_clean(args, false, median_clean, nan_opt)?))
+}
 
 /// Returns the list of (name, function-pointer) pairs this crate exports.
 /// r2-engine's startup calls this and adds each entry to its registry.

@@ -3170,6 +3170,7 @@ dependencies = [
  "r2-arrow",
  "r2-kernel",
  "r2-oracle",
+ "r2-stats",
  "r2-types",
 ]
 

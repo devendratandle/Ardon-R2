@@ -45,6 +45,7 @@ mod expr;
 mod factor;
 mod sort;
 pub mod intern;
+pub mod na;
 pub use intern::{intern, intern_string, str_eq, StrIds};
 mod replace;
 mod numfmt;
