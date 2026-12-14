@@ -213,7 +213,7 @@ eligible.
 
 Every release is gated by a differential harness that runs identical scripts
 under R2 and CRAN R and compares numerically (`tests/differential/run.sh`):
-**27/27 cases pass, 2026-09-28** (matrix arithmetic, indexing,
+**79/79 cases pass against R 4.6.2, 2026-12-14** (matrix arithmetic, indexing,
 statistics, lm/glm, data frames, strings, control flow, numeric edge
 semantics, closures/environments, default args, indexed-loop math, matrix
 metadata, merge/join semantics, factors, sorting and collation, element
@@ -267,7 +267,7 @@ maths and distribution rows** (1.0–28×), **2.6–34× on linear algebra**
 against R's reference BLAS/LAPACK, **2–14× on most data handling**
 (`merge`, `aggregate`, `table`), **3.7× on `glm`**, and **6–29,000× on
 compiled user formulas and loops** — while giving R's answer on every row
-(42 of 56 bit-identical, the rest within summation-order rounding; 77/77
+(42 of 56 bit-identical, the rest within summation-order rounding; 79/79
 differential cases).
 
 **R is ahead where R functions are called many times**: the optimisers

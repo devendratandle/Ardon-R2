@@ -86,10 +86,11 @@ impl Engine {
         if responses.is_empty() {
             return Err(R2Err { msg: "aggregate(): formula needs at least one response on the LHS".into(), kind: ErrKind::Runtime });
         }
-        // Resolve FUN: named FUN=, else first positional arg after the
-        // formula (skipping data=).
+        // Resolve FUN: named FUN=, else the next positional argument after
+        // the formula and, when `data` was given by position, after it too.
+        let skip = if args.iter().any(|a| a.name.as_deref() == Some("data")) { 0 } else { 1 };
         let fun_expr = args.iter().find(|a| a.name.as_deref() == Some("FUN"))
-            .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()))
+            .or_else(|| args.iter().skip(1).filter(|a| a.name.is_none()).nth(skip))
             .map(|a| &a.value);
         let f = match fun_expr {
             Some(e) => self.eval_in(e, env)?,
@@ -106,16 +107,7 @@ impl Engine {
         }
         // na.action = na.omit: a row with an NA (or NaN) in any response or
         // grouping column leaves the model frame first.
-        let elem_na = |v: &RVal, i: usize| -> bool {
-            match v {
-                RVal::Numeric(x, _) => x.get(i).is_none_or(|z| z.is_none_or(f64::is_nan)),
-                RVal::Integer(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Logical(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Character(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Factor(f) => f.codes.get(i).is_none_or(|z| z.is_none()),
-                _ => false,
-            }
-        };
+        let elem_na = r2_types::na::is_na_at;
         let n = groups.first().map_or(0, |(_, v)| rval_length(v));
         let keep: Vec<usize> = (0..n).filter(|&i| !responses.iter().chain(groups.iter()).any(|(_, v)| elem_na(v, i))).collect();
         let trim = |cols: &[(Arc<str>, RVal)]| -> Vec<(Arc<str>, RVal)> {

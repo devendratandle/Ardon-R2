@@ -277,7 +277,7 @@ fn numeric_columns(e: &mut Engine, v: &RVal) -> Result<(usize, Vec<Vec<Option<f6
 }
 
 fn na_rm_arg(a: &[EvalArg]) -> bool {
-    gn(a, "na.rm").and_then(|v| v.scalar_f64().ok().flatten()).is_some_and(|x| x != 0.0)
+    r2_types::na::na_rm(a).is_ok_and(|m| m == r2_types::na::Na::Remove)
 }
 
 /// R's sum (mean = true: the mean) of one run of values.
@@ -287,6 +287,8 @@ fn r_total(vals: impl Iterator<Item = Option<f64>>, na_rm: bool, mean: bool) -> 
     let mut count = 0usize;
     for v in vals {
         match v {
+            // r2_types::na rules: na.rm drops NaN too; NA wins over NaN.
+            Some(x) if na_rm && x.is_nan() => {}
             Some(x) => { acc.add(x); count += 1; }
             None if na_rm => {}
             None => return None,

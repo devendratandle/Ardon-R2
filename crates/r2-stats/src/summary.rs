@@ -282,17 +282,30 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Phase memory.scratch: use the per-thread pool for the sorted
     // workspace. Quantile is a sort-then-index pattern, classic
     // "materialise and discard" use case.
+    // r2_types::na rules: na.rm drops NA and NaN; without it R refuses.
+    let na_mode = r2_types::na::na_rm(a)?;
     let input = first(a).as_reals()?;
     let needed = input.len();
     let mut v = r2_memory::scratch_acquire(needed);
-    for x in input.iter() { if let Some(n) = x { v.push(*n); } }
+    for x in input.iter() {
+        match x {
+            Some(n) if !n.is_nan() => v.push(*n),
+            _ if na_mode == r2_types::na::Na::Remove => {}
+            _ => {
+                r2_memory::scratch_release(v);
+                return Err(R2Err { msg: "missing values and NaN's not allowed if 'na.rm' is FALSE".into(), kind: ErrKind::Runtime });
+            }
+        }
+    }
     if v.is_empty() {
         r2_memory::scratch_release(v);
         return Ok(rna());
     }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let probs: Vec<f64> = if a.len() > 1 {
-        nth(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect()
+    v.sort_by(f64::total_cmp);
+    // probs: by name, else the second unnamed argument.
+    let probs_arg = named(a, "probs").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
+    let probs: Vec<f64> = if let Some(p) = probs_arg {
+        p.as_reals()?.into_iter().filter_map(|x| x).collect()
     } else {
         vec![0.0, 0.25, 0.5, 0.75, 1.0]
     };

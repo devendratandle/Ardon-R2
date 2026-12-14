@@ -52,8 +52,9 @@ fn scan_combine(op: ScanOp, acc: f64, v: f64) -> f64 {
     match op {
         ScanOp::Cumsum => acc + v,
         ScanOp::Cumprod => acc * v,
-        ScanOp::Cummax => acc.max(v),
-        ScanOp::Cummin => acc.min(v),
+        // NaN carries on, as R (f64::max would skip it).
+        ScanOp::Cummax => if acc.is_nan() || v.is_nan() { f64::NAN } else { acc.max(v) },
+        ScanOp::Cummin => if acc.is_nan() || v.is_nan() { f64::NAN } else { acc.min(v) },
     }
 }
 

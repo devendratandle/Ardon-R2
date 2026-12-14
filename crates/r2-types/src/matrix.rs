@@ -153,15 +153,22 @@ impl Matrix {
     /// not scaled). `scale()` and `prcomp()` both stand on this.
     pub fn center_scale(&self, center: bool, scale: bool, floor: impl Fn(f64) -> f64) -> (Matrix, Vec<f64>, Vec<f64>) {
         let (m, n) = (self.nrow, self.ncol);
-        let centers = if center { self.col_means() } else { vec![0.0; n] };
+        // R's scale.default: the centre is colMeans(x, na.rm = TRUE) and the
+        // divisor the root mean square of the present values (NA and NaN,
+        // stored as NaN here, are left out of both and stay NaN).
+        let present = |col: &[f64]| col.iter().copied().filter(|v| !v.is_nan()).collect::<Vec<f64>>();
+        let centers: Vec<f64> = if center {
+            (0..n).map(|c| { let p = present(self.col_slice(c)); p.iter().sum::<f64>() / p.len() as f64 }).collect()
+        } else { vec![0.0; n] };
         let mut x = self.data.to_vec();
         let mut divisors = vec![1.0; n];
         for c in 0..n {
             let col = &mut x[c * m..(c + 1) * m];
             if center { for v in col.iter_mut() { *v -= centers[c]; } }
             if scale {
-                let ss: f64 = col.iter().map(|v| v * v).sum();
-                divisors[c] = floor((ss / (m.max(2) - 1) as f64).sqrt());
+                let p = present(col);
+                let ss: f64 = p.iter().map(|v| v * v).sum();
+                divisors[c] = floor((ss / (p.len().max(2) - 1) as f64).sqrt());
                 for v in col.iter_mut() { *v /= divisors[c]; }
             }
         }

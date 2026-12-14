@@ -139,6 +139,18 @@ pub fn clean_reals(values: &[Real], na: Na) -> Clean<'static> {
     }
 }
 
+/// R's `is.na(v)[i]` for an atomic vector or factor: NA, and NaN for doubles.
+pub fn is_na_at(v: &RVal, i: usize) -> bool {
+    match v {
+        RVal::Numeric(x, _) => x.get(i).is_some_and(|e| e.is_none_or(f64::is_nan)),
+        RVal::Integer(x, _) => x.get(i).is_some_and(|e| e.is_none()),
+        RVal::Logical(x, _) => x.get(i).is_some_and(|e| e.is_none()),
+        RVal::Character(x, _) => x.get(i).is_some_and(|e| e.is_none()),
+        RVal::Factor(f) => f.codes.get(i).is_some_and(|e| e.is_none()),
+        _ => false,
+    }
+}
+
 /// Combine the missing values of several pieces: NA wins over NaN.
 pub fn worst(a: Option<Real>, b: Real) -> Option<Real> {
     match (a, b) {

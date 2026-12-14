@@ -40,12 +40,35 @@ reduced first and searched for NaN only when the result is NaN. min and
 max now run in eight SIMD lanes. At 1e7 against R 4.6.2: sum 6 vs 15 ms,
 mean 14 vs 36, max 6 vs 13 (was 12), var 34 vs 61, median 70 vs 296.
 
-Not changed yet: rowSums/colMeans, grouped reductions (r2-data,
-r2-arrow) and cumsum keep their own NA code, and move onto the module
-next. Matrices still store NA as NaN. Known gaps found on the way:
+Second step, the other NA sites
+(`tests/differential/cases/na_rules_more.R`):
+
+- Data-frame `colSums`/`colMeans`/`rowSums`/`rowMeans`, and
+  tapply/aggregate per group, now drop NaN under `na.rm = TRUE`. Before,
+  `tapply(x, g, sum, na.rm = TRUE)` gave NaN for a group holding a NaN.
+- Per-group var/sd/median of a missing value are NA, as in R.
+- `cummax`/`cummin` carry NaN forward; they skipped it before.
+- `which.max`/`which.min` skip NA and NaN. Before, they returned nothing
+  whenever an NA was present, and a code comment wrongly said R did the
+  same.
+- `quantile`: `na.rm = TRUE` drops NaN (NaN used to panic). Without
+  `na.rm`, a missing value is R's error. `quantile(x, na.rm = TRUE)` no
+  longer reads `na.rm` as `probs`.
+- `scale()` centres and scales over the present values only, as R does.
+  One NaN used to turn its whole column into NaN.
+- `aggregate(y ~ g, df, FUN)` with `df` given by position took `df` as
+  FUN and failed with "not callable".
+- `r2_types::na::is_na_at` is R's `is.na(v)[i]` for any atomic vector,
+  now shared with the formula interface's na.omit.
+
+Matrices still store NA as NaN. So matrix `rowSums`/`colSums` without
+`na.rm`, and `rowsum`, print NaN or NA where R tells the two apart; that
+is a data-model change for later. Known gaps found on the way:
 `tryCatch(warning = )` is not supported, `min`/`max` of character
 vectors is unsupported, and function arguments are evaluated eagerly,
-so an error in one escapes a tryCatch inside the function.
+so an error in one escapes a tryCatch inside the function. A formula
+works only inside the calls that take one: `f <- y ~ g` on its own is
+evaluated as an expression and fails.
 
 ### Building block: nlminb — 2026-12-04
 

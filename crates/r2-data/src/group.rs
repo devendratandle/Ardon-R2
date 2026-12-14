@@ -130,9 +130,13 @@ impl Reducer {
     /// values in row order (None = NA).
     pub fn apply(self, vals: &[Real], na_rm: bool) -> Real {
         if self == Reducer::Length { return Some(vals.len() as f64); }
-        let dense: Vec<f64> = if na_rm { vals.iter().flatten().copied().collect() } else {
-            let d: Option<Vec<f64>> = vals.iter().copied().collect();
-            d?
+        // r2_types::na rules: na.rm drops NA and NaN; kept, NA wins over NaN,
+        // and var/sd/median of a missing value are NA.
+        use r2_types::na::{clean_reals, Clean, Na};
+        let dense: Vec<f64> = match clean_reals(vals, if na_rm { Na::Remove } else { Na::Keep }) {
+            Clean::Values(v) => v.into_owned(),
+            Clean::Missing(_) if matches!(self, Reducer::Var | Reducer::Sd | Reducer::Median) => return None,
+            Clean::Missing(m) => return m,
         };
         use r2_arrow::rsum;
         match self {
