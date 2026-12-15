@@ -14,7 +14,7 @@ opponents. Neither one's numbers belong in the other.
 
 | Report | Compares | Status |
 |---|---|---|
-| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-12-04 against R 4.6.2, 63 rows (GPU table from v0.3.8); 79/79 differential cases (2026-12-14) |
+| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-12-04 against R 4.6.2, 63 rows (GPU table from v0.3.8); 81/81 differential cases (2026-12-14) |
 | [`llm/REPORT.md`](llm/REPORT.md) | **R2 vs PyTorch and JAX** — f32 LLM training, `sgemm`, attention, tokenizer | Current. Also lists what measured *worse*, so it isn't retried |
 
 The R comparison is one script, [`v042/suite.R`](v042/suite.R), run unchanged

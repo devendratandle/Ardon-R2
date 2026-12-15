@@ -392,6 +392,8 @@ pub(crate) fn fmt_f64(n: f64) -> String {
 /// The class vector of a value (explicit `class` attr, else implicit type).
 pub(crate) fn class_names(v: &RVal) -> Vec<String> {
     match v {
+        // A resolved formula (eval.rs, BinOp::Tilde) is a list underneath.
+        RVal::List(..) if crate::formula_call::formula_expr(v).is_some() => vec!["formula".into()],
         RVal::Numeric(_, at) | RVal::Integer(_, at)
         | RVal::Character(_, at) | RVal::Logical(_, at) | RVal::List(_, at) => {
             let classes = at.classes();

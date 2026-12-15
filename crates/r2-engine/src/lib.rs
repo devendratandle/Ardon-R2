@@ -97,6 +97,7 @@ mod formula_call;  // lm(y ~ x, data = df) and friends: the formula interface
 mod special_forms; // NSE calls intercepted before argument evaluation
 mod s3;            // UseMethod, NextMethod, and methods for builtins and operators
 mod call;          // call_fn: builtins, closures, type constructors
+mod lazy;          // lazy expression parameters, capture.output
 mod jit_call;      // the compiled fast path of a closure call
 use packages::*;
 pub use registry::{FunctionRegistry, PackageLayer, PackageTier};
@@ -146,6 +147,9 @@ pub struct Engine {
     types: HashMap<Arc<str>, TypeDef>,
     methods: HashMap<(Arc<str>, Arc<str>), Method>,
     pub(crate) warnings: Vec<String>,
+    /// Active `tryCatch(..., warning = )` handlers: while above zero, a
+    /// warning raised by a builtin unwinds as `ErrKind::Warning` (call.rs).
+    pub(crate) warn_catch: usize,
     /// Depth of `suppressMessages(...)` calls being evaluated; `message()`
     /// prints nothing while it is above zero.
     pub(crate) quiet_messages: u32,
@@ -167,14 +171,18 @@ pub struct Engine {
     /// Master switch — disabled via env `R2_JIT=0`. Default on.
     jit_enabled: bool,
     /// Call frames for NSE (Phase L.3): pushed ONLY when calling a closure
-    /// whose body uses substitute/match.call/sys.call (see `nse_cache`).
+    /// whose body uses substitute/match.call/sys.call (see `call_cache`).
     /// `substitute`/`match.call`/`sys.call` read the top frame. Empty for
     /// the overwhelmingly common non-NSE call — zero hot-path cost.
     nse_stack: Vec<NseFrame>,
-    /// Gate cache: `Arc::as_ptr(&closure.body)` → (retained Arc, uses_nse?).
-    /// The Arc is retained to defeat pointer recycling (same fix as
-    /// `jit_cache`). Computed once per unique closure body.
-    nse_cache: HashMap<usize, (Arc<Expr>, bool)>,
+    /// Per closure body, keyed by `Arc::as_ptr(&closure.body)` with the Arc
+    /// retained against pointer reuse: NSE gate, lazy parameters, default
+    /// stand-ins (lazy.rs `call_info`).
+    pub(crate) call_cache: lazy::CallCache,
+    /// The visibility a forced promise left, for capture.output (lazy.rs).
+    pub(crate) forced_visible: Option<bool>,
+    /// Promises being forced, (frame, name): R's recursive-default guard.
+    pub(crate) forcing: Vec<(usize, Arc<str>)>,
     /// Names of functions that could be S3 methods (`print.money`), so a
     /// builtin or an operator looks for one only when one could exist.
     pub(crate) s3_names: std::collections::HashSet<Arc<str>>,
@@ -283,7 +291,7 @@ impl Engine {
             installed: self.installed.clone(),
             types: self.types.clone(),
             methods: self.methods.clone(),
-            warnings: Vec::new(), quiet_messages: 0,
+            warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             // Carry the caller's frame stack (Arc clones — frames are shared
             // live envs guarded by RwLock) so a mapped closure still sees
             // enclosing-function locals. Pure map closures only read.
@@ -291,7 +299,9 @@ impl Engine {
             jit_cache: HashMap::new(),
             jit_enabled: self.jit_enabled,
             nse_stack: Vec::new(),
-            nse_cache: HashMap::new(),
+            call_cache: Default::default(),
+            forced_visible: None,
+            forcing: Vec::new(),
             s3_names: self.s3_names.clone(),
             s3_stack: Vec::new(),
         }
@@ -363,12 +373,14 @@ impl Engine {
                 paths
             },
             installed: HashMap::new(),
-            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), quiet_messages: 0,
+            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             frames: Vec::new(),
             jit_cache: HashMap::new(),
             jit_enabled: std::env::var("R2_JIT").map(|v| v != "0").unwrap_or(true),
             nse_stack: Vec::new(),
-            nse_cache: HashMap::new(),
+            call_cache: Default::default(),
+            forced_visible: None,
+            forcing: Vec::new(),
             s3_names: Default::default(),
             s3_stack: Vec::new(),
         };

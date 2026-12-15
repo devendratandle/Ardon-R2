@@ -46,8 +46,10 @@ impl Engine {
             "tryCatch" => self.nse_try_catch(args, env)?,
             // suppressWarnings(expr): run expr, drop the warnings it raised.
             "suppressWarnings" if !args.is_empty() => {
-                let before = self.warnings.len();
+                // Muffled warnings never reach an enclosing tryCatch(warning=).
+                let (before, catching) = (self.warnings.len(), std::mem::take(&mut self.warn_catch));
                 let out = self.eval_in(&args[0].value, env);
+                self.warn_catch = catching;
                 self.warnings.truncate(before);
                 out?
             }
@@ -71,6 +73,17 @@ impl Engine {
             "lm" | "glm" | "t.test" | "wilcox.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
                 | "lmer" | "aggregate" | "boxplot" => return self.formula_call(fname, func, args, env),
             "system.time" if !args.is_empty() => self.nse_system_time(&args[0].value, env)?,
+            "capture.output" => self.nse_capture_output(args, env)?,
+            // match.arg(arg) with no choices: the choices are the default of
+            // that parameter in the calling function, as R reads them.
+            "match.arg" if args.len() == 1 && args[0].name.is_none() => {
+                let Expr::Symbol(pn) = &args[0].value else { return Ok(None) };
+                let Some(d) = self.nse_stack.last().and_then(|f| f.params.iter().find(|p| &p.name == pn).and_then(|p| p.default.clone())) else { return Ok(None) };
+                let choices = self.eval_in(&d, env)?;
+                let value = self.eval_in(&args[0].value, env)?;
+                let ea = [EvalArg { name: None, value }, EvalArg { name: None, value: choices }];
+                builtins::core::bi_match_arg(self, &ea, env)?
+            }
             _ => return Ok(None),
         };
         Ok(Some(v))
@@ -89,7 +102,7 @@ impl Engine {
             let value = match &a.value {
                 Expr::Symbol(sym) if is_data && a.name.is_none() => rstr(sym),
                 // A variable holding the name wins over the bare symbol.
-                Expr::Symbol(sym) if i == 0 => env.lookup(sym).unwrap_or_else(|| rstr(sym)),
+                Expr::Symbol(sym) if i == 0 => match env.lookup(sym) { Some(v) => self.force_binding(sym, v, env)?, None => rstr(sym) },
                 e => self.eval_in(e, env)?,
             };
             ea.push(EvalArg { name: a.name.clone(), value });
@@ -145,6 +158,7 @@ impl Engine {
             let Some(v) = env.lookup(&n).or_else(|| self.global_env.lookup(&n)) else {
                 return Err(R2Err { msg: format!("object '{}' not found", n), kind: ErrKind::Runtime });
             };
+            let v = self.force_binding(&n, v, env)?;
             items.push((n, v));
         }
         builtins::session::save_named(&items, &file)?;
@@ -271,9 +285,22 @@ impl Engine {
             None => return Ok(RVal::Null),
         };
         let finally = args.iter().find(|a| a.name.as_deref() == Some("finally")).map(|a| a.value.clone());
-        let out = match self.eval_in(expr, env) {
+        let on_warning = args.iter().find(|a| a.name.as_deref() == Some("warning")).map(|a| a.value.clone());
+        if on_warning.is_some() { self.warn_catch += 1; }
+        let result = self.eval_in(expr, env);
+        if on_warning.is_some() { self.warn_catch -= 1; }
+        let out = match result {
             Ok(v) => Ok(v),
-            Err(e) if matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt) => Err(e),
+            // A warning signalled inside expr: R unwinds here and calls the
+            // handler with the condition; without a handler it passes on.
+            Err(e) if e.kind == ErrKind::Warning => match &on_warning {
+                Some(h) => {
+                    let handler = self.eval_in(h, env)?;
+                    self.call_fn(&handler, &[EvalArg { name: None, value: warning_condition(&e.msg) }], env)
+                }
+                None => Err(e),
+            },
+            Err(e) if matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt | ErrKind::Warning) => Err(e),
             Err(e) => {
                 if let Some(h) = args.iter().find(|a| a.name.as_deref() == Some("error")) {
                     let handler = self.eval_in(&h.value, env)?;
@@ -291,7 +318,7 @@ impl Engine {
     fn nse_try(&mut self, args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
         let Some(expr) = args.iter().find(|a| a.name.is_none()) else { return Ok(RVal::Null) };
         match self.eval_in(&expr.value, env) {
-            Err(e) if !matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt) => {
+            Err(e) if !matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt | ErrKind::Warning) => {
                 let silent = match args.iter().find(|a| a.name.as_deref() == Some("silent")) {
                     Some(s) => self.eval_in(&s.value, env)?.as_logicals().ok()
                         .and_then(|v| v.first().copied().flatten()).unwrap_or(false),
@@ -465,6 +492,17 @@ impl Engine {
 pub(crate) fn condition(msg: &str) -> RVal {
     let mut attrs = Attrs::default();
     attrs.set_classes(["simpleError", "error", "condition"].iter().map(|c| Arc::from(*c)).collect());
+    RVal::List(vec![
+        (Some(Arc::from("message")), RVal::Character(vec![Some(Arc::from(msg))].into(), Attrs::default())),
+        (Some(Arc::from("call")), RVal::Null),
+    ], attrs)
+}
+
+/// A warning condition, as `tryCatch(warning = function(w) ...)` receives:
+/// class simpleWarning/warning/condition, message and call.
+pub(crate) fn warning_condition(msg: &str) -> RVal {
+    let mut attrs = Attrs::default();
+    attrs.set_classes(["simpleWarning", "warning", "condition"].iter().map(|c| Arc::from(*c)).collect());
     RVal::List(vec![
         (Some(Arc::from("message")), RVal::Character(vec![Some(Arc::from(msg))].into(), Attrs::default())),
         (Some(Arc::from("call")), RVal::Null),

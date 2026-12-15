@@ -18,7 +18,19 @@ impl Engine {
     pub(crate) fn formula_call(&mut self, fname: &str, func: &Expr, args: &[CallArg],
                                env: &EnvRef) -> Result<Option<RVal>, R2Err> {
         let Some(first_arg) = args.first() else { return Ok(None) };
-        let Expr::Binary { op: BinOp::Tilde, lhs, rhs } = &first_arg.value else { return Ok(None) };
+        // The formula written in the call, or one held in a variable
+        // (`f <- y ~ g; lm(f, df)`): its expression is read from the value.
+        let stored: Arc<Expr>;
+        let tilde: &Expr = match &first_arg.value {
+            e @ Expr::Binary { op: BinOp::Tilde, .. } => e,
+            Expr::Symbol(s) => {
+                let Some(e) = env.lookup(s).or_else(|| self.global_env.lookup(s)).and_then(|v| formula_expr(&v)) else { return Ok(None) };
+                stored = e;
+                &stored
+            }
+            _ => return Ok(None),
+        };
+        let Expr::Binary { op: BinOp::Tilde, lhs, rhs } = tilde else { return Ok(None) };
         // Find the data frame: `data=` by name, else R's positional
         // convention — the first UNNAMED argument after the formula (so
         // `lm(y ~ x, df)` works like `lm(y ~ x, data=df)`).
@@ -256,4 +268,14 @@ impl Engine {
 fn call_text_arg(func: &Expr, args: &[CallArg]) -> EvalArg {
     let call = Expr::Call { func: Box::new(func.clone()), args: args.to_vec() };
     EvalArg { name: Some(Arc::from("_call")), value: rstr(&fmt_expr(&call)) }
+}
+
+/// The expression of a formula value: an unevaluated `y ~ x` (`RVal::Lang`)
+/// or a resolved formula list that kept its expression under `~expr`.
+pub(crate) fn formula_expr(v: &RVal) -> Option<Arc<Expr>> {
+    match v {
+        RVal::Lang(e) if matches!(e.as_ref(), Expr::Binary { op: BinOp::Tilde, .. }) => Some(e.clone()),
+        RVal::List(items, _) => items.iter().find(|(n, _)| n.as_deref() == Some("~expr")).and_then(|(_, v)| formula_expr(v)),
+        _ => None,
+    }
 }

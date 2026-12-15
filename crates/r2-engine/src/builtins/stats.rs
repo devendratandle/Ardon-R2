@@ -61,10 +61,12 @@ pub(crate) fn bi_var(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
 }
 pub(crate) fn bi_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "max") { return r; } }
+    if let Some(r) = char_max(a) { return r; }
     let r = r2_stats::bi_max(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_min(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "min") { return r; } }
+    if let Some(r) = char_min(a) { return r; }
     let r = r2_stats::bi_min(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_prod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -449,3 +451,34 @@ pub(crate) fn bi_iqr(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 pub(crate) fn flush_na_warnings(e: &mut Engine) {
     for w in r2_types::na::take_warnings() { e.warnings.push(format!("Warning: {w}")); }
 }
+
+/// `min`/`max`/`range` when an argument is text: R compares as strings in
+/// the collation `sort` uses, after turning every argument into text.
+/// `None` when no argument is character (the numeric path applies).
+pub(crate) fn char_extremes(a: &[EvalArg], name: &str) -> Option<Result<(Option<Arc<str>>, Option<Arc<str>>), R2Err>> {
+    let data = r2_types::na::data_args(a);
+    if !data.iter().any(|x| matches!(x.value, RVal::Character(..))) { return None; }
+    let na_mode = match r2_types::na::na_rm(a) { Ok(m) => m, Err(e) => return Some(Err(e)) };
+    let mut vals: Vec<Arc<str>> = Vec::new();
+    for x in &data {
+        for s in super::core::str_vec(&x.value) {
+            match s {
+                Some(s) => vals.push(s),
+                None if na_mode == r2_types::na::Na::Remove => {}
+                None => return Some(Ok((None, None))),
+            }
+        }
+    }
+    if vals.is_empty() {
+        let inf = if name == "min" { "Inf" } else { "-Inf" };
+        return Some(Err(R2Err { msg: format!("no non-missing arguments to {name}; returning {inf}"), kind: ErrKind::Runtime }));
+    }
+    let lo = vals.iter().min_by(|x, y| r2_types::str_collate(x, y)).cloned();
+    let hi = vals.iter().max_by(|x, y| r2_types::str_collate(x, y)).cloned();
+    Some(Ok((lo, hi)))
+}
+
+fn chr(v: Vec<Option<Arc<str>>>) -> RVal { RVal::Character(v.into(), Attrs::default()) }
+pub(crate) fn char_min(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "min").map(|r| r.map(|(lo, _)| chr(vec![lo]))) }
+pub(crate) fn char_max(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "max").map(|r| r.map(|(_, hi)| chr(vec![hi]))) }
+pub(crate) fn char_range(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "min").map(|r| r.map(|(lo, hi)| chr(vec![lo, hi]))) }

@@ -475,10 +475,32 @@ pub(crate) fn bi_is_num(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 pub(crate) fn bi_is_chr(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(rbool(matches!(gv(a,0), RVal::Character(..)))) }
 pub(crate) fn bi_is_lgl(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(rbool(matches!(gv(a,0), RVal::Logical(..)))) }
+/// R's text-to-number for as.numeric/as.integer: decimal, exponent, Inf,
+/// NaN, hex (`0x1A`). Anything else, the text "NA" too, is NA and counted, for R's
+/// "NAs introduced by coercion" warning.
+fn parse_r_numbers(v: &Strs, bad: &mut usize) -> Vec<Real> {
+    v.iter().map(|x| {
+        let s = x.as_ref()?.trim();
+        let (neg, body) = match s.strip_prefix('-') { Some(b) => (true, b), None => (false, s.strip_prefix('+').unwrap_or(s)) };
+        let hex = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X"))
+            .and_then(|h| u64::from_str_radix(h, 16).ok()).map(|n| n as f64);
+        match hex.or_else(|| s.parse::<f64>().ok()) {
+            Some(n) => Some(if neg && hex.is_some() { -n } else { n }),
+            None => { *bad += 1; None }
+        }
+    }).collect()
+}
+
+fn coercion_warning(e: &mut Engine, bad: usize) {
+    if bad > 0 { e.warnings.push("Warning: NAs introduced by coercion".into()); }
+}
+
 pub(crate) fn bi_as_num(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // as.numeric("153") parses the string (NA if not a number), like R.
     if let RVal::Character(v, _) = &gv(a,0) {
-        let nums: Vec<Real> = v.iter().map(|x| x.as_ref().and_then(|s| s.trim().parse::<f64>().ok())).collect();
+        let mut bad = 0;
+        let nums = parse_r_numbers(v, &mut bad);
+        coercion_warning(e, bad);
         return Ok(RVal::Numeric(nums.into(), Attrs::default()));
     }
     // Columnar fast path: as.numeric(1:n)-style dense integer input
@@ -521,7 +543,9 @@ pub(crate) fn bi_as_chr(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 pub(crate) fn bi_as_int(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let RVal::Character(cv, _) = &gv(a,0) {
-        let ints: Vec<Integer> = cv.iter().map(|x| x.as_ref().and_then(|s| s.trim().parse::<f64>().ok()).map(|n| n as i32)).collect();
+        let mut bad = 0;
+        let ints: Vec<Integer> = parse_r_numbers(cv, &mut bad).into_iter().map(|x| x.map(|n| n as i32)).collect();
+        coercion_warning(e, bad);
         return Ok(RVal::Integer(ints.into(), Attrs::default()));
     }
     let v = e.as_reals(&gv(a,0))?; Ok(RVal::Integer(v.into_iter().map(|x| x.map(|n| n as i32)).collect(), Attrs::default()))

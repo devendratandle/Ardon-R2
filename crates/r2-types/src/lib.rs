@@ -46,6 +46,8 @@ mod factor;
 mod sort;
 pub mod intern;
 pub mod na;
+mod deparse;
+pub use deparse::{deparse, deparse_function};
 pub use intern::{intern, intern_string, str_eq, StrIds};
 mod replace;
 mod numfmt;
@@ -438,60 +440,6 @@ pub fn rnums(v: &[f64]) -> RVal { RVal::Numeric(Reals::from_dense_f64(v.to_vec()
 // Columnar-first: dense i32 slices (ranges, indices) have no NAs.
 pub fn rints(v: &[i32]) -> RVal { RVal::Integer(Ints::from_dense_i32(v.to_vec()), Attrs::default()) }
 
-/// Deparse an `Expr` back into R source text — the inverse of parsing.
-/// Lives here (next to `Expr`) so both `RVal::Lang`'s `Display` and the
-/// engine's `deparse()` builtin share one implementation. (Phase L.1;
-/// formerly `fmt_expr` in r2-engine/formula.rs.)
-pub fn deparse(e: &Expr) -> String {
-    match e {
-        Expr::Symbol(s) => s.to_string(),
-        Expr::NumLit(n) => fmt_num(*n),
-        Expr::IntLit(n) => format!("{}", n),
-        Expr::StrLit(s) => format!("\"{}\"", s),
-        Expr::BoolLit(b) => if *b { "TRUE".into() } else { "FALSE".into() },
-        Expr::NaLit => "NA".into(),
-        Expr::NullLit => "NULL".into(),
-        Expr::Binary { op, lhs, rhs } => {
-            let opstr = match op {
-                BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/",
-                BinOp::Pow => "^", BinOp::Mod => "%%", BinOp::IntDiv => "%/%",
-                BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<", BinOp::Gt => ">",
-                BinOp::Le => "<=", BinOp::Ge => ">=",
-                BinOp::And => "&", BinOp::Or => "|",
-                BinOp::AndShort => "&&", BinOp::OrShort => "||",
-                BinOp::Tilde => "~", BinOp::MatMul => "%*%",
-                BinOp::Colon => ":",
-            };
-            // R writes `^` and `:` without spaces (`x^2`, `1:3`)
-            if matches!(op, BinOp::Pow | BinOp::Colon) {
-                format!("{}{}{}", deparse(lhs), opstr, deparse(rhs))
-            } else {
-                format!("{} {} {}", deparse(lhs), opstr, deparse(rhs))
-            }
-        }
-        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 => {
-            format!("({})", deparse(&args[0].value))
-        }
-        Expr::Call { func, args } => {
-            let fname = deparse(func);
-            let parts: Vec<String> = args.iter().map(|a| match &a.name {
-                Some(n) => format!("{} = {}", n, deparse(&a.value)),
-                None => deparse(&a.value),
-            }).collect();
-            format!("{}({})", fname, parts.join(", "))
-        }
-        Expr::Dollar { object, field } => format!("{}${}", deparse(object), field),
-        Expr::Index { object, indices } => {
-            let parts: Vec<String> = indices.iter().map(|i| match i {
-                Some(e) => deparse(e),
-                None => String::new(),
-            }).collect();
-            format!("{}[{}]", deparse(object), parts.join(", "))
-        }
-        _ => "<expr>".into(),
-    }
-}
-
 thread_local! {
     /// Significant digits `fmt_num` prints: R's `digits`, 7 by default.
     static PRINT_DIGITS: std::cell::Cell<usize> = const { std::cell::Cell::new(7) };
@@ -800,14 +748,8 @@ impl RVal {
                 let sig = builtin_signature(name);
                 write!(f, "{}", sig)
             }
-            RVal::Closure(cls) => {
-                let params: Vec<String> = cls.params.iter().map(|p| {
-                    if p.dots { "...".into() }
-                    else if p.default.is_some() { format!("{} = <default>", p.name) }
-                    else { p.name.to_string() }
-                }).collect();
-                write!(f, "function({})\n{{\n    <user-defined>\n}}", params.join(", "))
-            }
+            // A function prints as its code, R's deparse layout (deparse.rs).
+            RVal::Closure(cls) => write!(f, "{}", deparse_function(&cls.params, &cls.body)),
             // A quoted expression prints as its deparsed source (R's behaviour).
             RVal::Lang(e) => write!(f, "{}", deparse(e)),
             _ => write!(f, "<{}>", self.type_name()),
@@ -996,6 +938,7 @@ impl RVal {
             RVal::DataFrame(..) => "data.frame", RVal::Matrix(..) => "matrix",
             RVal::Factor(..) => "factor", RVal::Tensor(..) => "tensor",
             RVal::Formula(..) => "formula", RVal::Closure(..) => "function",
+            RVal::Lang(e) if matches!(e.as_ref(), Expr::Binary { op: BinOp::Tilde, .. }) => "formula",
             RVal::Lang(..) => "call",
             RVal::BuiltinFn(..) => "builtin", RVal::TypeDef(..) => "type",
             RVal::TypeInstance(..) => "instance", RVal::Null => "NULL",

@@ -147,15 +147,31 @@ answer `class()` more simply than in R:
   `anova()` handles one `lm`; two models (`anova(m1, m2)`) and `glm` fits give R2's
   older single test.
 - **Points outside `xlim`/`ylim` are drawn outside the frame**, where R clips them.
-- `sprintf`: no `*` widths, `%o`, `%a`, or `%5$s` argument positions.
+- `sprintf`: no `*` widths, `%o`, or `%5$s` argument positions.
 - **String collation follows R on Windows / English locales** (letters
   case- and accent-blind first, then accents, then lowercase first;
   punctuation before digits before letters), for Latin letters. Scripts
   outside Latin-1 sort by code point, and R in the C locale (byte order)
   will differ.
-- **No lazy promises.** Arguments are evaluated eagerly, so `substitute()`
-  works but the captured expression must still be evaluable, and R's
-  skip-unused-argument semantics don't apply.
+- **Arguments are evaluated lazily only where it changes the result.**
+  As in R: a default is evaluated when the function first uses it, in the
+  function's own environment (`function(x, n = length(y)) { y <- x*2; n }`);
+  an argument the function hands, by name, to `system.time`, `tryCatch`,
+  `try`, `suppressWarnings`, `suppressMessages`, `capture.output`, `with`,
+  `invisible` or `local` (directly, or through another user function
+  that does) runs inside that call, in the caller's
+  environment; and an argument whose evaluation fails raises its error
+  where the function first uses it. Every other argument is evaluated at
+  the call (faster calls, and the JIT): its side effects (`cat()`,
+  assignments) happen even when the function never uses it, and in the
+  order of the arguments, not of their use.
+- **Warnings as conditions.** `tryCatch(expr, warning = function(w) ...)`
+  stops `expr` at the first warning a function raises (`warning()`,
+  `log(-1)`, `as.numeric("x")`, ...) and calls the handler, as R does.
+  Not yet: `withCallingHandlers` (not available at all), warnings raised
+  by an operator itself (a recycling-length warning from `+`), and R's
+  top-level layout (`Warning message:` /
+  `In log(-1) :`); R2 prints one line, `Warning: In log() : ...`.
 
 ## Dates & time series
 

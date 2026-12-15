@@ -30,8 +30,9 @@ fn envir(a: &[EvalArg], env: &EnvRef) -> EnvRef {
 
 pub(crate) fn bi_get(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let name = name_of(a, "get")?;
-    if let Some(v) = envir(a, env).lookup(&name).or_else(|| e.global_env.lookup(&name)) {
-        return Ok(v);
+    let from = envir(a, env);
+    if let Some(v) = from.lookup(&name).or_else(|| e.global_env.lookup(&name)) {
+        return e.force_binding(&name, v, &from);
     }
     if e.registry.resolve(&name).is_some() { return Ok(RVal::BuiltinFn(Arc::from(name.as_str()))); }
     Err(R2Err { msg: format!("object '{name}' not found"), kind: ErrKind::Runtime })

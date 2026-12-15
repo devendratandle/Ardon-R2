@@ -598,6 +598,7 @@ Sys.time()          Current time
 Sys.getenv(var)     Environment variable
 Sys.sleep(n)        Pause n seconds
 system.time(expr)   Time an expression
+capture.output(...)  Run expressions; return what they print as a character vector
 strict() / lenient()   Error mode: strict stops on the first error (default); lenient reports and continues
 clear() / cls() / clr()   Clear the console
 .libPaths()         Package library search directories

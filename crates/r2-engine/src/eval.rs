@@ -9,7 +9,6 @@
 use std::sync::Arc;
 use r2_types::*;
 use crate::{Engine, NseFrame, val_to_str, env_insert};
-use crate::builtins;
 use crate::err;
 
 impl Engine {
@@ -63,7 +62,11 @@ impl Engine {
                 // 1. Current call frame — locals + args live in the frame env,
                 //    which is the head of the lexical chain.
                 // 2. Env chain (enclosing closures → global root).
-                if let Some(val) = env.lookup(name) { Ok(val) }
+                if let Some(val) = env.lookup(name) {
+                    // a lazy default or a stored argument error (call.rs)
+                    if matches!(val, RVal::TypeInstance(_) | RVal::Lang(_)) { return self.force_binding(name, val, env); }
+                    Ok(val)
+                }
                 // 3. Global env (for envs not rooted there, e.g. package envs)
                 else if let Some(val) = self.global_env.lookup(name) { Ok(val) }
                 // 4. Check builtins
@@ -101,12 +104,22 @@ impl Engine {
                     // from the output. Same resolver the data= path uses,
                     // with no frame to shadow the scope.
                     let no_frame = DataFrame { columns: Vec::new(), row_names: None };
-                    let l = self.resolve_formula_term(lhs, &no_frame, env)?;
-                    let r = self.resolve_formula_term(rhs, &no_frame, env)?;
+                    // The formula keeps its expression (`~expr`), so
+                    // `f <- y ~ g; aggregate(f, df, sum)` reads the columns
+                    // of df. When a name is not in scope (it is a column
+                    // to come), the formula is that expression alone, as
+                    // R's unevaluated formula is.
+                    let expr_val = RVal::Lang(Arc::new(expr.clone()));
+                    let (l, r) = match (self.resolve_formula_term(lhs, &no_frame, env),
+                                        self.resolve_formula_term(rhs, &no_frame, env)) {
+                        (Ok(l), Ok(r)) => (l, r),
+                        _ => return Ok(expr_val),
+                    };
                     return Ok(RVal::list(vec![
                         (Some(Arc::from("~lhs")), l),
                         (Some(Arc::from("~rhs")), r),
                         (Some(Arc::from("~class")), rstr("formula")),
+                        (Some(Arc::from("~expr")), expr_val),
                     ]));
                 }
                 // Phase 1 fusion: collapse a left-leaning vector⊗scalar
@@ -181,7 +194,7 @@ impl Engine {
             Expr::FuncDef { params, body } | Expr::Lambda { params, body } => Ok(RVal::Closure(Closure { params: params.clone(), body: Arc::new((**body).clone()), env: env.clone() })),
             Expr::TypeDef { name, fields, parent } => { let td = TypeDef { name: name.clone(), fields: fields.clone(), parent: parent.clone() }; self.types.insert(name.clone(), td.clone()); env_insert(&mut self.global_env, name.clone(), RVal::TypeDef(td.clone())); Ok(RVal::TypeDef(td)) }
             Expr::MethodDef(m) => { self.methods.insert((m.name.clone(), m.type_name.clone()), m.clone()); Ok(RVal::Null) }
-            Expr::TryCatch { body, var, catch } => { match self.eval_in(body, env) { Ok(v) => Ok(v), Err(e) => { self.scope_insert(var.clone(), rstr(&e.msg)); self.eval_in(catch, env) } } }
+            Expr::TryCatch { body, var, catch } => { match self.eval_in(body, env) { Ok(v) => Ok(v), Err(e) if e.kind == ErrKind::Warning => Err(e), Err(e) => { self.scope_insert(var.clone(), rstr(&e.msg)); self.eval_in(catch, env) } } }
             Expr::Return(v) => { let val = self.eval_in(v, env)?; Err(R2Err { msg: String::new(), kind: ErrKind::CtrlReturn(Box::new(val)) }) }
             Expr::Break => Err(R2Err { msg: String::new(), kind: ErrKind::CtrlBreak }),
             Expr::Next => Err(R2Err { msg: String::new(), kind: ErrKind::CtrlNext }),
@@ -286,7 +299,7 @@ impl Engine {
         // target closure actually uses substitute/match.call/sys.call.
         // Gated, so normal closure calls clone nothing.
         let pushed_nse = match &f {
-            RVal::Closure(cl) if self.closure_uses_nse(&cl.body) => {
+            RVal::Closure(cl) if self.call_info(cl).nse => {
                 self.nse_stack.push(NseFrame {
                     call: Arc::new(Expr::Call { func: Box::new(func.clone()), args: args.to_vec() }),
                     params: cl.params.clone(),
@@ -297,7 +310,13 @@ impl Engine {
             _ => false,
         };
         let mut ea = Vec::new();
+        // arguments a closure hands to system.time/tryCatch/... stay unevaluated (lazy.rs)
+        let mut promised = match &f { RVal::Closure(cl) => self.promised_args(cl, args, env), _ => Vec::new() }.into_iter();
         for a in args {
+            if let Some(Some(p)) = promised.next() {
+                ea.push(EvalArg { name: a.name.clone(), value: p });
+                continue;
+            }
             if matches!(a.value, Expr::Dots) {
                 if let Some(RVal::List(dots, _)) = self.lookup_dots(env) {
                     for (nm, val) in dots { ea.push(EvalArg { name: nm, value: val }); }
@@ -305,6 +324,11 @@ impl Engine {
             } else {
                 match self.eval_in(&a.value, env) {
                     Ok(v) => ea.push(EvalArg { name: a.name.clone(), value: v }),
+                    // A closure gets the error bound to its parameter, raised
+                    // where the function first uses it (call.rs), as R's lazy
+                    // arguments would.
+                    Err(e) if matches!(f, RVal::Closure(_)) && !matches!(e.kind, ErrKind::CtrlReturn(_) | ErrKind::CtrlBreak | ErrKind::CtrlNext | ErrKind::Interrupt | ErrKind::Warning) =>
+                        ea.push(EvalArg { name: a.name.clone(), value: crate::call::deferred_error(&e) }),
                     Err(e) => { if pushed_nse { self.nse_stack.pop(); } return Err(e); }
                 }
             }
@@ -358,8 +382,11 @@ impl Engine {
             // position: `c <- c(1,2); c(3,4)` still calls the builtin).
             let mut cur = Some(env.clone());
             while let Some(e) = cur {
-                if let Some(v) = e.bindings.read().unwrap().get(name.as_ref()) {
-                    if matches!(v, RVal::Closure(_) | RVal::BuiltinFn(_)) { return Ok(v.clone()); }
+                let found = e.bindings.read().unwrap().get(name.as_ref()).cloned();
+                if let Some(mut v) = found {
+                    // a lazy default is forced to see if it is a function, as R does
+                    if crate::call::as_pending(&v).is_some() { v = self.force_binding(name, v, &e)?; }
+                    if matches!(v, RVal::Closure(_) | RVal::BuiltinFn(_)) { return Ok(v); }
                 }
                 cur = e.parent.clone();
             }
@@ -398,20 +425,6 @@ impl Engine {
             tname = self.types.get(&t).and_then(|td| td.parent.clone());
         }
         None
-    }
-
-    /// Does this closure body use NSE (substitute/match.call/sys.call)?
-    /// Cached by the body's Arc pointer — computed once per unique body,
-    /// then a single HashMap lookup per closure call. Builtin calls never
-    /// reach here, so ordinary arithmetic/aggregation pays nothing.
-    fn closure_uses_nse(&mut self, body: &Arc<Expr>) -> bool {
-        let key = Arc::as_ptr(body) as usize;
-        if let Some((arc, flag)) = self.nse_cache.get(&key) {
-            if Arc::ptr_eq(arc, body) { return *flag; }
-        }
-        let flag = builtins::lang::expr_uses_nse(body);
-        self.nse_cache.insert(key, (body.clone(), flag));
-        flag
     }
 
     /// Resolve the captured `...` (a List of (name,value)) in the current

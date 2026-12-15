@@ -63,12 +63,71 @@ Second step, the other NA sites
 
 Matrices still store NA as NaN. So matrix `rowSums`/`colSums` without
 `na.rm`, and `rowsum`, print NaN or NA where R tells the two apart; that
-is a data-model change for later. Known gaps found on the way:
-`tryCatch(warning = )` is not supported, `min`/`max` of character
-vectors is unsupported, and function arguments are evaluated eagerly,
-so an error in one escapes a tryCatch inside the function. A formula
-works only inside the calls that take one: `f <- y ~ g` on its own is
-evaluated as an expression and fails.
+is a data-model change for later.
+
+### Lazy evaluation where it changes results; functions print as code — 2026-12-14
+
+Checked against R 4.6.2 in `tests/differential/cases/lazy_args.R`.
+
+- **Default arguments are evaluated at first use**, in the function's own
+  environment, as in R. `f <- function(x, n = length(y)) { y <- x*2; n }`
+  gives 5. It used to return NULL without a word, because the default
+  failed on entry and its error was swallowed. `function(x = x)` reports
+  R's "promise already under evaluation". `deparse(substitute(x))` in a
+  default works, and `match.arg(type)` takes its choices from the
+  caller's formals. Literal defaults (`k = 10`) are still bound at once.
+- **Expression arguments of wrappers run inside the wrapped call.** If a
+  function hands a parameter by name to `system.time`, `tryCatch`, `try`,
+  `suppressWarnings`, `suppressMessages`, `capture.output`, `with`,
+  `invisible` or `local`, the caller's expression is kept unevaluated and
+  runs there, in the caller's environment. So `timeit <- function(e)
+  system.time(e)` times `e`, `quiet(expr)` hides its warnings and
+  `safe(stop("x"), -1)` returns -1. This holds through wrappers of wrappers.
+  Every other argument is still evaluated at the call, so ordinary calls
+  and the JIT are unchanged.
+- **`capture.output(...)`** is new.
+- **A function prints as its code**, in R's deparse layout (four-space
+  indents, `else` after a closing brace, `function (x) ` header). Before,
+  it printed `<default>` and `<user-defined>`. `deparse()` and quoted
+  expressions now cover the whole language: blocks, `if`, loops,
+  assignments, function definitions, `[[`, `::`, `%op%`, and escaped strings.
+- **`type` and `method` are ordinary names** unless a name follows
+  (`type Point {...}`). `function(type = "a")` used to hang the parser,
+  and `type <- "l"` was a parse error.
+- **Cost:** a call that supplies its arguments, or uses a literal default,
+  is unchanged (1.9 µs and 3.0 µs, against the last commit built the same
+  way). A call that leaves out a computed default is about 0.5 µs slower
+  (3.8 → 4.3 µs), and a default that is never read now costs nothing.
+
+### Gaps found during the NA work: warnings as conditions, text extremes, formula values, argument errors — 2026-12-14
+
+Checked against R 4.6.2 in `tests/differential/cases/conditions_gaps.R`.
+
+- `tryCatch(expr, warning = function(w) ...)` works. The first warning a
+  function raises stops `expr` and calls the handler with a
+  simpleWarning condition, as R does. Error handlers and `try()` let
+  the warning pass, and `suppressWarnings` inside the tryCatch muffles
+  it. Underneath is a new `ErrKind::Warning`, raised only while a
+  warning handler is active.
+- `as.numeric`/`as.integer` warn "NAs introduced by coercion", as R does
+  (the text "NA" too), and read hex (`"0x1A"`). Before, they returned NA
+  without a word.
+- `min`, `max` and `range` of character vectors compare in the collation
+  `sort` uses, with `na.rm`. Numbers among the arguments become text,
+  as in R. These calls used to fail with "cannot reduce non-numeric".
+- A formula is a value: `f <- y ~ g` works even when `y` and `g` are
+  data-frame columns, `class(f)` is "formula", and `aggregate(f, df,
+  sum)` or `lm(f, data = df)` read the columns of `df`.
+- An argument whose evaluation fails no longer stops the call. Its error
+  is raised where the function first uses the argument, inside that
+  function's `tryCatch`, and never if the function does not use it, as
+  with R's lazy arguments. Side effects still happen at the call
+  (docs/KNOWN_LIMITATIONS.md).
+- No cost on the hot path: a closure call is 1.76 µs, as before.
+
+Still open, in docs/KNOWN_LIMITATIONS.md: `withCallingHandlers` (not
+available), warnings raised by operators, and R's
+top-level layout of a warning.
 
 ### Building block: nlminb — 2026-12-04
 
