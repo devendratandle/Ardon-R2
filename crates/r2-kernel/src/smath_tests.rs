@@ -75,8 +75,11 @@ fn explog_special_values_and_exact_cases() {
         assert_eq!(f(f64::INFINITY), f64::INFINITY);
     }
     for k in -1074..=1023 {
-        assert_eq!(smath::log2(2f64.powi(k)), k as f64, "log2(2^{k})");
-        assert_eq!(crate::smath::log2_g::<Plain>(2f64.powi(k)), k as f64);
+        // 2^k from its bits: 2f64.powi(-1074) is 1 / 2^1074, which is 0 on Linux
+        let p = if k >= -1022 { f64::from_bits(((k + 1023) as u64) << 52) }
+                else { f64::from_bits(1u64 << (k + 1074)) };
+        assert_eq!(smath::log2(p), k as f64, "log2(2^{k})");
+        assert_eq!(crate::smath::log2_g::<Plain>(p), k as f64);
     }
     for n in 0..=22 {
         let x = format!("1e{n}").parse::<f64>().unwrap();

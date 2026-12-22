@@ -33,8 +33,8 @@ pub fn adam_step(w: &Tensor, g: &Tensor, m: &Tensor, v: &Tensor, n: usize,
     let Ok(nu) = u32::try_from(n) else { return false };
     if n == 0 { return true; }
     let Ok(ks) = kernels() else { return false };
-    let bc1 = 1.0 - beta1.powi(t as i32);
-    let bc2 = 1.0 - beta2.powi(t as i32);
+    let bc1 = (1.0 - r2_kernel::smath::powi(beta1 as f64, t as i32)) as f32; // as r2-train's Adam, bit for bit
+    let bc2 = (1.0 - r2_kernel::smath::powi(beta2 as f64, t as i32)) as f32;
     let r = Arg::Real;
     ks.adam.launch([nu.div_ceil(THREADS), 1, 1], [THREADS, 1, 1], &[
         Arg::F(w), Arg::F(g), Arg::F(m), Arg::F(v), Arg::Int(nu),

@@ -67,8 +67,8 @@ pub fn adam_step(w: &Tensor, g: &Tensor, m: &Tensor, v: &Tensor, n: usize,
             entry_point: Some("main"), compilation_options: Default::default(), cache: None,
         }))
     }).as_ref() else { return false };
-    let bc1 = 1.0 - beta1.powi(t as i32);
-    let bc2 = 1.0 - beta2.powi(t as i32);
+    let bc1 = (1.0 - r2_kernel::smath::powi(beta1 as f64, t as i32)) as f32; // as r2-train's Adam, bit for bit
+    let bc2 = (1.0 - r2_kernel::smath::powi(beta2 as f64, t as i32)) as f32;
     let words: [u32; 12] = [n as u32, 0, 0, 0, beta1.to_bits(), beta2.to_bits(), bc1.to_bits(), bc2.to_bits(),
                             lr.to_bits(), eps.to_bits(), scale.to_bits(), c.to_bits()];
     let ubuf = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
