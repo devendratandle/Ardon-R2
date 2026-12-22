@@ -3268,6 +3268,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "r2-ir",
+ "r2-kernel",
  "r2-types",
 ]
 

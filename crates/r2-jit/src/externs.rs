@@ -65,10 +65,10 @@ pub(crate) extern "C" fn r2_extern_prod(ptr: *const f64, len: i64) -> f64 {
 
 pub(crate) extern "C" fn r2_math_sqrt(x: f64)  -> f64 { x.sqrt() }
 pub(crate) extern "C" fn r2_math_abs(x: f64)   -> f64 { x.abs() }
-pub(crate) extern "C" fn r2_math_exp(x: f64)   -> f64 { x.exp() }
-pub(crate) extern "C" fn r2_math_ln(x: f64)    -> f64 { x.ln() }
-pub(crate) extern "C" fn r2_math_log2(x: f64)  -> f64 { x.log2() }
-pub(crate) extern "C" fn r2_math_log10(x: f64) -> f64 { x.log10() }
+pub(crate) extern "C" fn r2_math_exp(x: f64)   -> f64 { r2_kernel::smath::exp(x) }
+pub(crate) extern "C" fn r2_math_ln(x: f64)    -> f64 { r2_kernel::smath::ln(x) }
+pub(crate) extern "C" fn r2_math_log2(x: f64)  -> f64 { r2_kernel::smath::log2(x) }
+pub(crate) extern "C" fn r2_math_log10(x: f64) -> f64 { r2_kernel::smath::log10(x) }
 pub(crate) extern "C" fn r2_math_sin(x: f64)   -> f64 { x.sin() }
 pub(crate) extern "C" fn r2_math_cos(x: f64)   -> f64 { x.cos() }
 pub(crate) extern "C" fn r2_math_tan(x: f64)   -> f64 { x.tan() }

@@ -180,7 +180,7 @@ mod avx2 {
 
     #[target_feature(enable = "avx2,fma")]
     pub(super) unsafe fn exp_slice(x: &[f64], out: &mut [f64]) {
-        drive(x, out, exp4, f64::exp)
+        drive(x, out, exp4, crate::smath::exp)
     }
 
     // ── log ──────────────────────────────────────────────────────────
@@ -225,7 +225,7 @@ mod avx2 {
 
     #[target_feature(enable = "avx2,fma")]
     pub(super) unsafe fn ln_slice(x: &[f64], out: &mut [f64]) {
-        drive(x, out, ln4, f64::ln)
+        drive(x, out, ln4, crate::smath::ln)
     }
 }
 

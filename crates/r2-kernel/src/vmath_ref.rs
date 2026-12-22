@@ -67,7 +67,10 @@ pub(super) fn pio2() -> Dd { PIO2_PARTS.iter().fold(d(0.0), |a, &p| add(a, d(p))
 pub(super) fn pi() -> Dd { scale(pio2(), 1) }
 
 /// exp of a double-double: x = k ln2 + r, r / 1024 through Taylor, squared 10 times.
-pub(super) fn exp_dd(x: Dd) -> Dd {
+pub(super) fn exp_dd(x: Dd) -> Dd { exp_dd_shift(x, 0) }
+
+/// exp(x) 2^extra: lets a subnormal result be measured without rounding it.
+pub(super) fn exp_dd_shift(x: Dd, extra: i32) -> Dd {
     let k = (x.hi / LN2.hi).round();
     let r = sub(x, add(two_prod(LN2.hi, k), d(LN2.lo * k)));
     let r = scale(r, -10);
@@ -77,7 +80,8 @@ pub(super) fn exp_dd(x: Dd) -> Dd {
         sum = add(sum, term);
     }
     for _ in 0..10 { sum = mul(sum, sum); }
-    scale(sum, k as i32)
+    let e = k as i32 + extra; // in two halves: 2^e alone may not be a double
+    scale(scale(sum, e / 2), e - e / 2)
 }
 
 /// ln by Newton on exp: y <- y + (x exp(-y) - 1), twice from libm's value.

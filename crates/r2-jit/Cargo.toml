@@ -8,6 +8,7 @@ description = "Ardon-R2 native-code JIT via Cranelift (Phase C)"
 [dependencies]
 r2-types = { path = "../r2-types" }
 r2-ir    = { path = "../r2-ir" }
+r2-kernel = { path = "../r2-kernel" } # smath: the JIT calls the interpreter's maths
 
 # Pure-Rust JIT — honours §4.5 (no C/C++ deps).
 cranelift          = "0.105"

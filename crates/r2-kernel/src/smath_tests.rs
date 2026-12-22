@@ -16,8 +16,18 @@ fn every_binade(n: usize, seed: u64) -> Vec<f64> {
     }).collect()
 }
 
-fn worst(xs: &[f64], f: impl Fn(f64) -> f64, t: impl Fn(f64) -> Dd) -> (f64, f64) {
-    xs.iter().map(|&x| (err_ulps(f(x), t(x)).abs(), x))
+/// Error in ulps; a subnormal exp result is measured in units of the
+/// smallest subnormal (the reference scaled by 2^1074, never rounded).
+fn err(name: &str, x: f64, v: f64, t: &dyn Fn(f64) -> Dd) -> f64 {
+    if name == "exp" && v < f64::MIN_POSITIVE {
+        let u = exp_dd_shift(d(x), 1074);
+        return ((v * 2f64.powi(1000) * 2f64.powi(74) - u.hi) - u.lo).abs();
+    }
+    err_ulps(v, t(x)).abs()
+}
+
+fn worst(name: &str, xs: &[f64], f: impl Fn(f64) -> f64, t: &dyn Fn(f64) -> Dd) -> (f64, f64) {
+    xs.iter().map(|&x| (err(name, x, f(x), t), x))
         .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a })
 }
 
@@ -38,8 +48,8 @@ fn explog_under_one_ulp_on_both_paths() {
     ];
     for (name, xs, fused, plain, t) in cases {
         let xs: Vec<f64> = xs.iter().copied().filter(|&x| fused(x) != 0.0).collect();
-        let (wf, xf) = worst(&xs, fused, &t);
-        let (wp, xp) = worst(&xs, plain, &t);
+        let (wf, xf) = worst(name, &xs, fused, &*t);
+        let (wp, xp) = worst(name, &xs, plain, &*t);
         eprintln!("smath {name:5}: fused max {wf:.3} ulp at {xf:e}, plain max {wp:.3} ulp at {xp:e}");
         assert!(wf < 1.0, "{name} fused {wf} ulp at {xf:e}");
         assert!(wp < 1.0, "{name} plain {wp} ulp at {xp:e}");
