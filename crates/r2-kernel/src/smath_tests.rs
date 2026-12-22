@@ -245,6 +245,7 @@ fn trig_and_log1p_scalar_equals_vector_bits() {
 /// ns per call, smath against the system library (one thread, 2M calls).
 #[test]
 #[ignore]
+#[cfg(target_arch = "x86_64")] // the timed loops are x86 FMA builds
 fn bench_scalar() {
     let xs = grid(0.1, 50.0, 2_000_000, 71);
     let time = |f: &dyn Fn(f64) -> f64| {

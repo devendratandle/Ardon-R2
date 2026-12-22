@@ -291,6 +291,7 @@ mod bench {
     use super::super::Fused;
     #[test]
     #[ignore]
+    #[cfg(target_arch = "x86_64")] // the timed loops are x86 FMA builds
     fn bench_pow_parts() {
         let xs: Vec<f64> = (0..2_000_000).map(|i| 0.1 + i as f64 * 2.5e-5).collect();
         let t = tables();
