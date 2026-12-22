@@ -8,6 +8,19 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### pairs() fits its names and scales in their panels — 2026-12-23
+
+With long variable names ("Culmen Length (mm)") or many variables, the names
+on the diagonal ran across the neighbouring panels, the three numbers on each
+axis ran together, and the side margins cut them off.
+
+- The names share one size, the largest at which each fits its box, as R's
+  `cex.labels` default does; a long name goes on two lines when that lets it
+  stay larger.
+- `cex.labels =` scales the names and `labels =` replaces them, as in R.
+- The axis numbers shrink to share their panel; when they still cannot, the
+  middle one is left out. The side margins widen to the widest number.
+
 
 ## v0.4.3 (December 2026)
 

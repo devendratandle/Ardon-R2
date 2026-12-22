@@ -603,6 +603,12 @@ pub fn bi_pairs(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let main = gn(a, "main").map(|v| val_to_str(&v)).unwrap_or_default();
     let pch = gn(a, "pch").and_then(int).unwrap_or_else(|| with_device(|d| d.params.pch));
     let cex = gn(a, "cex").and_then(num).unwrap_or(1.0);
+    // R: cex.labels sizes the names on the diagonal; labels= replaces them.
+    let cex_labels = gn(a, "cex.labels").and_then(num).unwrap_or(1.0);
+    let names: Vec<String> = match gn(a, "labels") {
+        Some(RVal::Character(v, _)) => (0..n).map(|i| v.get(i).cloned().flatten().map(|s| s.to_string()).unwrap_or_else(|| names[i].to_string())).collect(),
+        _ => names.iter().map(|s| s.to_string()).collect(),
+    };
     let dev_col = with_device(|d| d.params.col.clone());
     let point_cols = color_vec(gn(a, "col"), &dev_col);
 
@@ -621,7 +627,15 @@ pub fn bi_pairs(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Reserve outer margins for the edge tick labels (R's oma equivalent):
     // left/bottom always carry ticks; top/right carry the alternating ones.
     let title_h = if main.is_empty() { 4.0 } else { 24.0 };
-    let (oml, omr, omt, omb) = (34.0, 30.0, 16.0, 22.0);
+    // Tick text is known before the layout, so the side margins can hold the
+    // widest of it: "14202.5" ran off the page in a fixed 30px.
+    let opts = LabelOpts::from_args(a);
+    let ticks: Vec<[String; 3]> = rng.iter().map(|&(lo, _, r)| [0.0, 0.5, 1.0].map(|f| fmt_tick(lo + f * r, r))).collect();
+    let widest = |odd: bool| (0..n).filter(|i| (i % 2 == 1) == odd)
+        .flat_map(|i| ticks[i].iter()).map(|t| text_w(t, 8.0 * opts.cex_axis, false)).fold(0.0_f64, f64::max);
+    let y_upright = matches!(opts.las, 0 | 3);
+    let side = |odd: bool| if y_upright { 16.0 } else { (widest(odd) + 8.0).clamp(24.0, w / 5.0) };
+    let (oml, omr, omt, omb) = (side(false), side(true), 16.0, 22.0);
     let gx = ox + oml;
     let gy = oy + title_h + omt;
     let gw = (w - oml - omr).max(1.0);
@@ -643,6 +657,8 @@ pub fn bi_pairs(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let in_y = |i: usize| gy + i as f64 * cell_h + pad + 4.0;
     let in_h = (cell_h - 2.0 * pad - 8.0).max(1.0);
 
+    // One size for every name, as R's cex.labels: the largest that lets each fit.
+    let label_size = names.iter().map(|s| label_lines(s, cell_w - 2.0 * pad - 8.0, cell_h - 2.0 * pad - 4.0, 13.0 * cex_labels).0).fold(f64::INFINITY, f64::min);
     for i in 0..n {            // row → y variable
         for j in 0..n {        // col → x variable
             let cx0 = gx + j as f64 * cell_w + pad;
@@ -654,10 +670,17 @@ pub fn bi_pairs(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="none" stroke="black" stroke-width="1.5"/>"#,
                 cx0, cy0, cwd, chd));
             if i == j {
-                // Diagonal — variable name.
-                frag.push_str(&format!(
-                    r#"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13px" font-weight="bold" fill="black">{}</text>"#,
-                    cx0 + cwd / 2.0, cy0 + chd / 2.0 + 4.0, escape_xml(&names[i])));
+                // Diagonal — the variable's name, shrunk to its box as R's
+                // cex.labels default does, and on two lines when that lets it
+                // stay larger ("Culmen Length (mm)" spilled over two boxes).
+                let (_, rows) = label_lines(&names[i], cwd - 8.0, chd - 4.0, 13.0 * cex_labels);
+                let size = label_size;
+                let top = cy0 + chd / 2.0 - (rows.len() as f64 - 1.0) * size * 0.6 + size * 0.35;
+                for (r, line) in rows.iter().enumerate() {
+                    frag.push_str(&format!(
+                        r#"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="{:.1}px" font-weight="bold" fill="black">{}</text>"#,
+                        cx0 + cwd / 2.0, top + r as f64 * size * 1.2, size, escape_xml(line)));
+                }
             } else {
                 let (xmin, _, xr) = rng[j];
                 let (ymin, _, yr) = rng[i];
@@ -681,35 +704,41 @@ pub fn bi_pairs(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Honor the shared graphical params (par() + per-call) like every other
     // plot: col.axis / cex.axis colour & size the ticks, las rotates them
     // (x on las 2/3, y on las 0/3 — same rule as render_axis_ticks).
-    let opts = LabelOpts::from_args(a);
+    // Ticks along a panel shrink to share its length ("13826 14202.5 14579"
+    // ran together); where even that is too small the middle one goes.
     let fss = 8.0 * opts.cex_axis;
     let col = opts.col_axis.clone();
-    let (x_rot, y_rot) = (matches!(opts.las, 2 | 3), matches!(opts.las, 0 | 3));
-    let mut tick = |x: f64, y: f64, anchor: &str, rot: bool, txt: &str| {
+    let (x_rot, y_rot) = (matches!(opts.las, 2 | 3), y_upright);
+    let fit = |t: &[String; 3], room: f64| -> (f64, bool) {
+        let wide = t.iter().map(|s| text_w(s, 1.0, false)).fold(0.0_f64, f64::max).max(1e-9);
+        let size = (room / 2.0 - 3.0) / wide;
+        if size >= 6.0 { (size.min(fss), true) } else { (((room - 4.0) / wide).clamp(5.0, fss), false) }
+    };
+    let mut tick = |x: f64, y: f64, anchor: &str, rot: bool, size: f64, txt: &str| {
         let t = escape_xml(txt);
         let xform = if rot { format!(r#" transform="rotate(-90,{:.1},{:.1})""#, x, y) } else { String::new() };
         frag.push_str(&format!(
-            r#"<text x="{:.1}" y="{:.1}" text-anchor="{}" font-family="Arial, Helvetica, sans-serif" font-size="{:.0}px" fill="{}"{}>{}</text>"#,
-            x, y, anchor, fss, col, xform, t));
+            r#"<text x="{:.1}" y="{:.1}" text-anchor="{}" font-family="Arial, Helvetica, sans-serif" font-size="{:.1}px" fill="{}"{}>{}</text>"#,
+            x, y, anchor, size, col, xform, t));
     };
     for j in 0..n {                       // x-axis ticks for column j
-        let (xmin, _, xr) = rng[j];
         let on_top = j % 2 == 1;
         let ty = if on_top { gy - 5.0 } else { gy + gh + 11.0 };
         let anchor = if x_rot { "end" } else { "middle" };
-        for f in [0.0_f64, 0.5, 1.0] {
-            let px = in_x(j) + f * in_w;
-            tick(px, ty, anchor, x_rot, &fmt_tick(xmin + f * xr, xr));
+        let (size, mid) = if x_rot { (fss, true) } else { fit(&ticks[j], in_w) };
+        for (k, f) in [0.0_f64, 0.5, 1.0].into_iter().enumerate() {
+            if k == 1 && !mid { continue; }
+            tick(in_x(j) + f * in_w, ty, anchor, x_rot, size, &ticks[j][k]);
         }
     }
     for i in 0..n {                       // y-axis ticks for row i
-        let (ymin, _, yr) = rng[i];
         let on_right = i % 2 == 1;
         let anchor = if y_rot { "middle" } else if on_right { "start" } else { "end" };
         let tx = if on_right { gx + gw + 4.0 } else { gx - 4.0 };
-        for f in [0.0_f64, 0.5, 1.0] {
-            let py = in_y(i) + in_h - f * in_h + 3.0;
-            tick(tx, py, anchor, y_rot, &fmt_tick(ymin + f * yr, yr));
+        let (size, mid) = if y_rot { fit(&ticks[i], in_h) } else { (fss.min(in_h / 3.0), true) };
+        for (k, f) in [0.0_f64, 0.5, 1.0].into_iter().enumerate() {
+            if k == 1 && !mid { continue; }
+            tick(tx, in_y(i) + in_h - f * in_h + 3.0, anchor, y_rot, size, &ticks[i][k]);
         }
     }
 
@@ -1318,4 +1347,34 @@ mod tests {
         }
         dev_off();
     }
+}
+
+/// Width of `s` in px at font size `size`, from Arial's average advance
+/// (digits 0.556 em; bold letters a little wider). Enough to fit text in a box.
+fn text_w(s: &str, size: f64, bold: bool) -> f64 {
+    let em: f64 = s.chars().map(|c| match c {
+        '.' | ',' | ':' | ';' | 'i' | 'l' | 'j' | '\'' | '|' => 0.28,
+        ' ' | '(' | ')' | '[' | ']' | '/' | 'f' | 't' | 'r' | '-' => 0.33,
+        'm' | 'w' | 'M' | 'W' => 0.85,
+        c if c.is_ascii_uppercase() => 0.70,
+        _ => 0.556,
+    }).sum();
+    em * size * if bold { 1.08 } else { 1.0 }
+}
+
+/// A diagonal name for `pairs`: the font size and lines that fit `w` × `h`,
+/// at most `max` px. One line if it fits at 9px or more; otherwise two lines,
+/// split at the space nearest the middle, when that is larger.
+fn label_lines(name: &str, w: f64, h: f64, max: f64) -> (f64, Vec<String>) {
+    let one = (w / text_w(name, 1.0, true).max(1e-9)).min(max).min(h * 0.8);
+    let mid = name.len() / 2;
+    let split = name.char_indices().filter(|&(_, c)| c == ' ').map(|(k, _)| k)
+        .min_by_key(|&k| (k as i64 - mid as i64).abs());
+    if let (Some(k), true) = (split, one < 9.0_f64.min(max)) {
+        let (a, b) = (name[..k].trim().to_string(), name[k..].trim().to_string());
+        let wide = text_w(&a, 1.0, true).max(text_w(&b, 1.0, true)).max(1e-9);
+        let two = (w / wide).min(max).min(h / 2.6);
+        if two > one { return (two.max(5.0), vec![a, b]); }
+    }
+    (one.max(5.0), vec![name.to_string()])
 }

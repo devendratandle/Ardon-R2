@@ -509,7 +509,7 @@ pretty(x, n=5)    R's "pretty" breakpoints: about n+1 round values covering rang
 nclass.Sturges(x) Sturges' number of histogram classes, ceiling(log2(length(x)) + 1)
 boxplot(x)        Box-and-whisker
 barplot(x)        Bar chart
-pairs(df)         Scatterplot matrix of a data.frame / matrix
+pairs(df, labels=, cex.labels=)  Scatterplot matrix of a data.frame / matrix; names fit their panels
 matplot(x,y)      Plot each matrix column as its own series
 pie(x)            Pie chart
 curve(expr,from,to) Plot a function/expression in x (add=TRUE to overlay)
