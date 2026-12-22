@@ -9,6 +9,23 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 ## Unreleased
 
 
+## v0.4.3 (December 2026)
+
+Everything since v0.4.2: R2 computes its own maths (no system maths
+library), one NA module across the reductions, lazy evaluation where it
+changes results, nlminb, R 4.6.2 as the reference, and Linux downloads
+that start on older systems.
+
+### Fixes from the CI edge tests — 2026-12-22
+
+- **GPU square root rounded wrong right next to powers of four.**
+  `sqrt(f32::MAX)` on the GPU gave 2^64. An exact midpoint check now
+  follows the correction step, checked against the CPU for every mantissa.
+  Inputs below about 2.5e-29 can still be one unit off in the last place.
+- Two test faults, not R2 faults: the `log` reference near the largest
+  double was wrong (2^-1024 is 0 in a double), and the atan2 edge test
+  compared the sign bits of NaNs, which IEEE 754 leaves unspecified.
+
 ### R2 computes its own maths: no system maths library — 2026-12-22
 
 - `exp`, `log`, `log2`, `log10`, `log1p`, `expm1`, `sin`, `cos`, `tan`,
@@ -17,7 +34,8 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
   distributions, the models, the optimisers and the JIT. Before, single
   values went to the operating system's maths library, so the last digit
   of a result could differ between Windows, Linux and macOS, and between
-  versions of the same system. Now it does not.
+  versions of the same system. Now it does not, on any CPU with fused
+  multiply-add.
 - Every function is within 1 unit in the last place; `exp`, `log`,
   `log1p`, `x^y` and `hypot` within 0.51 (`exp` below 1e-308, where the
   result loses digits, within 0.67), which is correctly rounded nearly
@@ -298,10 +316,11 @@ top-level layout of a warning.
   not finish. A plain vector local to the frame is now written in place:
   64,000 writes 0.06 s, 1e6 under 1 s. Copy-on-write still protects every
   other holder (a caller's argument, an alias, an enclosing variable).
-- **Linux downloads run on Ubuntu 24.04 again.** The release binaries were
-  built on a glibc 2.43 image (their graphics libraries call `acosf` and
-  `atan2f`, which glibc 2.43 re-versioned), so they refused older systems.
-  The Linux release jobs now build on `ubuntu-24.04` (glibc 2.39).
+- **Linux downloads run on Ubuntu 24.04 and 22.04 again.** The v0.4.2
+  binaries were built on a glibc 2.43 image (their graphics libraries call
+  `acosf` and `atan2f`, which glibc 2.43 re-versioned), so they refused
+  older systems. The Linux release jobs now build on `ubuntu-22.04`
+  (glibc 2.35).
 - Checked in `tests/differential/cases/types_and_format.R`.
 - Left as found: R 4.6 on Windows computes `x^3`, `x^4` one ulp away from
   R 4.5 (its maths library's `pow()` changed); R2 keeps its own fast `pow`.

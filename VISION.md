@@ -19,14 +19,17 @@ Modern data science wastes enormous computational resources:
 
 **One language. Minimal glue. Direct to hardware.**
 
-### V0.4.2 — Current Release (2026-12)
-- **564 built-in functions and operators** across 29 crates — no packages
+### V0.4.3 — Current Release (2026-12)
+- **574 built-in functions and operators** across 29 crates — no packages
   to install; every one has `?help`, enforced by a test
-- Accuracy **matches CRAN R on 73/73 differential cases**, now including a
+- Accuracy **matches R 4.6.2 on 85/85 differential cases**, now including a
   555-value grid of distribution functions (far tails, `log.p`), SVD
   accuracy, R's printing, sorting, factors and element assignment; R2's
   LLM gradients match an independent float64 implementation to f32
   rounding across all 21 parameter blocks
+- **Its own maths**: `exp`, `log`, trig, `x^y` and the rest are R2's code,
+  under 1 unit in the last place, the same bits on Windows, Linux and
+  macOS on any CPU with fused multiply-add; no system maths library
 - **Linear algebra rebuilt on the packed kernel**: `%*%` at Intel MKL's
   speed and 20–25x R's reference BLAS; `solve`, `chol`, `eigen`, `svd`
   2–6x R (and four wrong-result bugs fixed on the way)
@@ -114,11 +117,16 @@ DONE       V0.4.1  →  R semantics made exact (printing, NA, assignment,
                        algebra on the GEMM kernel, GPU training step,
                        fine-tuning and LoRA, runs that resume exactly.
                        536 builtins, 809 tests, 44/44 differential.
-NOW        V0.4.2  →  Building blocks ported from R: least-squares QR,
+DONE       V0.4.2  →  Building blocks ported from R: least-squares QR,
                        QUADPACK, optim, nlm, R's accumulations to the bit, the
                        RNG; group-wise statistics and pooled strings faster
                        than R; all 108 R datasets. 564 builtins, 917 tests,
                        73/73 differential.
+NOW        V0.4.3  →  R2's own maths (no system maths library; the same
+                       bits on every OS with FMA), one NA module, lazy evaluation,
+                       nlminb, R 4.6.2 as the reference, Linux downloads on
+                       glibc 2.35. 574 builtins, 951 tests, 85/85
+                       differential.
 Next       V0.5.0  →  Out-of-core training data (Arrow/Parquet + memmap),
                        so a corpus larger than RAM trains without a
                        preprocessing step. Closing the remaining sgemm
