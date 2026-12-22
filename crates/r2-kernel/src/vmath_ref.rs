@@ -97,6 +97,9 @@ pub(super) fn log1p_series(u: Dd) -> Dd {
 
 pub(super) fn ln_dd(x: f64) -> Dd {
     if (x - 1.0).abs() < 0.01 { return log1p_series(d(x - 1.0)); } // x - 1 exact here
+    // Near f64::MAX, exp(-y) needs 2^-1024, which `powi` gives as 0: take
+    // out 2^64 (exact) and add 64 ln 2 back.
+    if x > 1e300 { return add(ln_dd(x * 2f64.powi(-64)), mul(LN2, d(64.0))); }
     let mut y = d(x.ln());
     for _ in 0..2 { y = add(y, sub(mul(d(x), exp_dd(neg(y))), d(1.0))); }
     y
@@ -407,4 +410,13 @@ fn bench_per_element() {
     }
     let sc = time(&mut || { for (o, &v) in out.iter_mut().zip(&x) { *o = crate::scalar_hyper::sinh(v); } std::hint::black_box(&out); });
     eprintln!("BENCH sinh   scalar in-house {sc:6.2} ns/elem");
+}
+
+/// ln(f64::MAX) = 1024 ln 2 + ln(1 - 2^-53). Needs no vector unit, so the
+/// reference itself is checked on every machine.
+#[test]
+fn ln_reference_holds_at_f64_max() {
+    let want = sub(mul(LN2, d(1024.0)), d(2f64.powi(-53)));
+    let e = sub(ln_dd(f64::MAX), want);
+    assert!(e.hi.abs() < 1e-26, "ln_dd(f64::MAX) is off by {:e}", e.hi);
 }
