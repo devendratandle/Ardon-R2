@@ -14,6 +14,7 @@
 #![allow(clippy::needless_pass_by_value)]
 #![allow(clippy::all)]
 
+use r2_kernel::smath;
 use std::sync::Arc;
 use super::core::math1_wrap;
 
@@ -500,7 +501,7 @@ pub(crate) fn bi_log(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
         // Arbitrary base: Ln then divide. Two passes; specialized base
         // ops above are the common case.
         let lns = r2_kernel::map(r2_kernel::MapOp::Ln, &v);
-        let lb = base.ln();
+        let lb = smath::ln(base);
         lns.into_iter().map(|x| x.map(|n| n / lb)).collect()
     };
     Ok(math1_wrap(&gv(a,0), result))

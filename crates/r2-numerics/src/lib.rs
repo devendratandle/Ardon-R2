@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! Layer 4 of R2's block architecture (docs/ARCHITECTURE.md, decision 11):
 //! the numerical algorithms R keeps in `R_ext/Applic.h`, written once here
 //! and called by every routine that needs them (`uniroot`, `optimize`,

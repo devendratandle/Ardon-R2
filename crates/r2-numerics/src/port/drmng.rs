@@ -4,6 +4,7 @@
 //! Each is one reverse-communication step: it returns with iv(1) = 1
 //! ("set fx = f(x)"), 2 ("set g = grad f(x)"; for DRMNF: f at x) or >= 3 (done).
 
+use r2_kernel::smath;
 use super::assess::{da7sst, dd7dog};
 use super::kernels::*;
 use super::setup::{divset, dparck};
@@ -380,7 +381,7 @@ pub(crate) fn ds7grd(m: &mut [f64], alpha: usize, d: usize, eta0: f64, fx: &mut 
         let aai = alphai.abs();
         if gi * gi <= afxeta * aai {
             // 120
-            h = TWO * (afxeta * agi).powf(1.0 / THREE) * aai.powf(-TWO / THREE);
+            h = TWO * smath::pow(afxeta * agi, 1.0 / THREE) * smath::pow(aai, -TWO / THREE);
             h *= 1.0 - TWO * agi / (THREE * aai * h + FOUR * agi);
         } else {
             h = TWO * (afxeta / aai).sqrt();
@@ -396,7 +397,7 @@ pub(crate) fn ds7grd(m: &mut [f64], alpha: usize, d: usize, eta0: f64, fx: &mut 
             let discon = C2000 * afxeta;
             h = discon / (agi + (gi * gi + aai * discon).sqrt());
             h = h.max(hmin * axibar);
-            if h >= HMAX0 * axibar { h = axibar * h0.powf(TWO / THREE); }
+            if h >= HMAX0 * axibar { h = axibar * smath::pow(h0, TWO / THREE); }
             *irc = -(i as i32);
         }
     }

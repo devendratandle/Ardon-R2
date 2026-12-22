@@ -108,9 +108,9 @@ unsafe fn sin4(x: __m256d) -> Option<__m256d> { sincos4(x, 0) }
 unsafe fn cos4(x: __m256d) -> Option<__m256d> { sincos4(x, 1) }
 
 #[target_feature(enable = "avx2,fma")]
-pub(super) unsafe fn sin_slice(x: &[f64], out: &mut [f64]) { drive(x, out, sin4, f64::sin) }
+pub(super) unsafe fn sin_slice(x: &[f64], out: &mut [f64]) { drive(x, out, sin4, crate::smath::sin) }
 #[target_feature(enable = "avx2,fma")]
-pub(super) unsafe fn cos_slice(x: &[f64], out: &mut [f64]) { drive(x, out, cos4, f64::cos) }
+pub(super) unsafe fn cos_slice(x: &[f64], out: &mut [f64]) { drive(x, out, cos4, crate::smath::cos) }
 
 // ── acos ─────────────────────────────────────────────────────────────
 // fdlibm e_acos.c: |x| < 0.5, x <= -0.5 and x >= 0.5 computed together,
@@ -153,7 +153,7 @@ unsafe fn acos4(x: __m256d) -> Option<__m256d> {
 }
 
 #[target_feature(enable = "avx2,fma")]
-pub(super) unsafe fn acos_slice(x: &[f64], out: &mut [f64]) { drive(x, out, acos4, f64::acos) }
+pub(super) unsafe fn acos_slice(x: &[f64], out: &mut [f64]) { drive(x, out, acos4, crate::smath::acos) }
 
 // ── atan core ────────────────────────────────────────────────────────
 // fdlibm s_atan.c on t > 0 (four breakpoints, one division after the

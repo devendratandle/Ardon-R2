@@ -6,6 +6,7 @@
 //! or a buffer is too short: a kernel past the end of a buffer would fault the
 //! context, and that would end every later call too.
 
+use r2_kernel::smath;
 use super::ffi::{device, Arg, DeviceBuffer, Kernel};
 use super::{loaded, Loaded, Tensor};
 use std::collections::HashMap;
@@ -117,8 +118,9 @@ pub fn rope_table(period: usize, head_dim: usize, base: f32) -> Vec<f32> {
     let mut t = Vec::with_capacity(period.max(1) * half * 2);
     for pos in 0..period.max(1) {
         for p in 0..half {
-            let freq = (base as f64).powf(-2.0 * p as f64 / head_dim as f64);
-            let (s, c) = (pos as f64 * freq).sin_cos();
+            let freq = smath::pow(base as f64, -2.0 * p as f64 / head_dim as f64);
+            let a = pos as f64 * freq;
+            let (s, c) = (smath::sin(a), smath::cos(a));
             t.push(c as f32);
             t.push(s as f32);
         }

@@ -9,6 +9,7 @@
 //! shapes, and both tails on the log scale, the smaller one computed and the
 //! other its complement.
 
+use r2_kernel::smath;
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 use crate::dist::{first, flag, param_vec};
@@ -19,7 +20,7 @@ const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_741_78;
 
 /// `ln(1 - e^l)` for `l <= 0`, without cancellation.
 pub(crate) fn ln1mexp(l: f64) -> f64 {
-    if l > -std::f64::consts::LN_2 { (-l.exp_m1()).ln() } else { (-l.exp()).ln_1p() }
+    if l > -std::f64::consts::LN_2 { smath::ln(-smath::expm1(l)) } else { smath::log1p(-smath::exp(l)) }
 }
 
 /// `ln B(a, b)`, as R's `lbeta`: where a shape is at least 10, Stirling's
@@ -28,10 +29,10 @@ pub fn lbeta(a: f64, b: f64) -> f64 {
     let (p, q) = if a < b { (a, b) } else { (b, a) };
     if p >= 10.0 {
         let corr = stirlerr(p) + stirlerr(q) - stirlerr(p + q);
-        -0.5 * q.ln() + LN_SQRT_2PI + corr + (p - 0.5) * (p / (p + q)).ln() + q * (-p / (p + q)).ln_1p()
+        -0.5 * smath::ln(q) + LN_SQRT_2PI + corr + (p - 0.5) * smath::ln(p / (p + q)) + q * smath::log1p(-p / (p + q))
     } else if q >= 10.0 {
         let corr = stirlerr(q) - stirlerr(p + q);
-        ln_gamma(p) + corr + p - p * (p + q).ln() + (q - 0.5) * (-p / (p + q)).ln_1p()
+        ln_gamma(p) + corr + p - p * smath::ln(p + q) + (q - 0.5) * smath::log1p(-p / (p + q))
     } else {
         ln_gamma(p) + ln_gamma(q) - ln_gamma(p + q)
     }
@@ -44,7 +45,7 @@ pub fn lbeta(a: f64, b: f64) -> f64 {
 pub(crate) fn ln_dbinom_raw(x: f64, rest: f64, p: f64, q: f64) -> f64 {
     let n = x + rest;
     let lc = stirlerr(n) - stirlerr(x) - stirlerr(rest) - bd0(x, n * p) - bd0(rest, n * q);
-    lc - 0.5 * (LN_2PI + x.ln() + (rest / n).ln())
+    lc - 0.5 * (LN_2PI + smath::ln(x) + smath::ln(rest / n))
 }
 
 /// ln of the Beta(a, b) density at `x`, for finite positive shapes.
@@ -59,18 +60,18 @@ fn ln_dbeta_xy(x: f64, y: f64, a: f64, b: f64) -> f64 {
     if x == 0.0 {
         if a > 1.0 { return f64::NEG_INFINITY; }
         if a < 1.0 { return f64::INFINITY; }
-        return b.ln();
+        return smath::ln(b);
     }
     if y == 0.0 {
         if b > 1.0 { return f64::NEG_INFINITY; }
         if b < 1.0 { return f64::INFINITY; }
-        return a.ln();
+        return smath::ln(a);
     }
     if a <= 2.0 || b <= 2.0 {
-        let (lx, ly) = if x < 0.5 { (x.ln(), (-x).ln_1p()) } else { ((-y).ln_1p(), y.ln()) };
+        let (lx, ly) = if x < 0.5 { (smath::ln(x), smath::log1p(-x)) } else { (smath::log1p(-y), smath::ln(y)) };
         (a - 1.0) * lx + (b - 1.0) * ly - lbeta(a, b)
     } else {
-        (a + b - 1.0).ln() + ln_dbinom_raw(a - 1.0, b - 1.0, x, y)
+        smath::ln(a + b - 1.0) + ln_dbinom_raw(a - 1.0, b - 1.0, x, y)
     }
 }
 
@@ -80,10 +81,10 @@ fn ln_dbeta_xy(x: f64, y: f64, a: f64, b: f64) -> f64 {
 fn lgamma_diff(b: f64, a: f64) -> f64 {
     let (mut bb, mut shift) = (b, 0.0);
     while bb < 15.0 {
-        shift += (a / bb).ln_1p();
+        shift += smath::log1p(a / bb);
         bb += 1.0;
     }
-    (bb - 0.5) * (a / bb).ln_1p() + a * ((bb + a).ln() - 1.0) + stirlerr(bb + a) - stirlerr(bb) - shift
+    (bb - 0.5) * smath::log1p(a / bb) + a * (smath::ln(bb + a) - 1.0) + stirlerr(bb + a) - stirlerr(bb) - shift
 }
 
 /// `ln I_x(a, b)` for `a <= 1` by the power series
@@ -104,7 +105,7 @@ fn ln_ix_small_shape(x: f64, a: f64, b: f64) -> f64 {
     }
     // ln(a B(a, b)) = ln Gamma(1 + a) + ln Gamma(b) - ln Gamma(a + b)
     let ln_ab = lgamma_diff(1.0, a) - lgamma_diff(b, a);
-    (a * x.ln() - ln_ab + (a * sum).ln_1p()).min(0.0)
+    (a * smath::ln(x) - ln_ab + smath::log1p(a * sum)).min(0.0)
 }
 
 /// Lentz's continued fraction for the incomplete beta (Numerical Recipes
@@ -150,18 +151,18 @@ pub fn pbeta_log_tails(x: f64, y: f64, a: f64, b: f64) -> (f64, f64) {
     if y <= 0.0 { return (0.0, f64::NEG_INFINITY); }
     if x < (a + 1.0) / (a + b + 2.0) {
         let li = if a <= 1.0 { ln_ix_small_shape(x, a, b) }
-            else { (ln_prefactor(x, y, a, b) - a.ln() + betacf(a, b, x).ln()).min(0.0) };
+            else { (ln_prefactor(x, y, a, b) - smath::ln(a) + smath::ln(betacf(a, b, x))).min(0.0) };
         (li, ln1mexp(li))
     } else {
         let lq = if b <= 1.0 { ln_ix_small_shape(y, b, a) }
-            else { (ln_prefactor(x, y, a, b) - b.ln() + betacf(b, a, y).ln()).min(0.0) };
+            else { (ln_prefactor(x, y, a, b) - smath::ln(b) + smath::ln(betacf(b, a, y))).min(0.0) };
         (ln1mexp(lq), lq)
     }
 }
 
 /// `ln(x^a y^b / B(a, b))`, as `dbinom_raw(a, b, x, y) * a b / (a + b)`.
 fn ln_prefactor(x: f64, y: f64, a: f64, b: f64) -> f64 {
-    ln_dbinom_raw(a, b, x, y) + (a * b / (a + b)).ln()
+    ln_dbinom_raw(a, b, x, y) + smath::ln(a * b / (a + b))
 }
 
 /// One step of the search for a quantile: Newton while it stays in the
@@ -186,7 +187,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
     if i_half >= lp {
         // I_x ~ x^a / (a B(a, b)) as x -> 0. When that underflows the true
         // quantile is below the smallest double, and 0 is the right answer.
-        let start = ((lp + a.ln() + lb) / a).exp();
+        let start = smath::exp((lp + smath::ln(a) + lb) / a);
         if start == 0.0 { return (0.0, 1.0); }
         let (mut lo, mut hi) = (0.0f64, 0.5f64);
         let mut x = if start < 0.5 { start } else { 0.25 };
@@ -195,7 +196,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
             let f = li - lp;
             if f == 0.0 { break; }
             if f < 0.0 { lo = x; } else { hi = x; }
-            let xn = next_guess(x - f / (ln_dbeta(x, a, b) - li).exp(), lo, hi);
+            let xn = next_guess(x - f / smath::exp(ln_dbeta(x, a, b) - li), lo, hi);
             let done = (xn - x).abs() <= 2.0 * f64::EPSILON * x;
             x = xn;
             if done { break; }
@@ -203,7 +204,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
         (x, 1.0 - x)
     } else {
         // The upper tail near y -> 0 is y^b / (b B(a, b)), and it is close to 1.
-        let start = ((ln1mexp(lp) + b.ln() + lb) / b).exp();
+        let start = smath::exp((ln1mexp(lp) + smath::ln(b) + lb) / b);
         if start == 0.0 { return (1.0, 0.0); }
         let (mut lo, mut hi) = (0.0f64, 0.5f64);
         let mut y = if start < 0.5 { start } else { 0.25 };
@@ -212,7 +213,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
             let f = li - lp;
             if f == 0.0 { break; }
             if f > 0.0 { lo = y; } else { hi = y; }
-            let yn = next_guess(y + f / (ln_dbeta_xy(1.0 - y, y, a, b) - li).exp(), lo, hi);
+            let yn = next_guess(y + f / smath::exp(ln_dbeta_xy(1.0 - y, y, a, b) - li), lo, hi);
             let done = (yn - y).abs() <= 2.0 * f64::EPSILON * y;
             y = yn;
             if done { break; }
@@ -323,7 +324,7 @@ pub fn bi_pgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
             else if shape == 0.0 { (0.0, f64::NEG_INFINITY) }
             else { pgamma_log_tails(shape, q / scale) };
         let l = if lower { lp } else { lq };
-        if logp { l } else { l.exp() }
+        if logp { l } else { smath::exp(l) }
     })
 }
 
@@ -334,7 +335,7 @@ pub fn bi_qgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     map_recycled(a, &params, move |pr, p| {
         let (shape, scale) = (p[0], p[1]);
         if pr.is_nan() || shape.is_nan() || scale.is_nan() || shape < 0.0 || scale <= 0.0 { return f64::NAN; }
-        let lp = if logp { pr } else if !(0.0..=1.0).contains(&pr) { return f64::NAN } else { pr.ln() };
+        let lp = if logp { pr } else if !(0.0..=1.0).contains(&pr) { return f64::NAN } else { smath::ln(pr) };
         if lp > 0.0 { return f64::NAN; }
         if shape == 0.0 { return 0.0; }
         // Gamma(shape, scale) is chi-squared(2 shape) * scale / 2
@@ -377,7 +378,7 @@ pub fn bi_dbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
     map_recycled(a, &params, move |x, p| {
         let (s1, s2) = (p[0], p[1]);
         if x.is_nan() || bad_shapes(s1, s2) { return f64::NAN; }
-        let out = |l: f64| if log { l } else { l.exp() };
+        let out = |l: f64| if log { l } else { smath::exp(l) };
         if let Some(limit) = beta_limit(s1, s2) {
             let at = match limit {
                 BetaLimit::AtZero => x == 0.0,
@@ -409,7 +410,7 @@ pub fn bi_pbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 None => pbeta_log_tails(q, 1.0 - q, s1, s2),
             } };
         let l = if lower { lp } else { lq };
-        if logp { l } else { l.exp() }
+        if logp { l } else { smath::exp(l) }
     })
 }
 
@@ -420,7 +421,7 @@ pub fn bi_qbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
     map_recycled(a, &params, move |pr, p| {
         let (s1, s2) = (p[0], p[1]);
         if pr.is_nan() || bad_shapes(s1, s2) { return f64::NAN; }
-        let lp = if logp { pr } else if !(0.0..=1.0).contains(&pr) { return f64::NAN } else { pr.ln() };
+        let lp = if logp { pr } else if !(0.0..=1.0).contains(&pr) { return f64::NAN } else { smath::ln(pr) };
         if lp > 0.0 { return f64::NAN; }
         match beta_limit(s1, s2) {
             Some(BetaLimit::AtZero) => 0.0,
@@ -447,7 +448,7 @@ mod tests {
     fn rel(a: f64, b: f64) -> f64 { if a == b { 0.0 } else { ((a - b) / b).abs() } }
     fn tails(x: f64, a: f64, b: f64) -> (f64, f64) {
         let (l, u) = pbeta_log_tails(x, 1.0 - x, a, b);
-        (l.exp(), u.exp())
+        (smath::exp(l), smath::exp(u))
     }
 
     #[test]
@@ -458,8 +459,8 @@ mod tests {
             // I_x(a, b) = 1 - I_{1-x}(b, a), with y given exactly: recomputing
             // 1 - (1 - x) would lose the digits being checked
             let (lr, ur) = pbeta_log_tails(1.0 - x, x, b, a);
-            assert!(rel(l, ur.exp()) < 1e-11 || l < 1e-290, "a {a} b {b} x {x}: {l} vs {}", ur.exp());
-            assert!(rel(u, lr.exp()) < 1e-11 || u < 1e-290, "a {a} b {b} x {x}: {u} vs {}", lr.exp());
+            assert!(rel(l, smath::exp(ur)) < 1e-11 || l < 1e-290, "a {a} b {b} x {x}: {l} vs {}", smath::exp(ur));
+            assert!(rel(u, smath::exp(lr)) < 1e-11 || u < 1e-290, "a {a} b {b} x {x}: {u} vs {}", smath::exp(lr));
         } } }
     }
 
@@ -469,11 +470,11 @@ mod tests {
         for x in [1e-8f64, 0.001, 0.3, 0.5, 0.9] {
             // Beta(1, 1) is uniform; Beta(a, 1) is x^a; Beta(1, b) is 1 - (1-x)^b
             assert!(rel(tails(x, 1.0, 1.0).0, x) < 1e-14, "uniform at {x}");
-            assert!(rel(tails(x, 3.5, 1.0).0, x.powf(3.5)) < 1e-13, "x^a at {x}");
-            let want = -(3.5 * (-x).ln_1p()).exp_m1();
+            assert!(rel(tails(x, 3.5, 1.0).0, smath::pow(x, 3.5)) < 1e-13, "x^a at {x}");
+            let want = -smath::expm1(3.5 * smath::log1p(-x));
             assert!(rel(tails(x, 1.0, 3.5).0, want) < 1e-13, "1 - (1-x)^b at {x}: {} vs {want}", tails(x, 1.0, 3.5).0);
             // Beta(1/2, 1/2) is the arcsine law
-            let arc = 2.0 / std::f64::consts::PI * x.sqrt().asin();
+            let arc = 2.0 / std::f64::consts::PI * smath::asin(x.sqrt());
             assert!(rel(tails(x, 0.5, 0.5).0, arc) < 1e-13, "arcsine at {x}");
         }
     }
@@ -488,7 +489,7 @@ mod tests {
             } else {
                 (tails(x - h, a, b).1 - tails(x + h, a, b).1) / (2.0 * h)
             };
-            let d = ln_dbeta(x, a, b).exp();
+            let d = smath::exp(ln_dbeta(x, a, b));
             if d > 1e-250 { assert!(rel(slope, d) < 1e-5, "a {a} b {b} x {x}: slope {slope} vs {d}"); }
         } } }
     }
@@ -497,16 +498,16 @@ mod tests {
     #[test]
     fn the_quantile_inverts_the_cdf_in_both_tails() {
         for a in SHAPES { for b in SHAPES { for p in [1e-300f64, 1e-100, 1e-10, 1e-3, 0.1, 0.4] {
-            let (x, y) = qbeta_small_tail(p.ln(), a, b);
+            let (x, y) = qbeta_small_tail(smath::ln(p), a, b);
             if x > 1e-290 && y > 0.0 {
-                let i = pbeta_log_tails(x, y, a, b).0.exp();
+                let i = smath::exp(pbeta_log_tails(x, y, a, b).0);
                 assert!(rel(i, p) < 1e-9, "a {a} b {b} p {p}: x {x} y {y}, I = {i}");
             }
             // the four ways of asking, one answer
-            assert_eq!(qbeta_log(p.ln(), a, b, true), x);
-            assert_eq!(qbeta_log(p.ln(), b, a, false), y);
-            assert_eq!(qbeta_log((-p).ln_1p(), a, b, false), x);
-            assert_eq!(qbeta_log((-p).ln_1p(), b, a, true), y);
+            assert_eq!(qbeta_log(smath::ln(p), a, b, true), x);
+            assert_eq!(qbeta_log(smath::ln(p), b, a, false), y);
+            assert_eq!(qbeta_log(smath::log1p(-p), a, b, false), x);
+            assert_eq!(qbeta_log(smath::log1p(-p), b, a, true), y);
         } } }
     }
 
@@ -514,10 +515,10 @@ mod tests {
     /// target. `x` is about e^-4500 here.
     #[test]
     fn a_quantile_below_the_smallest_double_is_zero() {
-        assert_eq!(qbeta_log(0.01f64.ln(), 0.001, 0.01, true), 0.0);
-        assert_eq!(qbeta_log(0.99f64.ln(), 0.001, 0.01, false), 0.0);
+        assert_eq!(qbeta_log(smath::ln(0.01f64), 0.001, 0.01, true), 0.0);
+        assert_eq!(qbeta_log(smath::ln(0.99f64), 0.001, 0.01, false), 0.0);
         // and the same quantile seen from the other end is exactly 1
-        assert_eq!(qbeta_log(0.01f64.ln(), 0.01, 0.001, false), 1.0);
+        assert_eq!(qbeta_log(smath::ln(0.01f64), 0.01, 0.001, false), 1.0);
     }
 
     #[test]

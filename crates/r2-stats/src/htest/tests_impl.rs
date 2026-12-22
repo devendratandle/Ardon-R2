@@ -1,6 +1,7 @@
 //! Hypothesis-test builtins (t / chisq / cor / shapiro / wilcox /
 //! fisher) and their formula/grouping/pairing helpers.
 
+use r2_kernel::smath;
 use super::*;
 use r2_types::{EvalArg, Factor, R2Err, RVal, TypeInstance};
 use std::collections::HashMap;
@@ -675,11 +676,11 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     // Fisher's z interval, as R's cor.test gives it (n > 3)
     let conf_int = (n > 3).then(|| {
-        let (z, se) = (r.atanh(), 1.0 / ((n - 3) as f64).sqrt());
+        let (z, se) = (smath::atanh(r), 1.0 / ((n - 3) as f64).sqrt());
         match alternative.as_str() {
-            "less" => (-1.0, (z + qnorm_approx(conf_level) * se).tanh()),
-            "greater" => ((z - qnorm_approx(conf_level) * se).tanh(), 1.0),
-            _ => { let q = qnorm_approx((1.0 + conf_level) / 2.0); ((z - q * se).tanh(), (z + q * se).tanh()) }
+            "less" => (-1.0, smath::tanh(z + qnorm_approx(conf_level) * se)),
+            "greater" => (smath::tanh(z - qnorm_approx(conf_level) * se), 1.0),
+            _ => { let q = qnorm_approx((1.0 + conf_level) / 2.0); (smath::tanh(z - q * se), smath::tanh(z + q * se)) }
         }
     });
     let sided = match alternative.as_str() { "less" => "less than", "greater" => "greater than", _ => "not equal to" };
@@ -737,10 +738,10 @@ pub fn bi_shapiro_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     }
     let w = if ss > 0.0 && see > 0.0 { (sxe * sxe) / (ss * see) } else { 1.0 };
 
-    let ln_n = (n as f64).ln();
-    let ln_w = (1.0 - w).max(1e-15).ln();
+    let ln_n = smath::ln(n as f64);
+    let ln_w = smath::ln((1.0 - w).max(1e-15));
     let mu = 0.0038915 * ln_n.powi(3) - 0.083751 * ln_n.powi(2) - 0.31082 * ln_n - 1.5861;
-    let sigma = (0.0030302 * ln_n.powi(2) - 0.082676 * ln_n - 0.4803).exp();
+    let sigma = smath::exp(0.0030302 * ln_n.powi(2) - 0.082676 * ln_n - 0.4803);
     let z = (ln_w - mu) / sigma;
     let p_value = phi_upper(z).clamp(0.0, 1.0);
 
@@ -765,7 +766,7 @@ fn lchoose(n: i64, k: i64) -> f64 {
 fn hypergeom_pmf(k: i64, n1: i64, n2: i64, m1: i64) -> f64 {
     let n = n1 + n2;
     let log_p = lchoose(n1, k) + lchoose(n2, m1 - k) - lchoose(n, m1);
-    if log_p.is_finite() { log_p.exp() } else { 0.0 }
+    if log_p.is_finite() { smath::exp(log_p) } else { 0.0 }
 }
 
 pub fn bi_fisher_test(a: &[EvalArg]) -> Result<RVal, R2Err> {

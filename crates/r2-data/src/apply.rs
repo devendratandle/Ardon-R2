@@ -18,6 +18,7 @@
 //!   §4.7 Backwards-compatible — engine adapters delegate
 //!   §4.9 Parallelism via `r2_kernel::par_for`, not `par_iter`
 
+use r2_kernel::smath;
 use r2_oracle::Op;
 use r2_types::*;
 use std::sync::Arc;
@@ -66,8 +67,8 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
         "sqrt" | "abs" | "exp" | "log" | "log2" | "log10" => {
             let v = coerce_reals(arg)?;
             let f: fn(f64) -> f64 = match name {
-                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => f64::exp,
-                "log" => f64::ln, "log2" => f64::log2, "log10" => f64::log10,
+                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => smath::exp,
+                "log" => smath::ln, "log2" => smath::log2, "log10" => smath::log10,
                 _ => unreachable!(),
             };
             Some(Ok(RVal::Numeric(v.iter().map(|x| x.map(f)).collect(), Attrs::default())))

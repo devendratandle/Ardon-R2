@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! LMO-15 — the attention block, forward and backward, and nothing else.
 //!
 //! The queue (`benchmarks/llm/REPORT.md`) has carried this line for a

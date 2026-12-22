@@ -186,3 +186,21 @@ jobs:
         run: |
           echo 'cat(mean(1:10))' > /tmp/smoke.R2
           ./target/release/r2 /tmp/smoke.R2
+      # R2 computes its own maths (r2-kernel smath): no R2 crate may call a
+      # transcendental function of the system libm, whose last bits differ
+      # between systems. Rounding functions (floor, fmod, fma, ...) are exact
+      # by IEEE 754 and allowed. Third-party crates (the SVG/PDF/font stack,
+      # parquet) still import some; the second half lists them with their
+      # glibc versions, as information.
+      - name: No system libm maths in R2's own crates
+        run: |
+          maths='(exp|exp2|expm1|log|log2|log10|log1p|pow|sin|cos|tan|sincos|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|hypot|cbrt|erf|erfc|lgamma|tgamma)f?'
+          libs=$(cargo build -p r2-repl --release --bin r2 --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and (.target.name | startswith("r2"))) | .filenames[] | select(endswith(".rlib"))')
+          bad=$(for l in $libs; do nm --undefined-only "$l" 2>/dev/null \
+            | awk -v c="$(basename "$l")" 'NF >= 2 {print c ": " $NF}'; done \
+            | grep -E ": ${maths}\$" | sort -u || true)
+          echo "third-party libm maths in the binary:"
+          nm -D --undefined-only target/release/r2 | awk '{print $2}' | grep -E "^${maths}@" | sort | tr '\n' ' '; echo
+          if [ -n "$bad" ]; then echo "R2 crates call libm maths:"; echo "$bad"; exit 1; fi
+          echo "no R2 crate calls libm maths"

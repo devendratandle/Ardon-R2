@@ -4,6 +4,7 @@
 //! they share, line for line. Integer arrays inside iv are bases too:
 //! IV(IPI) passed as an array is base IPI - 1 into `iv`.
 
+use r2_kernel::smath;
 use super::assess::{da7sst, dd7dog};
 use super::kernels::*;
 use super::setup::{divset, dparck};
@@ -671,7 +672,7 @@ pub(crate) fn ds3grd(m: &mut [f64], alpha: usize, bb: usize, d: usize, eta0: f64
                 let afxeta = afx * eta;
                 let aai = alphai.abs();
                 if gi * gi <= afxeta * aai {
-                    h = TWO * (afxeta * agi).powf(1.0 / THREE) * aai.powf(-TWO / THREE);
+                    h = TWO * smath::pow(afxeta * agi, 1.0 / THREE) * smath::pow(aai, -TWO / THREE);
                     h *= 1.0 - TWO * agi / (THREE * aai * h + FOUR * agi);
                 } else {
                     h = TWO * (afxeta / aai).sqrt();
@@ -690,7 +691,7 @@ pub(crate) fn ds3grd(m: &mut [f64], alpha: usize, bb: usize, d: usize, eta0: f64
                 let discon = C2000 * afxeta;
                 h = discon / (agi + (gi * gi + aai * discon).sqrt());
                 h = h.max(hmin * axibar);
-                if h >= HMAX0 * axibar { h = axibar * h0.powf(TWO / THREE); }
+                if h >= HMAX0 * axibar { h = axibar * smath::pow(h0, TWO / THREE); }
                 xih = xi + h;
                 if xi - h < lo(m, bb, i) {
                     // 60

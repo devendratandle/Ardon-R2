@@ -31,7 +31,7 @@ fn apply_binop(op: BinaryOp, a: f64, b: f64) -> f64 {
         BinaryOp::Sub => a - b,
         BinaryOp::Mul => a * b,
         BinaryOp::Div => a / b,
-        BinaryOp::Pow => a.powf(b),
+        BinaryOp::Pow => crate::smath::pow(a, b),
         BinaryOp::Mod => a.rem_euclid(b),
     }
 }
@@ -89,7 +89,7 @@ fn dense_slice(op: BinaryOp, a: &[f64], b: &[f64], o: &mut [f64]) {
         BinaryOp::Sub => for (o, (x, y)) in it { *o = x - y },
         BinaryOp::Mul => for (o, (x, y)) in it { *o = x * y },
         BinaryOp::Div => for (o, (x, y)) in it { *o = x / y },
-        BinaryOp::Pow => for (o, (x, y)) in it { *o = x.powf(*y) },
+        BinaryOp::Pow => crate::smath::pow_slice(a, b, o),
         BinaryOp::Mod => for (o, (x, y)) in it { *o = r_mod(*x, *y) },
     }
 }
@@ -101,7 +101,7 @@ fn dense_scalar_slice(op: BinaryOp, a: &[f64], s: f64, o: &mut [f64]) {
         BinaryOp::Sub => for (o, x) in it { *o = x - s },
         BinaryOp::Mul => for (o, x) in it { *o = x * s },
         BinaryOp::Div => for (o, x) in it { *o = x / s },
-        BinaryOp::Pow => for (o, x) in it { *o = x.powf(s) },
+        BinaryOp::Pow => crate::smath::pow_slice(a, &[s], o),
         BinaryOp::Mod => for (o, x) in it { *o = r_mod(*x, s) },
     }
 }

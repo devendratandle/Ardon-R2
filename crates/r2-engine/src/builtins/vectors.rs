@@ -5,6 +5,7 @@
 //! and an ordinary position in a vector; dropping one shifts every value
 //! after it, which is a wrong answer and not a missing one.
 
+use r2_kernel::smath;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -112,7 +113,7 @@ pub(crate) fn bi_outer(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
                 Some('-') => x - y,
                 Some('/') => x / y,
                 // NA^0 and 1^NA are 1, as powf has it
-                Some('^') => x.powf(y),
+                Some('^') => smath::pow(x, y),
                 _ => {
                     // FUN is a function value: apply it element by element.
                     let arg = |v: Real| EvalArg { name: None, value: RVal::Numeric(vec![v].into(), Attrs::default()) };

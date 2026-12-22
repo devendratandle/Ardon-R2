@@ -2,6 +2,7 @@
 //! (gamma/choose/beta/…), and attribute/format. Split from core.rs; shares
 //! core's helpers via `use super::core::*`.
 #![allow(clippy::all)]
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 use r2_stats::htest::{fmt_pval, signif_stars, ln_gamma};
@@ -232,17 +233,17 @@ pub(crate) fn bi_is_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
 
 /// Γ(x) via lgamma, with Euler reflection for x ≤ 0.
 pub(crate) fn gamma_fn(x: f64) -> f64 {
-    if x > 0.0 { ln_gamma(x).exp() }
+    if x > 0.0 { smath::exp(ln_gamma(x)) }
     else {
-        let s = (std::f64::consts::PI * x).sin();
-        if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * ln_gamma(1.0 - x).exp()) }
+        let s = smath::sin(std::f64::consts::PI * x);
+        if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * smath::exp(ln_gamma(1.0 - x))) }
     }
 }
 pub(crate) fn choose_fn(n: f64, k: f64) -> f64 {
     let k = k.round();
     if k < 0.0 { return 0.0; }
     if n >= 0.0 && (n - n.round()).abs() < 1e-9 && k <= n {
-        (ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)).exp().round()
+        smath::exp(ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)).round()
     } else {
         let mut r = 1.0;
         for i in 0..(k as i64) { r *= (n - i as f64) / ((i + 1) as f64); }
@@ -262,7 +263,7 @@ pub(crate) fn bi_beta(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     let m = aa.len().max(bb.len());
     if aa.is_empty() || bb.is_empty() { return Ok(RVal::Numeric(vec![].into(), Attrs::default())); }
     let out: Vec<Option<f64>> = (0..m).map(|i| match (aa[i % aa.len()], bb[i % bb.len()]) {
-        (Some(x), Some(y)) => Some((ln_gamma(x) + ln_gamma(y) - ln_gamma(x + y)).exp()),
+        (Some(x), Some(y)) => Some(smath::exp(ln_gamma(x) + ln_gamma(y) - ln_gamma(x + y))),
         _ => None,
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))

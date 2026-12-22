@@ -6,6 +6,7 @@
 //! `sample.kind`). Ported from R's src/main/RNG.c and src/nmath/{snorm,
 //! sexp}.c (GPL-2 or later).
 
+use r2_kernel::smath;
 use crate::rng::next_random;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -199,7 +200,7 @@ fn exp_from(mut next: impl FnMut() -> f64) -> f64 {
 /// power of two (sample.kind = "Rejection").
 pub fn unif_index(dn: f64) -> f64 {
     if dn <= 0.0 { return 0.0; }
-    let bits = dn.log2().ceil() as i32;
+    let bits = smath::log2(dn).ceil() as i32;
     loop {
         let mut v: i64 = 0;
         let mut n = 0;

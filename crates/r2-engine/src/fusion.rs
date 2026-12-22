@@ -1,6 +1,7 @@
 //! Scalar-chain arithmetic fusion: collapse `v*2+1`-style chains into one pass.
 
 #![allow(clippy::all)]
+use r2_kernel::smath;
 use r2_types::*;
 use crate::Engine;
 
@@ -57,7 +58,7 @@ impl Engine {
             match op {
                 BinOp::Add => a + b, BinOp::Sub => a - b, BinOp::Mul => a * b,
                 // R: IEEE division (no zero error); %% is floored modulo.
-                BinOp::Div => a / b, BinOp::Pow => a.powf(b), BinOp::Mod => a - (a / b).floor() * b,
+                BinOp::Div => a / b, BinOp::Pow => smath::pow(a, b), BinOp::Mod => a - (a / b).floor() * b,
                 _ => a,
             }
         }

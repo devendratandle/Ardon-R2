@@ -4,6 +4,7 @@
 
 #![allow(clippy::all)]
 
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -93,7 +94,7 @@ pub(crate) fn bi_internal(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
             let vals: Vec<Real> = (0..n).map(|_| {
                 let u1 = r2_next_random().max(1e-15);
                 let u2 = r2_next_random();
-                Some(mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos())
+                Some(mu + sigma * (-2.0 * smath::ln(u1)).sqrt() * smath::cos(2.0 * std::f64::consts::PI * u2))
             }).collect();
             Ok(RVal::Numeric(vals.into(), Attrs::default()))
         }

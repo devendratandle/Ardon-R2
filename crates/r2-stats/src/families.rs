@@ -5,6 +5,7 @@
 //! `crate::rfamilies`; the comparison with R is
 //! tests/differential/cases/families.R.
 
+use r2_kernel::smath;
 use r2_types::{ErrKind, EvalArg, R2Err, RVal, Real};
 
 use crate::betagamma::{ln1mexp, ln_dbinom_raw, map_recycled, missing, pbeta_log_tails, qbeta_xy};
@@ -29,7 +30,7 @@ pub(crate) fn pv(a: &[EvalArg], f: &str, name: &str, pos: usize, dflt: Option<f6
 #[inline]
 pub(crate) fn tail(lp: f64, lq: f64, lower: bool, logp: bool) -> f64 {
     let l = if lower { lp } else { lq };
-    if logp { l } else { l.exp() }
+    if logp { l } else { smath::exp(l) }
 }
 
 /// A probability argument as the log of its lower and upper tail; `None` when
@@ -37,14 +38,14 @@ pub(crate) fn tail(lp: f64, lq: f64, lower: bool, logp: bool) -> f64 {
 pub(crate) fn p_in(p: f64, lower: bool, logp: bool) -> Option<(f64, f64)> {
     if p.is_nan() { return None; }
     let l = if logp { if p > 0.0 { return None; } p }
-        else { if !(0.0..=1.0).contains(&p) { return None; } p.ln() };
+        else { if !(0.0..=1.0).contains(&p) { return None; } smath::ln(p) };
     let other = ln1mexp(l);
     Some(if lower { (l, other) } else { (other, l) })
 }
 
 /// A density value from its log.
 #[inline]
-pub(crate) fn d_out(l: f64, log: bool) -> f64 { if log { l } else { l.exp() } }
+pub(crate) fn d_out(l: f64, log: bool) -> f64 { if log { l } else { smath::exp(l) } }
 
 /// Whether `x` is a whole number, within R's tolerance for one.
 pub(crate) fn is_whole(x: f64) -> bool { (x - x.round()).abs() <= 1e-9 * x.abs().max(1.0) }
@@ -71,7 +72,7 @@ pub fn bi_dunif(a: &[EvalArg]) -> Result<RVal, R2Err> {
     map_recycled(a, &unif_params(a)?, move |x, p| {
         let (lo, hi) = (p[0], p[1]);
         if x.is_nan() || lo.is_nan() || hi.is_nan() || hi <= lo { return f64::NAN; }
-        if x >= lo && x <= hi { d_out(-(hi - lo).ln(), log) } else { d_out(f64::NEG_INFINITY, log) }
+        if x >= lo && x <= hi { d_out(-smath::ln(hi - lo), log) } else { d_out(f64::NEG_INFINITY, log) }
     })
 }
 
@@ -84,7 +85,7 @@ pub fn bi_punif(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if q >= hi { return tail(0.0, f64::NEG_INFINITY, lower, logp); }
         if q <= lo { return tail(f64::NEG_INFINITY, 0.0, lower, logp); }
         let v = if lower { (q - lo) / (hi - lo) } else { (hi - q) / (hi - lo) };
-        if logp { v.ln() } else { v }
+        if logp { smath::ln(v) } else { v }
     })
 }
 
@@ -96,7 +97,7 @@ pub fn bi_qunif(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if lo.is_nan() || hi.is_nan() || hi < lo { return f64::NAN; }
         let Some((l, _)) = p_in(pr, lower, logp) else { return f64::NAN };
         if hi == lo { return lo; }
-        lo + l.exp() * (hi - lo)
+        lo + smath::exp(l) * (hi - lo)
     })
 }
 
@@ -114,9 +115,9 @@ pub fn bi_dweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if x.is_nan() || k.is_nan() || s.is_nan() || k <= 0.0 || s <= 0.0 { return f64::NAN; }
         if x < 0.0 || !x.is_finite() { return d_out(f64::NEG_INFINITY, log); }
         if x == 0.0 && k < 1.0 { return f64::INFINITY; }
-        let t1 = (x / s).powf(k - 1.0);
+        let t1 = smath::pow(x / s, k - 1.0);
         let t2 = t1 * (x / s);
-        if log { -t2 + (k * t1 / s).ln() } else { k * t1 * (-t2).exp() / s }
+        if log { -t2 + smath::ln(k * t1 / s) } else { k * t1 * smath::exp(-t2) / s }
     })
 }
 
@@ -127,7 +128,7 @@ pub fn bi_pweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (k, s) = (p[0], p[1]);
         if q.is_nan() || k.is_nan() || s.is_nan() || k <= 0.0 || s <= 0.0 { return f64::NAN; }
         if q <= 0.0 { return tail(f64::NEG_INFINITY, 0.0, lower, logp); }
-        let lq = -(q / s).powf(k);
+        let lq = -smath::pow(q / s, k);
         tail(ln1mexp(lq), lq, lower, logp)
     })
 }
@@ -139,7 +140,7 @@ pub fn bi_qweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (k, s) = (p[0], p[1]);
         if k.is_nan() || s.is_nan() || k <= 0.0 || s <= 0.0 { return f64::NAN; }
         let Some((_, lq)) = p_in(pr, lower, logp) else { return f64::NAN };
-        s * (-lq).powf(1.0 / k)
+        s * smath::pow(-lq, 1.0 / k)
     })
 }
 
@@ -156,8 +157,8 @@ pub fn bi_dlnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (m, s) = (p[0], p[1]);
         if x.is_nan() || m.is_nan() || s.is_nan() || s < 0.0 { return f64::NAN; }
         if x <= 0.0 { return d_out(f64::NEG_INFINITY, log); }
-        let y = (x.ln() - m) / s;
-        if log { -(LN_SQRT_2PI + 0.5 * y * y + (x * s).ln()) } else { INV_SQRT_2PI * (-0.5 * y * y).exp() / (x * s) }
+        let y = (smath::ln(x) - m) / s;
+        if log { -(LN_SQRT_2PI + 0.5 * y * y + smath::ln(x * s)) } else { INV_SQRT_2PI * smath::exp(-0.5 * y * y) / (x * s) }
     })
 }
 
@@ -168,7 +169,7 @@ pub fn bi_plnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (m, s) = (p[0], p[1]);
         if q.is_nan() || m.is_nan() || s.is_nan() || s < 0.0 { return f64::NAN; }
         if q <= 0.0 { return tail(f64::NEG_INFINITY, 0.0, lower, logp); }
-        let z = (q.ln() - m) / s;
+        let z = (smath::ln(q) - m) / s;
         if logp {
             let (lp, lq) = pnorm_log_tails(z);
             if lower { lp } else { lq }
@@ -184,8 +185,8 @@ pub fn bi_qlnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if m.is_nan() || s.is_nan() || s < 0.0 { return f64::NAN; }
         let Some((l, u)) = p_in(pr, lower, logp) else { return f64::NAN };
         // the normal is symmetric, so the small tail decides the quantile
-        let z = if l <= u { qnorm_approx(l.exp()) } else { -qnorm_approx(u.exp()) };
-        (m + s * z).exp()
+        let z = if l <= u { qnorm_approx(smath::exp(l)) } else { -qnorm_approx(smath::exp(u)) };
+        smath::exp(m + s * z)
     })
 }
 
@@ -202,7 +203,7 @@ pub fn bi_dcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (l, s) = (p[0], p[1]);
         if x.is_nan() || l.is_nan() || s.is_nan() || s <= 0.0 { return f64::NAN; }
         let y = (x - l) / s;
-        if log { -(PI * s * (1.0 + y * y)).ln() } else { 1.0 / (PI * s * (1.0 + y * y)) }
+        if log { -smath::ln(PI * s * (1.0 + y * y)) } else { 1.0 / (PI * s * (1.0 + y * y)) }
     })
 }
 
@@ -221,12 +222,12 @@ pub fn bi_pcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
         if !lower { x = -x; }
         if x.abs() > 1.0 {
-            let y = (1.0 / x).atan() / PI;
-            if x > 0.0 { if logp { (-y).ln_1p() } else { 0.5 - y + 0.5 } }
-            else if logp { (-y).ln() } else { -y }
+            let y = smath::atan(1.0 / x) / PI;
+            if x > 0.0 { if logp { smath::log1p(-y) } else { 0.5 - y + 0.5 } }
+            else if logp { smath::ln(-y) } else { -y }
         } else {
-            let v = 0.5 + x.atan() / PI;
-            if logp { v.ln() } else { v }
+            let v = 0.5 + smath::atan(x) / PI;
+            if logp { smath::ln(v) } else { v }
         }
     })
 }
@@ -240,10 +241,10 @@ pub fn bi_qcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let Some((lo, up)) = p_in(pr, lower, logp) else { return f64::NAN };
         if s == 0.0 { return l; }
         // the smaller tail, with the sign of the side it is on
-        let (t, sign) = if lo <= up { (lo.exp(), -1.0) } else { (up.exp(), 1.0) };
+        let (t, sign) = if lo <= up { (smath::exp(lo), -1.0) } else { (smath::exp(up), 1.0) };
         if t == 0.5 { return l; }
         if t == 0.0 { return sign * f64::INFINITY; }
-        l + sign * s / (PI * t).tan()
+        l + sign * s / smath::tan(PI * t)
     })
 }
 
@@ -251,7 +252,7 @@ pub fn bi_qcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `ln(1 + e^x)` without overflow or cancellation.
 fn log1pexp(x: f64) -> f64 {
-    if x <= 18.0 { x.exp().ln_1p() } else if x > 33.3 { x } else { x + (-x).exp() }
+    if x <= 18.0 { smath::log1p(smath::exp(x)) } else if x > 33.3 { x } else { x + smath::exp(-x) }
 }
 
 /// `dlogis(x, location = 0, scale = 1, log = FALSE)`.
@@ -261,9 +262,9 @@ pub fn bi_dlogis(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (l, s) = (p[0], p[1]);
         if x.is_nan() || l.is_nan() || s.is_nan() || s <= 0.0 { return f64::NAN; }
         let y = ((x - l) / s).abs();
-        let e = (-y).exp();
+        let e = smath::exp(-y);
         let f = 1.0 + e;
-        if log { -(y + (s * f * f).ln()) } else { e / (s * f * f) }
+        if log { -(y + smath::ln(s * f * f)) } else { e / (s * f * f) }
     })
 }
 
@@ -276,7 +277,7 @@ pub fn bi_plogis(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let x = (q - l) / s;
         if x.is_nan() { return f64::NAN; }
         let t = if lower { -x } else { x };
-        if logp { -log1pexp(t) } else { 1.0 / (1.0 + t.exp()) }
+        if logp { -log1pexp(t) } else { 1.0 / (1.0 + smath::exp(t)) }
     })
 }
 
@@ -299,10 +300,10 @@ pub(crate) fn ln_db(x: f64, rest: f64, p: f64, q: f64) -> f64 {
     let n = x + rest;
     if x == 0.0 {
         if rest == 0.0 { return 0.0; }
-        return if q == 0.0 { f64::NEG_INFINITY } else if p < 0.1 { rest * (-p).ln_1p() } else { rest * q.ln() };
+        return if q == 0.0 { f64::NEG_INFINITY } else if p < 0.1 { rest * smath::log1p(-p) } else { rest * smath::ln(q) };
     }
     if rest == 0.0 {
-        return if p == 0.0 { f64::NEG_INFINITY } else if q < 0.1 { n * (-q).ln_1p() } else { n * p.ln() };
+        return if p == 0.0 { f64::NEG_INFINITY } else if q < 0.1 { n * smath::log1p(-q) } else { n * smath::ln(p) };
     }
     if p == 0.0 || q == 0.0 { return f64::NEG_INFINITY; }
     ln_dbinom_raw(x, rest, p, q)
@@ -363,14 +364,14 @@ pub fn bi_dgeom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let pb = p[0];
         if x.is_nan() || pb.is_nan() || !prob_ok(pb) { return f64::NAN; }
         if x < 0.0 || !x.is_finite() || !is_whole(x) { return d_out(f64::NEG_INFINITY, log); }
-        d_out(pb.ln() + ln_db(0.0, x.round(), pb, 1.0 - pb), log)
+        d_out(smath::ln(pb) + ln_db(0.0, x.round(), pb, 1.0 - pb), log)
     })
 }
 
 fn pgeom_tails(q: f64, pb: f64) -> (f64, f64) {
     if q < 0.0 { return (f64::NEG_INFINITY, 0.0); }
     if !q.is_finite() || pb == 1.0 { return (0.0, f64::NEG_INFINITY); }
-    let lq = (-pb).ln_1p() * ((q + 1e-7).floor() + 1.0);
+    let lq = smath::log1p(-pb) * ((q + 1e-7).floor() + 1.0);
     (ln1mexp(lq), lq)
 }
 
@@ -395,7 +396,7 @@ pub fn bi_qgeom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let Some((_, lq)) = p_in(pr, lower, logp) else { return f64::NAN };
         if lq == 0.0 { return 0.0; }
         if pb == 1.0 { return 0.0; }
-        (lq / (-pb).ln_1p() - 1.0 - 1e-12).ceil().max(0.0)
+        (lq / smath::log1p(-pb) - 1.0 - 1e-12).ceil().max(0.0)
     })
 }
 
@@ -441,8 +442,8 @@ pub fn bi_dnbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let x = x.round();
         if x == 0.0 && s == 0.0 { return d_out(0.0, log); }
         if s == 0.0 { return d_out(f64::NEG_INFINITY, log); }
-        if x == 0.0 { return d_out(if q < 0.1 { s * (-q).ln_1p() } else { s * pb.ln() }, log); }
-        d_out((s / (s + x)).ln() + ln_db(s, x, pb, q), log)
+        if x == 0.0 { return d_out(if q < 0.1 { s * smath::log1p(-q) } else { s * smath::ln(pb) }, log); }
+        d_out(smath::ln(s / (s + x)) + ln_db(s, x, pb, q), log)
     })
 }
 
@@ -516,7 +517,7 @@ fn hyper_tails(x: f64, m: f64, n: f64, k: f64) -> (f64, f64) {
             if term < sum * 1e-18 { break; }
             i -= 1.0;
         }
-        let lp = ln_dhyper(x, m, n, k) + sum.ln();
+        let lp = ln_dhyper(x, m, n, k) + smath::ln(sum);
         (lp.min(0.0), ln1mexp(lp.min(0.0)))
     } else {
         let (mut sum, mut term, mut i) = (1.0f64, 1.0f64, x + 1.0);
@@ -526,7 +527,7 @@ fn hyper_tails(x: f64, m: f64, n: f64, k: f64) -> (f64, f64) {
             if term < sum * 1e-18 { break; }
             i += 1.0;
         }
-        let lq = ln_dhyper(x + 1.0, m, n, k) + sum.ln();
+        let lq = ln_dhyper(x + 1.0, m, n, k) + smath::ln(sum);
         (ln1mexp(lq.min(0.0)), lq.min(0.0))
     }
 }
@@ -607,13 +608,13 @@ pub fn bi_df(a: &[EvalArg]) -> Result<RVal, R2Err> {
             return if x == 1.0 { f64::INFINITY } else { d_out(f64::NEG_INFINITY, log) };
         }
         if !n.is_finite() { return d_out(ln_dgamma(x, m / 2.0, 2.0 / m), log); }
-        if m > 1e14 { return d_out(ln_dgamma(1.0 / x, n / 2.0, 2.0 / n) - 2.0 * x.ln(), log); }
+        if m > 1e14 { return d_out(ln_dgamma(1.0 / x, n / 2.0, 2.0 / n) - 2.0 * smath::ln(x), log); }
         let f = 1.0 / (n + x * m);
         let (q, pp) = (n * f, x * m * f);
         let l = if m >= 2.0 {
-            (m * q / 2.0).ln() + ln_db((m - 2.0) / 2.0, n / 2.0, pp, q)
+            smath::ln(m * q / 2.0) + ln_db((m - 2.0) / 2.0, n / 2.0, pp, q)
         } else {
-            (m * m * q / (2.0 * pp * (m + n))).ln() + ln_db(m / 2.0, n / 2.0, pp, q)
+            smath::ln(m * m * q / (2.0 * pp * (m + n))) + ln_db(m / 2.0, n / 2.0, pp, q)
         };
         d_out(l, log)
     })

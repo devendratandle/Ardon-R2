@@ -9,6 +9,31 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 ## Unreleased
 
 
+### R2 computes its own maths: no system maths library — 2026-12-22
+
+- `exp`, `log`, `log2`, `log10`, `log1p`, `expm1`, `sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `atan2`, the hyperbolics, `x^y` and `hypot` are
+  now R2's own code everywhere: one value at a time, whole vectors, the
+  distributions, the models, the optimisers and the JIT. Before, single
+  values went to the operating system's maths library, so the last digit
+  of a result could differ between Windows, Linux and macOS, and between
+  versions of the same system. Now it does not.
+- Every function is within 1 unit in the last place; `exp`, `log`,
+  `log1p`, `x^y` and `hypot` within 0.51 (`exp` below 1e-308, where the
+  result loses digits, within 0.67), which is correctly rounded nearly
+  always. `exp` was within 0.93 before. A machine with fused multiply-add
+  uses it; an older one runs a plain form of the same method, also under
+  1 unit.
+- A single value and the same value inside a vector give the same bits.
+- Faster on vectors than the system library called element by element:
+  `x^y` about 3 times, `exp` about 3 times, `log` about 2.5 times (`exp`
+  on a vector is also a quarter faster than R2 0.4.2). One value at a
+  time, `exp` is faster than the Windows library, `x^y`, `log`, `log1p`,
+  `tan` and `hypot` within 10 %, `sin` and `atan` 1.2-1.25 times slower
+  (about 2 ns).
+- R2's own code no longer calls glibc's maths on Linux. Some libraries R2
+  uses for graphics output and Parquet still do.
+
 ### subset, cov and cor on matrices, growing from NULL — 2026-12-22
 
 Requests from Ardon Studio, checked against R 4.6.2 in

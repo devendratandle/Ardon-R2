@@ -6,6 +6,7 @@
 //! with their own algorithms, so the distribution is R's but the numbers are
 //! not. A test holds each to its exact CDF.
 
+use r2_kernel::smath;
 use r2_types::{Attrs, ErrKind, EvalArg, Integer, R2Err, RVal, Real};
 
 use crate::betagamma::missing;
@@ -24,7 +25,7 @@ pub(crate) fn rnorm1() -> f64 {
 /// `G(a) = G(a + 1) U^(1/a)` below shape 1. On the log scale because a small
 /// shape's variates underflow, and `rbeta` needs their ratio all the same.
 fn ln_rgamma(shape: f64) -> f64 {
-    if shape < 1.0 { return ln_rgamma(shape + 1.0) + u01().ln() / shape; }
+    if shape < 1.0 { return ln_rgamma(shape + 1.0) + smath::ln(u01()) / shape; }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
     loop {
@@ -32,7 +33,7 @@ fn ln_rgamma(shape: f64) -> f64 {
         let v = 1.0 + c * z;
         if v <= 0.0 { continue; }
         let v3 = v * v * v;
-        if u01().ln() < 0.5 * z * z + d - d * v3 + d * v3.ln() { return d.ln() + v3.ln(); }
+        if smath::ln(u01()) < 0.5 * z * z + d - d * v3 + d * smath::ln(v3) { return smath::ln(d) + smath::ln(v3); }
     }
 }
 
@@ -42,7 +43,7 @@ fn ln_rgamma(shape: f64) -> f64 {
 pub(crate) fn rpois1(mean: f64) -> f64 {
     if mean <= 0.0 { return 0.0; }
     if mean < 30.0 {
-        let l = (-mean).exp();
+        let l = smath::exp(-mean);
         let (mut k, mut p) = (0.0, 1.0);
         loop {
             k += 1.0;
@@ -54,7 +55,7 @@ pub(crate) fn rpois1(mean: f64) -> f64 {
     let a = -0.059 + 0.02483 * b;
     let inv_alpha = 1.1239 + 1.1328 / (b - 3.4);
     let vr = 0.9277 - 3.6224 / (b - 2.0);
-    let ln_mean = mean.ln();
+    let ln_mean = smath::ln(mean);
     loop {
         let u = next_random() - 0.5;
         let v = u01();
@@ -62,7 +63,7 @@ pub(crate) fn rpois1(mean: f64) -> f64 {
         let k = ((2.0 * a / us + b) * u + mean + 0.43).floor();
         if us >= 0.07 && v <= vr { return k; }
         if k < 0.0 || (us < 0.013 && v > us) { continue; }
-        if v.ln() + inv_alpha.ln() - (a / (us * us) + b).ln() <= -mean + k * ln_mean - crate::htest::ln_gamma(k + 1.0) {
+        if smath::ln(v) + smath::ln(inv_alpha) - smath::ln(a / (us * us) + b) <= -mean + k * ln_mean - crate::htest::ln_gamma(k + 1.0) {
             return k;
         }
     }
@@ -190,7 +191,7 @@ pub fn bi_rbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (mut left, mut q, mut count) = (size.round(), pb, 0.0);
         while left > 1000.0 {
             let k = (left / 2.0).floor() + 1.0;
-            let b = 1.0 / (1.0 + (ln_rgamma(left + 1.0 - k) - ln_rgamma(k)).exp());
+            let b = 1.0 / (1.0 + smath::exp(ln_rgamma(left + 1.0 - k) - ln_rgamma(k)));
             if b <= q {
                 count += k;
                 left -= k;
@@ -220,7 +221,7 @@ pub fn bi_rgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let scale = gamma_scale(a, "rgamma")?;
     check_alloc(n, 8)?;
     Ok(numeric(draw(n, &[shape, scale], |p| {
-        if p[0] < 0.0 || p[1] <= 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { ln_rgamma(p[0]).exp() * p[1] }
+        if p[0] < 0.0 || p[1] <= 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { smath::exp(ln_rgamma(p[0])) * p[1] }
     })))
 }
 
@@ -231,7 +232,7 @@ pub fn bi_rbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rbeta", &[("shape1", None), ("shape2", None)])?;
     check_alloc(n, 8)?;
     Ok(numeric(draw(n, &params, |p| {
-        if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { 1.0 / (1.0 + (ln_rgamma(p[1]) - ln_rgamma(p[0])).exp()) }
+        if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { 1.0 / (1.0 + smath::exp(ln_rgamma(p[1]) - ln_rgamma(p[0]))) }
     })))
 }
 
@@ -240,7 +241,7 @@ pub fn bi_rchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rchisq")?;
     let params = gen_params(a, "rchisq", &[("df", None)])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[0] < 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { 2.0 * ln_rgamma(p[0] / 2.0).exp() })))
+    Ok(numeric(draw(n, &params, |p| if p[0] < 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { 2.0 * smath::exp(ln_rgamma(p[0] / 2.0)) })))
 }
 
 /// `rt(n, df)`.
@@ -251,7 +252,7 @@ pub fn bi_rt(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(numeric(draw(n, &params, |p| {
         if p[0] <= 0.0 { return f64::NAN; }
         if !p[0].is_finite() { return rnorm1(); }
-        rnorm1() / (2.0 * ln_rgamma(p[0] / 2.0).exp() / p[0]).sqrt()
+        rnorm1() / (2.0 * smath::exp(ln_rgamma(p[0] / 2.0)) / p[0]).sqrt()
     })))
 }
 
@@ -261,7 +262,7 @@ pub fn bi_rf_dist(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rf")?;
     let params = gen_params(a, "rf", &[("df1", None), ("df2", None)])?;
     check_alloc(n, 8)?;
-    let chi = |d: f64| if d.is_finite() { 2.0 * ln_rgamma(d / 2.0).exp() / d } else { 1.0 };
+    let chi = |d: f64| if d.is_finite() { 2.0 * smath::exp(ln_rgamma(d / 2.0)) / d } else { 1.0 };
     Ok(numeric(draw(n, &params, |p| if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { chi(p[0]) / chi(p[1]) })))
 }
 
@@ -282,7 +283,7 @@ pub fn bi_rweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(numeric(draw(n, &params, |p| {
         if !p[0].is_finite() || !p[1].is_finite() || p[0] <= 0.0 || p[1] <= 0.0 {
             if p[1] == 0.0 { 0.0 } else { f64::NAN }
-        } else { p[1] * (-u01().ln()).powf(1.0 / p[0]) }
+        } else { p[1] * smath::pow(-smath::ln(u01()), 1.0 / p[0]) }
     })))
 }
 
@@ -291,7 +292,7 @@ pub fn bi_rlnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rlnorm")?;
     let params = gen_params(a, "rlnorm", &[("meanlog", Some(0.0)), ("sdlog", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| rnorm_r(p[0], p[1]).exp())))
+    Ok(numeric(draw(n, &params, |p| smath::exp(rnorm_r(p[0], p[1])))))
 }
 
 /// `rcauchy(n, location = 0, scale = 1)`.
@@ -302,7 +303,7 @@ pub fn bi_rcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(numeric(draw(n, &params, |p| {
         if !p[1].is_finite() || p[1] < 0.0 { f64::NAN }
         else if p[1] == 0.0 || !p[0].is_finite() { p[0] }
-        else { p[0] + p[1] * (std::f64::consts::PI * u01()).tan() }
+        else { p[0] + p[1] * smath::tan(std::f64::consts::PI * u01()) }
     })))
 }
 
@@ -315,7 +316,7 @@ pub fn bi_rlogis(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if !p[1].is_finite() { return f64::NAN; }
         if p[1] == 0.0 || !p[0].is_finite() { return p[0]; }
         let u = u01();
-        p[0] + p[1] * (u / (1.0 - u)).ln()
+        p[0] + p[1] * smath::ln(u / (1.0 - u))
     })))
 }
 
@@ -327,7 +328,7 @@ pub fn bi_rgeom(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(integers(draw(n, &params, |p| {
         if p[0] <= 0.0 || p[0] > 1.0 { return f64::NAN; }
         if p[0] == 1.0 { return 0.0; }
-        (u01().ln() / (-p[0]).ln_1p()).floor()
+        (smath::ln(u01()) / smath::log1p(-p[0])).floor()
     })))
 }
 
@@ -344,13 +345,13 @@ pub fn bi_rnbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let (s, pb) = (q[0], q[1]);
             if s < 0.0 || pb <= 0.0 || pb > 1.0 { return f64::NAN; }
             if pb == 1.0 || s == 0.0 { return 0.0; }
-            rpois1(ln_rgamma(s).exp() * (1.0 - pb) / pb)
+            rpois1(smath::exp(ln_rgamma(s)) * (1.0 - pb) / pb)
         }))),
         (None, Some(m)) => Ok(integers(draw(n, &[size, m], |q| {
             let (s, mean) = (q[0], q[1]);
             if s < 0.0 || mean < 0.0 { return f64::NAN; }
             if mean == 0.0 || s == 0.0 { return 0.0; }
-            rpois1(ln_rgamma(s).exp() * mean / s)
+            rpois1(smath::exp(ln_rgamma(s)) * mean / s)
         }))),
         (None, None) => Err(missing("rnbinom", "prob")),
     }
@@ -374,7 +375,7 @@ pub fn bi_rhyper(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (m, n, k) = (p[0], p[1], p[2]);
         if m < 0.0 || n < 0.0 || k < 0.0 || k > m + n { return f64::NAN; }
         let u = u01();
-        crate::families::qhyper_tails(u.ln(), (-u).ln_1p(), m.round(), n.round(), k.round())
+        crate::families::qhyper_tails(smath::ln(u), smath::log1p(-u), m.round(), n.round(), k.round())
     })))
 }
 
@@ -407,13 +408,13 @@ mod tests {
     fn continuous_generators_draw_from_their_distributions() {
         let _s = crate::rng::SeededStream::new(1);
         let v = reals(&bi_rgamma(&args(&[N, 2.5, 2.0])).unwrap());
-        assert!(ks(v, |x| pgamma_log_tails(2.5, x * 2.0).0.exp()) < limit(), "rgamma");
+        assert!(ks(v, |x| smath::exp(pgamma_log_tails(2.5, x * 2.0).0)) < limit(), "rgamma");
         let v = reals(&bi_rgamma(&args(&[N, 0.1, 2.0])).unwrap());
-        assert!(ks(v, |x| pgamma_log_tails(0.1, x * 2.0).0.exp()) < limit(), "rgamma small shape");
+        assert!(ks(v, |x| smath::exp(pgamma_log_tails(0.1, x * 2.0).0)) < limit(), "rgamma small shape");
         for (a, b) in [(0.3, 0.3), (0.5, 3.0), (30.0, 4.0)] {
             let v = reals(&bi_rbeta(&args(&[N, a, b])).unwrap());
             assert!(v.iter().all(|x| (0.0..=1.0).contains(x)));
-            assert!(ks(v, |x| pbeta_log_tails(x, 1.0 - x, a, b).0.exp()) < limit(), "rbeta {a} {b}");
+            assert!(ks(v, |x| smath::exp(pbeta_log_tails(x, 1.0 - x, a, b).0)) < limit(), "rbeta {a} {b}");
         }
         for df in [0.5, 3.0, 40.0] {
             let v = reals(&bi_rchisq(&args(&[N, df])).unwrap());
@@ -424,15 +425,15 @@ mod tests {
             assert!(ks(v, |x| t_cdf(x, df)) < limit(), "rt {df}");
         }
         let v = reals(&bi_rf_dist(&args(&[N, 5.0, 12.0])).unwrap());
-        assert!(ks(v, |x| { let d = 5.0 * x + 12.0; pbeta_log_tails(5.0 * x / d, 12.0 / d, 2.5, 6.0).0.exp() }) < limit(), "rf");
+        assert!(ks(v, |x| { let d = 5.0 * x + 12.0; smath::exp(pbeta_log_tails(5.0 * x / d, 12.0 / d, 2.5, 6.0).0) }) < limit(), "rf");
         let v = reals(&bi_rweibull(&args(&[N, 1.7, 3.0])).unwrap());
-        assert!(ks(v, |x| -(-(x / 3.0).powf(1.7)).exp_m1()) < limit(), "rweibull");
+        assert!(ks(v, |x| -smath::expm1(-smath::pow(x / 3.0, 1.7))) < limit(), "rweibull");
         let v = reals(&bi_rlnorm(&args(&[N, 0.5, 0.8])).unwrap());
-        assert!(ks(v, |x| crate::dist::phi((x.ln() - 0.5) / 0.8)) < limit(), "rlnorm");
+        assert!(ks(v, |x| crate::dist::phi((smath::ln(x) - 0.5) / 0.8)) < limit(), "rlnorm");
         let v = reals(&bi_rcauchy(&args(&[N, 1.0, 2.0])).unwrap());
-        assert!(ks(v, |x| 0.5 + ((x - 1.0) / 2.0).atan() / std::f64::consts::PI) < limit(), "rcauchy");
+        assert!(ks(v, |x| 0.5 + smath::atan((x - 1.0) / 2.0) / std::f64::consts::PI) < limit(), "rcauchy");
         let v = reals(&bi_rlogis(&args(&[N, 1.0, 2.0])).unwrap());
-        assert!(ks(v, |x| 1.0 / (1.0 + (-(x - 1.0) / 2.0).exp())) < limit(), "rlogis");
+        assert!(ks(v, |x| 1.0 / (1.0 + smath::exp(-(x - 1.0) / 2.0))) < limit(), "rlogis");
     }
 
     fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len() as f64 }

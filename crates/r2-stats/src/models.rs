@@ -12,6 +12,7 @@
 //! engine NSE preprocessor flows through as a named arg `_call` and is
 //! stored on the returned TypeInstance.
 
+use r2_kernel::smath;
 use crate::{fmt_pval, phi_upper, signif_stars};
 use r2_types::{
     factor_labels, fmt_num, Attrs, ErrKind, EvalArg, Factor, Matrix, R2Err, RVal, TypeInstance,
@@ -419,13 +420,13 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         //         = deviance - 2 Σ(y ln y - y) + 2 Σ ln y!   (0 ln 0 = 0)
         // The middle term was missing: 300.19 for a fit R puts at 46.50.
         "poisson"  => {
-            let ylny: f64 = y.iter().map(|&yi| if yi > 0.0 { yi * yi.ln() - yi } else { 0.0 }).sum();
+            let ylny: f64 = y.iter().map(|&yi| if yi > 0.0 { yi * smath::ln(yi) - yi } else { 0.0 }).sum();
             deviance - 2.0 * ylny + 2.0 * rank as f64 + 2.0 * log_factorial_sum(&y)
         }
         _          => {
             // Gaussian MLE: log L = -n/2 [log(2π·σ²) + 1], σ² = SS_res/n
             let sigma2 = residuals.iter().map(|r| r * r).sum::<f64>() / n as f64;
-            n as f64 * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0) + 2.0 * (rank as f64 + 1.0)
+            n as f64 * (smath::ln(2.0 * std::f64::consts::PI * sigma2) + 1.0) + 2.0 * (rank as f64 + 1.0)
         }
     };
 
@@ -476,11 +477,11 @@ fn family_deviance(family: &str, y: &[f64], fitted: &[f64], resid: &[f64]) -> f6
         // R's binomial()$dev.resids: 2 [y log(y/mu) + (1-y) log((1-y)/(1-mu))],
         // y log y = 0 at y = 0, and no clamp on mu (one cost 4x at separation).
         "binomial" => 2.0 * y.iter().zip(fitted.iter()).map(|(&yi, &m)| {
-            let ylogy = |a: f64, b: f64| if a != 0.0 { a * (a / b).ln() } else { 0.0 };
+            let ylogy = |a: f64, b: f64| if a != 0.0 { a * smath::ln(a / b) } else { 0.0 };
             ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m)
         }).sum::<f64>(),
         "poisson" => 2.0 * y.iter().zip(fitted.iter()).map(|(yi, mi)| {
-            if *yi > 0.0 { yi * (yi / mi).ln() - (yi - mi) } else { *mi }
+            if *yi > 0.0 { yi * smath::ln(yi / mi) - (yi - mi) } else { *mi }
         }).sum::<f64>(),
         _ => resid.iter().map(|r| r * r).sum(),
     }
@@ -493,7 +494,7 @@ fn log_factorial_sum(y: &[f64]) -> f64 {
         if n <= 1 { 0.0 }
         else if n <= 50 {
             // Exact for small integers.
-            (2..=n).map(|k| (k as f64).ln()).sum()
+            (2..=n).map(|k| smath::ln(k as f64)).sum()
         } else {
             // lgamma(n + 1), as R's dpois uses. (This was the three-term
             // Stirling formula, short by ~1/(12n) per count: 1.6e-3 at
@@ -516,20 +517,20 @@ fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f6
 /// R's `C_logit_linkinv` (family.c): exp(eta) is replaced by DBL_EPSILON
 /// below -30 and 1/DBL_EPSILON above 30, then x/(1+x). Nothing else clamps.
 fn logit_linkinv(eta: f64) -> f64 {
-    let t = if eta < -30.0 { f64::EPSILON } else if eta > 30.0 { 1.0 / f64::EPSILON } else { eta.exp() };
+    let t = if eta < -30.0 { f64::EPSILON } else if eta > 30.0 { 1.0 / f64::EPSILON } else { smath::exp(eta) };
     t / (1.0 + t)
 }
 
 /// R's `C_logit_mu_eta`: DBL_EPSILON outside [-30, 30].
 fn logit_mu_eta(eta: f64) -> f64 {
     if !(-30.0..=30.0).contains(&eta) { return f64::EPSILON; }
-    let opexp = 1.0 + eta.exp();
-    eta.exp() / (opexp * opexp)
+    let opexp = 1.0 + smath::exp(eta);
+    smath::exp(eta) / (opexp * opexp)
 }
 
 /// The inverse link: logit for binomial, log for poisson (pmax(exp, eps)).
 fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
-    if binomial { logit_linkinv(eta) } else { eta.exp().max(f64::EPSILON) }
+    if binomial { logit_linkinv(eta) } else { smath::exp(eta).max(f64::EPSILON) }
 }
 
 /// R's glm.fit for the canonical binomial (logit) and Poisson (log) links:
@@ -540,14 +541,14 @@ fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
 /// estimates are R's to its own stopping point.
 fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Result<(Vec<f64>, usize, bool), R2Err> {
     let linkinv = |e: f64| glm_linkinv(binomial, e);
-    let mu_eta = |e: f64| if binomial { logit_mu_eta(e) } else { e.exp().max(f64::EPSILON) };
+    let mu_eta = |e: f64| if binomial { logit_mu_eta(e) } else { smath::exp(e).max(f64::EPSILON) };
     let variance = |m: f64| if binomial { m * (1.0 - m) } else { m };
-    let ylogy = |a: f64, b: f64| if a > 0.0 { a * (a / b).ln() } else { 0.0 };
+    let ylogy = |a: f64, b: f64| if a > 0.0 { a * smath::ln(a / b) } else { 0.0 };
     let dev = |mu: &[f64]| -> f64 { y.iter().zip(mu).map(|(&yi, &m)| if binomial {
         2.0 * (ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m))
     } else { 2.0 * (ylogy(yi, m) - (yi - m)) }).sum() };
     let mut mu: Vec<f64> = y.iter().map(|&yi| if binomial { (yi + 0.5) / 2.0 } else { yi + 0.1 }).collect();
-    let mut eta: Vec<f64> = mu.iter().map(|&m| if binomial { (m / (1.0 - m)).ln() } else { m.ln() }).collect();
+    let mut eta: Vec<f64> = mu.iter().map(|&m| if binomial { smath::ln(m / (1.0 - m)) } else { smath::ln(m) }).collect();
     let mut dev_old = dev(&mu);
     let mut beta = vec![0.0; p];
     let mut iter_used = 0;

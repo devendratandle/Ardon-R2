@@ -2,6 +2,7 @@
 //! and the label vector for string/factor comparison. Extracted from
 //! lib.rs as a second `impl Engine` block (same crate, same exe).
 
+use r2_kernel::smath;
 use r2_types::*;
 use crate::Engine;
 use crate::err;
@@ -82,7 +83,7 @@ impl Engine {
                     out.push(match op {
                         BinOp::Add => a + b, BinOp::Sub => a - b,
                         BinOp::Mul => a * b, BinOp::Div => a / b,
-                        BinOp::Pow => a.powf(b),
+                        BinOp::Pow => smath::pow(a, b),
                         _ => unreachable!(),
                     });
                 }
@@ -208,12 +209,12 @@ impl Engine {
                     && (a.len_fast() >= 64 || (a.len_fast() >= 2 && a.has_columnar() && b.has_columnar())) {
                     use r2_arrow::ArrowBinaryOp;
                     let arrow_op = match op {
-                        BinOp::Add => ArrowBinaryOp::Add,
-                        BinOp::Sub => ArrowBinaryOp::Sub,
-                        BinOp::Mul => ArrowBinaryOp::Mul,
-                        BinOp::Div => ArrowBinaryOp::Div,
-                        BinOp::Pow => ArrowBinaryOp::Pow,
-                        BinOp::Mod => ArrowBinaryOp::Mod,
+                        BinOp::Add => Some(ArrowBinaryOp::Add),
+                        BinOp::Sub => Some(ArrowBinaryOp::Sub),
+                        BinOp::Mul => Some(ArrowBinaryOp::Mul),
+                        BinOp::Div => Some(ArrowBinaryOp::Div),
+                        BinOp::Pow => None, // arrow owns no maths: smath::pow below
+                        BinOp::Mod => Some(ArrowBinaryOp::Mod),
                         _ => unreachable!(),
                     };
                     let ac = a.columnar();
@@ -223,7 +224,7 @@ impl Engine {
                         let out = r2_kernel::binary_dense(kernel_op(op), ac.values(), bc.values());
                         return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
                     }
-                    let result = ac.binary(arrow_op, &bc)
+                    let result = match arrow_op { Some(o) => ac.binary(o, &bc), None => ac.binary_with(&bc, r2_kernel::smath::pow) }
                         .map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
                     return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                 }
@@ -234,12 +235,12 @@ impl Engine {
                     if let Some(s) = b[0] {
                         use r2_arrow::ArrowBinaryOp;
                         let arrow_op = match op {
-                            BinOp::Add => ArrowBinaryOp::Add,
-                            BinOp::Sub => ArrowBinaryOp::Sub,
-                            BinOp::Mul => ArrowBinaryOp::Mul,
-                            BinOp::Div => ArrowBinaryOp::Div,
-                            BinOp::Pow => ArrowBinaryOp::Pow,
-                            BinOp::Mod => ArrowBinaryOp::Mod,
+                            BinOp::Add => Some(ArrowBinaryOp::Add),
+                            BinOp::Sub => Some(ArrowBinaryOp::Sub),
+                            BinOp::Mul => Some(ArrowBinaryOp::Mul),
+                            BinOp::Div => Some(ArrowBinaryOp::Div),
+                            BinOp::Pow => None, // arrow owns no maths: smath::pow below
+                            BinOp::Mod => Some(ArrowBinaryOp::Mod),
                             _ => unreachable!(),
                         };
                         let ac = a.columnar();
@@ -247,7 +248,7 @@ impl Engine {
                             let out = r2_kernel::binary_dense_scalar(kernel_op(op), ac.values(), s);
                             return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
                         }
-                        let result = ac.binary_scalar(arrow_op, s);
+                        let result = match arrow_op { Some(o) => ac.binary_scalar(o, s), None => ac.binary_scalar_with(s, r2_kernel::smath::pow) };
                         return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                     }
                 }
@@ -327,7 +328,7 @@ impl Engine {
                 // R semantics: division by zero is IEEE (1/0 = Inf, 0/0 = NaN),
                 // never an error. %% is FLOORED modulo (sign of the divisor):
                 // -7 %% 3 = 2, matching R, not Rust's truncated `%`.
-                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Pow => a.powf(b), BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
+                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Pow => smath::pow(a, b), BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
             }
         }
     }

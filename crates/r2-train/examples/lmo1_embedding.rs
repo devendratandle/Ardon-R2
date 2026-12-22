@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! LMO-1 — the embedding step, R2 against PyTorch's, and nothing else.
 //!
 //! R2 computes the token embedding as a ONE-HOT MATMUL (`llm.rs`):

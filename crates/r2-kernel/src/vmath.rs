@@ -90,10 +90,6 @@ fn has_avx2_fma() -> bool {
 mod avx2 {
     use std::arch::x86_64::*;
 
-    const LN2_HI: f64 = 6.931_471_803_691_238_164_90e-01;
-    const LN2_LO: f64 = 1.908_214_929_270_587_700_02e-10;
-    const LOG2E: f64 = std::f64::consts::LOG2_E;
-
     /// Apply `vec` four lanes at a time; an element the kernel declines goes
     /// through `fallback`, decided element by element (see `one`).
     #[inline(always)]
@@ -147,85 +143,19 @@ mod avx2 {
     }
 
     // ── exp ──────────────────────────────────────────────────────────
-    // x = k ln2 + r, |r| <= ln2/2 (Cody-Waite, two-part ln2, FMA);
-    // exp(r) = 1 + (r + r^2 P(r)), P the Taylor series to r^11 (degree 13
-    // overall: truncation < 5e-18 relative); times 2^k by the exponent
-    // field, exact while the result is normal.
-
-    #[target_feature(enable = "avx2,fma")]
-    pub(super) unsafe fn exp4(x: __m256d) -> Option<__m256d> {
-        // Safe range: the result and 2^k stay normal and finite.
-        let inside = _mm256_and_pd(
-            _mm256_cmp_pd(x, _mm256_set1_pd(-708.0), _CMP_GE_OQ),
-            _mm256_cmp_pd(x, _mm256_set1_pd(709.0), _CMP_LE_OQ));
-        if _mm256_movemask_pd(inside) != 0xF { return None; }
-        let k = _mm256_round_pd(_mm256_mul_pd(x, _mm256_set1_pd(LOG2E)),
-                                _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-        let r = _mm256_fnmadd_pd(k, _mm256_set1_pd(LN2_HI), x);
-        let r = _mm256_fnmadd_pd(k, _mm256_set1_pd(LN2_LO), r);
-        // 1/n! for n = 13 down to 2.
-        const C: [f64; 12] = [
-            1.0 / 6_227_020_800.0, 1.0 / 479_001_600.0, 1.0 / 39_916_800.0,
-            1.0 / 3_628_800.0, 1.0 / 362_880.0, 1.0 / 40_320.0, 1.0 / 5_040.0,
-            1.0 / 720.0, 1.0 / 120.0, 1.0 / 24.0, 1.0 / 6.0, 0.5,
-        ];
-        let mut p = _mm256_set1_pd(C[0]);
-        for &c in &C[1..] { p = _mm256_fmadd_pd(p, r, _mm256_set1_pd(c)); }
-        let y = _mm256_fmadd_pd(p, _mm256_mul_pd(r, r), r);
-        let er = _mm256_add_pd(_mm256_set1_pd(1.0), y);
-        let ki = f64_to_i64(k);
-        let scale = _mm256_slli_epi64(_mm256_add_epi64(ki, _mm256_set1_epi64x(1023)), 52);
-        Some(_mm256_mul_pd(er, _mm256_castsi256_pd(scale)))
-    }
+    // The table-driven exp of smath (smath/tab_avx2.rs): the bits of smath::exp.
 
     #[target_feature(enable = "avx2,fma")]
     pub(super) unsafe fn exp_slice(x: &[f64], out: &mut [f64]) {
-        drive(x, out, exp4, crate::smath::exp)
+        drive(x, out, crate::smath::exp4_avx2, crate::smath::exp)
     }
 
     // ── log ──────────────────────────────────────────────────────────
-    // fdlibm's e_log.c, four lanes: x = 2^k m, m in [sqrt(1/2), sqrt(2)),
-    // f = m - 1, s = f/(2+f), log(1+f) = f - hfsq + s (hfsq + R(s^2)),
-    // log x = k ln2_hi - ((hfsq - (s (hfsq + R) + k ln2_lo)) - f).
-    // fdlibm documents < 1 ulp for this form.
-
-    #[target_feature(enable = "avx2,fma")]
-    unsafe fn ln4(x: __m256d) -> Option<__m256d> {
-        // Positive, normal, finite only.
-        let inside = _mm256_and_pd(
-            _mm256_cmp_pd(x, _mm256_set1_pd(f64::MIN_POSITIVE), _CMP_GE_OQ),
-            _mm256_cmp_pd(x, _mm256_set1_pd(f64::MAX), _CMP_LE_OQ));
-        if _mm256_movemask_pd(inside) != 0xF { return None; }
-        let bits = _mm256_castpd_si256(x);
-        let mant_mask = _mm256_set1_epi64x(0x000F_FFFF_FFFF_FFFF);
-        let one_bits = _mm256_set1_epi64x(0x3FF0_0000_0000_0000);
-        let m = _mm256_castsi256_pd(_mm256_or_si256(_mm256_and_si256(bits, mant_mask), one_bits));
-        let e = u52_to_f64(_mm256_srli_epi64(bits, 52)); // biased exponent
-        let mut k = _mm256_sub_pd(e, _mm256_set1_pd(1023.0));
-        let big = _mm256_cmp_pd(m, _mm256_set1_pd(std::f64::consts::SQRT_2), _CMP_GT_OQ);
-        let m = _mm256_blendv_pd(m, _mm256_mul_pd(m, _mm256_set1_pd(0.5)), big);
-        k = _mm256_add_pd(k, _mm256_and_pd(big, _mm256_set1_pd(1.0)));
-        let f = _mm256_sub_pd(m, _mm256_set1_pd(1.0));
-        let s = _mm256_div_pd(f, _mm256_add_pd(_mm256_set1_pd(2.0), f));
-        let z = _mm256_mul_pd(s, s);
-        let w = _mm256_mul_pd(z, z);
-        let c = |v: f64| _mm256_set1_pd(v);
-        let t1 = _mm256_mul_pd(w, _mm256_fmadd_pd(w, _mm256_fmadd_pd(w,
-            c(1.531_383_769_920_937_332e-01), c(2.222_219_843_214_978_396e-01)),
-            c(3.999_999_999_940_941_908e-01)));
-        let t2 = _mm256_mul_pd(z, _mm256_fmadd_pd(w, _mm256_fmadd_pd(w, _mm256_fmadd_pd(w,
-            c(1.479_819_860_511_658_591e-01), c(1.818_357_216_161_805_012e-01)),
-            c(2.857_142_874_366_239_149e-01)), c(6.666_666_666_666_735_130e-01)));
-        let r = _mm256_add_pd(t2, t1);
-        let hfsq = _mm256_mul_pd(_mm256_mul_pd(c(0.5), f), f);
-        let inner = _mm256_fmadd_pd(k, c(LN2_LO), _mm256_mul_pd(s, _mm256_add_pd(hfsq, r)));
-        let v = _mm256_sub_pd(_mm256_sub_pd(hfsq, inner), f);
-        Some(_mm256_fmsub_pd(k, c(LN2_HI), v))
-    }
+    // The table-driven ln of smath (smath/tab_avx2.rs): the bits of smath::ln.
 
     #[target_feature(enable = "avx2,fma")]
     pub(super) unsafe fn ln_slice(x: &[f64], out: &mut [f64]) {
-        drive(x, out, ln4, crate::smath::ln)
+        drive(x, out, crate::smath::ln4_avx2, crate::smath::ln)
     }
 }
 

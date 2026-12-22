@@ -447,7 +447,7 @@ mod f5_mmap_tests {
 /// the layer ordering clean (kernels can depend on arrow, not vice versa).
 #[allow(missing_docs)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArrowBinaryOp { Add, Sub, Mul, Div, Pow, Mod }
+pub enum ArrowBinaryOp { Add, Sub, Mul, Div, Mod }
 
 #[inline]
 fn apply_scalar(op: ArrowBinaryOp, a: f64, b: f64) -> f64 {
@@ -456,7 +456,6 @@ fn apply_scalar(op: ArrowBinaryOp, a: f64, b: f64) -> f64 {
         ArrowBinaryOp::Sub => a - b,
         ArrowBinaryOp::Mul => a * b,
         ArrowBinaryOp::Div => a / b,
-        ArrowBinaryOp::Pow => a.powf(b),
         ArrowBinaryOp::Mod => a - (a / b).floor() * b, // R floored modulo
     }
 }
@@ -477,15 +476,14 @@ impl ColumnarF64 {
         if self.len != other.len {
             return Err(format!("length mismatch: {} vs {}", self.len, other.len));
         }
-        let n = self.len;
 
         // Dense × dense fast path. The op match is hoisted OUT of the loop
         // so each branch is a tight, branch-free, bounds-check-free
         // `zip().map().collect()` the compiler can auto-vectorize (SSE/AVX).
         // A per-element `apply_scalar(op, …)` match inside the loop, plus
         // `Vec::push` capacity bookkeeping, both defeated vectorization and
-        // left `a + b` ~3–4× slower than R. (`Pow`/`Mod` call libm and
-        // don't vectorize — that's inherent.)
+        // left `a + b` ~3–4× slower than R. (`Mod` does not vectorize; `^` is
+        // `binary_with(r2_kernel::smath::pow)`: arrow owns no maths.)
         if self.is_dense() && other.is_dense() {
             let a = self.values();
             let b = other.values();
@@ -494,12 +492,24 @@ impl ColumnarF64 {
                 ArrowBinaryOp::Sub => a.iter().zip(b.iter()).map(|(&x, &y)| x - y).collect(),
                 ArrowBinaryOp::Mul => a.iter().zip(b.iter()).map(|(&x, &y)| x * y).collect(),
                 ArrowBinaryOp::Div => a.iter().zip(b.iter()).map(|(&x, &y)| x / y).collect(),
-                ArrowBinaryOp::Pow => a.iter().zip(b.iter()).map(|(&x, &y)| x.powf(y)).collect(),
                 ArrowBinaryOp::Mod => a.iter().zip(b.iter()).map(|(&x, &y)| x - (x / y).floor() * y).collect(),
             };
             return Ok(ColumnarF64::from_vec(out));
         }
+        self.binary_with(other, |x, y| apply_scalar(op, x, y))
+    }
 
+    /// Element-wise `f(self[i], other[i])`, NA where either side is NA: for
+    /// operations arrow does not own (R's `^` is `r2_kernel::smath::pow`).
+    pub fn binary_with(&self, other: &ColumnarF64, f: impl Fn(f64, f64) -> f64) -> Result<ColumnarF64, String> {
+        if self.len != other.len {
+            return Err(format!("length mismatch: {} vs {}", self.len, other.len));
+        }
+        let n = self.len;
+        if self.is_dense() && other.is_dense() {
+            let out = self.values().iter().zip(other.values()).map(|(&x, &y)| f(x, y)).collect();
+            return Ok(ColumnarF64::from_vec(out));
+        }
         // Sparse path: build a fresh valid mask = (self.valid AND other.valid).
         let a_bits = self.valid_bits.as_deref();
         let b_bits = other.valid_bits.as_deref();
@@ -516,7 +526,7 @@ impl ColumnarF64 {
             let va = is_valid(a_bits, i);
             let vb = is_valid(b_bits, i);
             if va && vb {
-                values.push(apply_scalar(op, self.values[i], other.values[i]));
+                values.push(f(self.values[i], other.values[i]));
                 valid.push(true);
             } else {
                 values.push(0.0);
@@ -530,7 +540,6 @@ impl ColumnarF64 {
 
     /// `self ⊗ scalar` element-wise. Nulls in `self` propagate.
     pub fn binary_scalar(&self, op: ArrowBinaryOp, scalar: f64) -> ColumnarF64 {
-        let n = self.len;
         if self.is_dense() {
             let a = self.values();
             // Hoist the op match out of the loop (see `binary`) so each
@@ -540,16 +549,25 @@ impl ColumnarF64 {
                 ArrowBinaryOp::Sub => a.iter().map(|&x| x - scalar).collect(),
                 ArrowBinaryOp::Mul => a.iter().map(|&x| x * scalar).collect(),
                 ArrowBinaryOp::Div => a.iter().map(|&x| x / scalar).collect(),
-                ArrowBinaryOp::Pow => a.iter().map(|&x| x.powf(scalar)).collect(),
                 ArrowBinaryOp::Mod => a.iter().map(|&x| x - (x / scalar).floor() * scalar).collect(),
             };
             return ColumnarF64::from_vec(out);
+        }
+        self.binary_scalar_with(scalar, |x, s| apply_scalar(op, x, s))
+    }
+
+    /// `f(self[i], scalar)` element-wise, nulls in `self` propagating (see
+    /// `binary_with`).
+    pub fn binary_scalar_with(&self, scalar: f64, f: impl Fn(f64, f64) -> f64) -> ColumnarF64 {
+        let n = self.len;
+        if self.is_dense() {
+            return ColumnarF64::from_vec(self.values().iter().map(|&x| f(x, scalar)).collect());
         }
         let bits = self.valid_bits.as_ref().unwrap();
         let mut values = Vec::with_capacity(n);
         for i in 0..n {
             if (bits[i / 8] >> (i % 8)) & 1 == 1 {
-                values.push(apply_scalar(op, self.values[i], scalar));
+                values.push(f(self.values[i], scalar));
             } else {
                 values.push(0.0);
             }
@@ -848,7 +866,6 @@ mod f4_binary_tests {
         assert_eq!(a.binary(ArrowBinaryOp::Sub, &b).unwrap().to_options(), vec![Some(4.0)]);
         assert_eq!(a.binary(ArrowBinaryOp::Mul, &b).unwrap().to_options(), vec![Some(12.0)]);
         assert_eq!(a.binary(ArrowBinaryOp::Div, &b).unwrap().to_options(), vec![Some(3.0)]);
-        assert_eq!(a.binary(ArrowBinaryOp::Pow, &b).unwrap().to_options(), vec![Some(36.0)]);
         assert_eq!(a.binary(ArrowBinaryOp::Mod, &b).unwrap().to_options(), vec![Some(0.0)]);
     }
 }

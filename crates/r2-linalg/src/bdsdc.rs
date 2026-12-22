@@ -18,6 +18,7 @@
 //! This gives the singular values to absolute accuracy, as LAPACK's does; `bdsqr`
 //! keeps its better relative accuracy for the values alone.
 
+use r2_kernel::smath;
 use rayon::prelude::*;
 
 use crate::bdsqr;
@@ -64,7 +65,7 @@ fn merge(mut d: Vec<f64>, mut z: Vec<f64>, mut u: Vec<f64>, mut v: Vec<f64>, n: 
         }
         if d[i] <= tol {
             // Row i is zero. A rotation of V's columns folds zᵢ into z₀, and σ = 0.
-            let tau = z[0].hypot(z[i]);
+            let tau = smath::hypot(z[0], z[i]);
             let (c, s) = (z[0] / tau, z[i] / tau);
             rotate_columns(&mut v, n, 0, i, c, s);
             z[0] = tau;
@@ -75,7 +76,7 @@ fn merge(mut d: Vec<f64>, mut z: Vec<f64>, mut u: Vec<f64>, mut v: Vec<f64>, n: 
         if let Some(p) = prev {
             if d[i] - d[p] <= tol {
                 // Nearly equal: one rotation on both sides, and p's z is gone.
-                let tau = z[i].hypot(z[p]);
+                let tau = smath::hypot(z[i], z[p]);
                 let (c, s) = (z[i] / tau, -z[p] / tau);
                 rotate_columns(&mut u, n, p, i, c, s);
                 rotate_columns(&mut v, n, p, i, c, s);
@@ -176,7 +177,7 @@ fn recurse(d: &[f64], e: &[f64]) -> Result<(Vec<f64>, Vec<f64>, Vec<f64>), Linal
     let mut rots = Vec::with_capacity(n1);
     let mut bulge = e[n1 - 1];
     for i in (0..n1).rev() {
-        let r = d1[i].hypot(bulge);
+        let r = smath::hypot(d1[i], bulge);
         let (cg, sg) = if r == 0.0 { (1.0, 0.0) } else { (d1[i] / r, bulge / r) };
         d1[i] = r;
         a[i] = sg * b;

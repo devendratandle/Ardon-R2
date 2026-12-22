@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! R2 compute kernels — Phase K.
 //!
 //! Per docs/ARCHITECTURE.md §4.9 + §5 Phase K:

@@ -5,6 +5,7 @@
 //!
 //! The code follows R's C line for line (same loop order, same tests), so
 //! the iterates, counts and results are R's, not just near them.
+use r2_kernel::smath;
 
 /// The objective as the caller sees it: values at UNSCALED parameters.
 pub trait Problem {
@@ -484,7 +485,7 @@ fn samin<P: Problem>(s: &mut Scaled<P>, pb: &mut [f64], ctl: &Control) -> Result
     let (maxit, tmax) = (ctl.maxit, ctl.tmax);
     let mut its = 1usize;
     while its < maxit {
-        let t = ti / ((its as f64) + E1).ln();
+        let t = ti / smath::ln((its as f64) + E1);
         let mut k = 1;
         while k <= tmax && its < maxit {
             // genptry
@@ -503,7 +504,7 @@ fn samin<P: Problem>(s: &mut Scaled<P>, pb: &mut [f64], ctl: &Control) -> Result
             let mut ytry = s.f(&ptry)?;
             if !ytry.is_finite() { ytry = BIG; }
             let dy = ytry - y;
-            if dy <= 0.0 || s.p.random().map_or(f64::NAN, |r| r.unif_rand()) < (-dy / t).exp() {
+            if dy <= 0.0 || s.p.random().map_or(f64::NAN, |r| r.unif_rand()) < smath::exp(-dy / t) {
                 p.copy_from_slice(&ptry);
                 y = ytry;
                 if y <= yb {

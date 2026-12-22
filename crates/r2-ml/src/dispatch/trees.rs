@@ -3,6 +3,7 @@
 //! build on `crate::tree`. Shared arg helpers (`gn`,
 //! `rval_to_string`) come from the parent via `super::`.
 
+use r2_kernel::smath;
 use r2_types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -202,7 +203,7 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if is_classification {
         let pos = y.iter().filter(|&&v| v > 0.5).count() as f64;
         let neg = (m as f64 - pos).max(1.0);
-        let init = (pos / neg).max(1e-10).ln();
+        let init = smath::ln((pos / neg).max(1e-10));
         for v in f_vals.iter_mut() { *v = init; }
     } else {
         let mean = y.iter().sum::<f64>() / m as f64;
@@ -223,7 +224,7 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let residuals: Vec<f64> = r2_kernel::par_for(r2_oracle::Op::PerElementMap, m, move |i| {
             match loss.as_str() {
                 "logistic" | "bernoulli" => {
-                    let p = 1.0 / (1.0 + (-f_snap[i]).exp());
+                    let p = 1.0 / (1.0 + smath::exp(-f_snap[i]));
                     y_snap[i] - p
                 }
                 "huber" => {
@@ -263,8 +264,8 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let contribs: Vec<f64> = r2_kernel::par_for(r2_oracle::Op::PerElementMap, m, move |i| {
             match loss2.as_str() {
                 "logistic" | "bernoulli" => {
-                    let p = (1.0 / (1.0 + (-f_snap2[i]).exp())).max(1e-15).min(1.0 - 1e-15);
-                    -(y_snap2[i] * p.ln() + (1.0 - y_snap2[i]) * (1.0 - p).ln())
+                    let p = (1.0 / (1.0 + smath::exp(-f_snap2[i]))).max(1e-15).min(1.0 - 1e-15);
+                    -(y_snap2[i] * smath::ln(p) + (1.0 - y_snap2[i]) * smath::ln(1.0 - p))
                 }
                 _ => (y_snap2[i] - f_snap2[i]).powi(2),
             }
@@ -280,7 +281,7 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     // Final predictions
     let final_preds: Vec<f64> = if is_classification {
-        f_vals.iter().map(|f| if 1.0 / (1.0 + (-f).exp()) > 0.5 { 1.0 } else { 0.0 }).collect()
+        f_vals.iter().map(|f| if 1.0 / (1.0 + smath::exp(-f)) > 0.5 { 1.0 } else { 0.0 }).collect()
     } else {
         f_vals.clone()
     };

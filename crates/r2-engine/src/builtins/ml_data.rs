@@ -13,6 +13,7 @@
 #![allow(clippy::all)]
 #![allow(dead_code)]
 
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -254,10 +255,10 @@ pub(crate) fn bi_mmap_map(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         .map_err(|m| R2Err { msg: format!("mmap.map: {}", m), kind: ErrKind::Runtime })?;
     // Native scalar-transform allowlist, applied streaming/out-of-core.
     let f: fn(f64) -> f64 = match func.as_str() {
-        "log" | "ln"     => f64::ln,
-        "log2"           => f64::log2,
-        "log10"          => f64::log10,
-        "exp"            => f64::exp,
+        "log" | "ln"     => smath::ln,
+        "log2"           => smath::log2,
+        "log10"          => smath::log10,
+        "exp"            => smath::exp,
         "sqrt"           => f64::sqrt,
         "abs"            => f64::abs,
         "square" | "sq"  => |x| x * x,

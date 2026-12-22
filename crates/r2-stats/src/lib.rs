@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! R2 Stats — canonical statistical math.
 //!
 //! Per docs/ARCHITECTURE.md §5 Phase R:

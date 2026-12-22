@@ -17,6 +17,7 @@
 // pkg::func() bypasses resolution — goes direct to package namespace.
 // detach(pkg) removes layer — everything below is naturally restored.
 
+use r2_kernel::smath;
 use r2_types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -673,8 +674,8 @@ pub(crate) fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> 
         "sqrt" | "abs" | "exp" | "log" | "log2" | "log10" => {
             let v = coerce_reals(arg)?;
             let f: fn(f64) -> f64 = match name {
-                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => f64::exp,
-                "log" => f64::ln, "log2" => f64::log2, "log10" => f64::log10,
+                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => smath::exp,
+                "log" => smath::ln, "log2" => smath::log2, "log10" => smath::log10,
                 _ => unreachable!(),
             };
             // Preserve matrix/array shape (R Math group) — same helper the

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! R2 Linear Algebra Kernel
 //! ========================
 //! BLAS-style numerical operations in pure Rust.

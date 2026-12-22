@@ -13,6 +13,7 @@
 //! one, and each root keeps its distance to its nearest pole instead of its absolute
 //! value, so nothing subtracts two nearly equal numbers.
 
+use r2_kernel::smath;
 use rayon::prelude::*;
 
 use crate::symeig::tridiag_eigen;
@@ -134,7 +135,7 @@ fn merge(mut d: Vec<f64>, mut z: Vec<f64>, rho: f64, mut q: Vec<f64>, n: usize, 
             if rho * z[nj].abs() <= tol { continue; }
             let Some(pj) = prev else { prev = Some(nj); continue };
             let (mut s, mut c) = (z[pj], z[nj]);
-            let tau = c.hypot(s);
+            let tau = smath::hypot(c, s);
             let t = d[nj] - d[pj];
             c /= tau;
             s = -s / tau;

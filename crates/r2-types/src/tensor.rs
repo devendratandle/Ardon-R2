@@ -1,5 +1,6 @@
 //! `Tensor` — N-dimensional numeric array for ML.
 
+use r2_kernel::smath;
 use crate::*;
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -125,18 +126,18 @@ impl Tensor {
 
     /// Common activation functions (ML foundation)
     pub fn relu(&self) -> Tensor { self.map(|x| if x > 0.0 { x } else { 0.0 }) }
-    pub fn sigmoid(&self) -> Tensor { self.map(|x| 1.0 / (1.0 + (-x).exp())) }
-    pub fn tanh_act(&self) -> Tensor { self.map(|x| x.tanh()) }
+    pub fn sigmoid(&self) -> Tensor { self.map(|x| 1.0 / (1.0 + smath::exp(-x))) }
+    pub fn tanh_act(&self) -> Tensor { self.map(|x| smath::tanh(x)) }
     pub fn softmax(&self) -> Tensor {
         let max_val = self.data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let exps: Vec<f64> = self.data.iter().map(|x| (x - max_val).exp()).collect();
+        let exps: Vec<f64> = self.data.iter().map(|x| smath::exp(x - max_val)).collect();
         let sum: f64 = exps.iter().sum();
         Tensor::new(exps.iter().map(|x| x / sum).collect(), self.shape.clone())
     }
     pub fn log_softmax(&self) -> Tensor {
         let max_val = self.data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let shifted: Vec<f64> = self.data.iter().map(|x| x - max_val).collect();
-        let log_sum_exp = shifted.iter().map(|x| x.exp()).sum::<f64>().ln();
+        let log_sum_exp = smath::ln(shifted.iter().map(|&x| smath::exp(x)).sum::<f64>());
         Tensor::new(shifted.iter().map(|x| x - log_sum_exp).collect(), self.shape.clone())
     }
 

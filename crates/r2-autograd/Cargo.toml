@@ -6,6 +6,7 @@ license = "AGPL-3.0"
 description = "Reverse-mode autograd over the r2-tensor transformer op set (Layer 4)."
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 # Data-parallel backward pass; pure Rust, already a workspace dependency.
 rayon = "1"
 # Backend policy for the backward pass (same Oracle as the forward).

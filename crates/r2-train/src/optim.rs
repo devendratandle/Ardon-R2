@@ -8,6 +8,7 @@
 //! starts a differently-conditioned one that happens to share the current
 //! weights. Every serious training loop therefore checkpoints the
 //! optimizer, and `r2_train::checkpoint` does.
+use r2_kernel::smath;
 
 /// Adam (Kingma & Ba), with the standard bias correction, and AdamW's
 /// decoupled weight decay (Loshchilov & Hutter) when `weight_decay > 0`.
@@ -58,7 +59,7 @@ impl LrSchedule {
         }
         let span = (self.total - self.warmup).max(1) as f64;
         let r = (step - self.warmup) as f64 / span;
-        (min + 0.5 * (1.0 + (std::f64::consts::PI * r).cos()) * (base - min)) as f32
+        (min + 0.5 * (1.0 + smath::cos(std::f64::consts::PI * r)) * (base - min)) as f32
     }
 }
 
@@ -227,8 +228,8 @@ impl Adam {
                                self.m.len()));
         }
         self.t += 1;
-        let bc1 = 1.0 - self.beta1.powi(self.t as i32);
-        let bc2 = 1.0 - self.beta2.powi(self.t as i32);
+        let bc1 = (1.0 - smath::powi(self.beta1 as f64, self.t as i32)) as f32;
+        let bc2 = (1.0 - smath::powi(self.beta2 as f64, self.t as i32)) as f32;
 
         let shrink = self.lr * self.weight_decay;
         let mut off = 0usize;
@@ -269,8 +270,8 @@ impl Adam {
         self.t += 1;
         // Bias correction: m and v start at zero, so early estimates are
         // biased toward zero; dividing by (1-β^t) removes exactly that.
-        let bc1 = 1.0 - self.beta1.powi(self.t as i32);
-        let bc2 = 1.0 - self.beta2.powi(self.t as i32);
+        let bc1 = (1.0 - smath::powi(self.beta1 as f64, self.t as i32)) as f32;
+        let bc2 = (1.0 - smath::powi(self.beta2 as f64, self.t as i32)) as f32;
         for i in 0..params.len() {
             let g = grads[i];
             self.m[i] = self.beta1 * self.m[i] + (1.0 - self.beta1) * g;

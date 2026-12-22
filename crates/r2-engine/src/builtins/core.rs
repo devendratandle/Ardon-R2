@@ -12,6 +12,7 @@
 
 #![allow(clippy::needless_pass_by_value)]
 
+use r2_kernel::smath;
 use std::sync::Arc;
 
 use r2_types::*;
@@ -443,8 +444,8 @@ pub(crate) fn bi_paren(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 }
 pub(crate) fn signif_one(x: f64, d: i32) -> f64 {
     if x == 0.0 || !x.is_finite() { return x; }
-    let mag = x.abs().log10().floor() as i32;
-    let f = 10f64.powi((d - 1 - mag).clamp(-300, 300));
+    let mag = smath::log10(x.abs()).floor() as i32;
+    let f = smath::powi(10.0, (d - 1 - mag).clamp(-300, 300));
     (x * f).round() / f
 }
 pub(crate) fn bi_signif(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -550,7 +551,7 @@ pub(crate) fn bi_append(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 /// (R's `formatC(x, digits, format = "g")`).
 fn cut_label(x: f64, digits: usize) -> String {
     if x == 0.0 || !x.is_finite() { return fmt_f64(x); }
-    let decimals = (digits as i32 - 1 - x.abs().log10().floor() as i32).max(0) as usize;
+    let decimals = (digits as i32 - 1 - smath::log10(x.abs()).floor() as i32).max(0) as usize;
     let s = format!("{:.*}", decimals, x);
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }

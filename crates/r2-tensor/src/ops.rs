@@ -4,6 +4,7 @@
 //! match these within f32 tolerance, exactly as the differential harness
 //! pins the statistical surface against R. Correctness first, tuned later.
 //! All compute is f32 (the neural type); shapes are row-major.
+use r2_kernel::smath;
 
 /// Matrix multiply: A(m×k) · B(k×n) → C(m×n), all row-major f32.
 /// Loop order is i-k-j so the inner loop walks B and C contiguously and
@@ -669,8 +670,9 @@ pub fn rope_table(period: usize, head_dim: usize, base: f32) -> Vec<(f32, f32)> 
 /// cos/sin can be right to 3e-8. That is the long-context RoPE precision
 /// problem; the table is built once per call, so f64 costs nothing.
 pub fn rope_cos_sin(pos: usize, p: usize, head_dim: usize, base: f32) -> (f32, f32) {
-    let freq = (base as f64).powf(-2.0 * p as f64 / head_dim as f64);
-    let (s, c) = (pos as f64 * freq).sin_cos();
+    let freq = smath::pow(base as f64, -2.0 * p as f64 / head_dim as f64);
+    let a = pos as f64 * freq;
+    let (s, c) = (smath::sin(a), smath::cos(a));
     (c as f32, s as f32)
 }
 

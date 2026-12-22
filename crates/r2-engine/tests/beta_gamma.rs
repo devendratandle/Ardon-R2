@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! The beta and gamma builtins' arguments: what R requires and refuses. Their
 //! values are compared with R itself in tests/differential/cases/beta_gamma.R.
 

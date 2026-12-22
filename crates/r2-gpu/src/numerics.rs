@@ -16,6 +16,7 @@
 //! `--example precision_probe` prints the table; run it on every adapter
 //! the determinism guarantee is meant to cover.
 
+use r2_kernel::smath;
 use crate::device::{gpu, Tensor};
 use wgpu::util::DeviceExt;
 
@@ -227,8 +228,8 @@ fn inputs(n: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
     let mut a = Vec::with_capacity(n); let mut b = Vec::with_capacity(n);
     let mut c = Vec::with_capacity(n); let mut x = Vec::with_capacity(n);
     for _ in 0..n {
-        let av = ((1.0 + u()) * 2f64.powi((u() * 40.0) as i32 - 20)) as f32;
-        let bv = ((1.0 + u()) * 2f64.powi((u() * 40.0) as i32 - 20) * if u() < 0.5 { -1.0 } else { 1.0 }) as f32;
+        let av = ((1.0 + u()) * smath::powi(2.0, (u() * 40.0) as i32 - 20)) as f32;
+        let bv = ((1.0 + u()) * smath::powi(2.0, (u() * 40.0) as i32 - 20) * if u() < 0.5 { -1.0 } else { 1.0 }) as f32;
         let cv = (-(av as f64 * bv as f64) * (1.0 + (u() - 0.5) * 1e-3)) as f32;
         a.push(av); b.push(bv); c.push(cv); x.push(((u() - 0.5) * 20.0) as f32);
     }
@@ -274,8 +275,8 @@ pub fn probe(n: usize) -> Option<Vec<OpStats>> {
         let unfused = a * b + c;                  // Rust never contracts: two roundings
         let fused = a.mul_add(b, c);              // one rounding
         let want = [a / b, 1.0 / b, a.sqrt(), unfused, fused,
-                    (x as f64).exp() as f32, (a as f64).ln() as f32, (x as f64).sin() as f32,
-                    a / b, a.sqrt(), (x as f64).exp() as f32];
+                    smath::exp(x as f64) as f32, smath::ln(a as f64) as f32, smath::sin(x as f64) as f32,
+                    a / b, a.sqrt(), smath::exp(x as f64) as f32];
         for (k, w) in want.iter().enumerate() {
             let d = ulps(got[i * NOPS + k], *w);
             let s = &mut st[k];

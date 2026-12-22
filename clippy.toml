@@ -2,10 +2,43 @@
 # digits in part of the range (measured against the true value, 2026-11-28):
 # acosh(1 + 1e-15) is 14 million ulp off, atanh(-0.999999999) 31 million,
 # and asinh/acosh of anything above ~9e307 return Inf. R2's own versions in
-# r2_kernel::scalar_math are within 0.51 ulp. The accuracy tests that
-# measure std on purpose (vmath_ref.rs, vmath_edge.rs) allow it locally.
+# r2_kernel::smath are within 0.51 ulp. The accuracy tests that measure std
+# on purpose (vmath_ref.rs, vmath_edge.rs, smath_tests.rs) allow it locally.
+#
+# The rest call the system maths library, whose last bits differ between
+# systems and versions (2026-12-22): R2 computes them itself, under 1 ulp,
+# the same on every machine. Use r2_kernel::smath (f32: through f64).
 disallowed-methods = [
-    { path = "f64::acosh", reason = "inaccurate near 1 and overflows above ~9e307; use r2_kernel::scalar_math::acosh" },
-    { path = "f64::atanh", reason = "inaccurate near -1; use r2_kernel::scalar_math::atanh" },
-    { path = "f64::asinh", reason = "overflows above ~9e307; use r2_kernel::scalar_math::asinh" },
+    { path = "f64::acosh", reason = "inaccurate near 1 and overflows above ~9e307; use r2_kernel::smath::acosh" },
+    { path = "f64::atanh", reason = "inaccurate near -1; use r2_kernel::smath::atanh" },
+    { path = "f64::asinh", reason = "overflows above ~9e307; use r2_kernel::smath::asinh" },
+    { path = "f64::exp", reason = "system libm; use r2_kernel::smath::exp" },
+    { path = "f64::exp_m1", reason = "system libm; use r2_kernel::smath::expm1" },
+    { path = "f64::exp2", reason = "system libm; use r2_kernel::smath::pow(2.0, x)" },
+    { path = "f64::ln", reason = "system libm; use r2_kernel::smath::ln" },
+    { path = "f64::ln_1p", reason = "system libm; use r2_kernel::smath::log1p" },
+    { path = "f64::log", reason = "system libm; use r2_kernel::smath::ln(x) / smath::ln(base)" },
+    { path = "f64::log2", reason = "system libm; use r2_kernel::smath::log2" },
+    { path = "f64::log10", reason = "system libm; use r2_kernel::smath::log10" },
+    { path = "f64::powf", reason = "system libm; use r2_kernel::smath::pow" },
+    { path = "f64::sin", reason = "system libm; use r2_kernel::smath::sin" },
+    { path = "f64::cos", reason = "system libm; use r2_kernel::smath::cos" },
+    { path = "f64::sin_cos", reason = "system libm; use r2_kernel::smath::sin and smath::cos" },
+    { path = "f64::tan", reason = "system libm; use r2_kernel::smath::tan" },
+    { path = "f64::asin", reason = "system libm; use r2_kernel::smath::asin" },
+    { path = "f64::acos", reason = "system libm; use r2_kernel::smath::acos" },
+    { path = "f64::atan", reason = "system libm; use r2_kernel::smath::atan" },
+    { path = "f64::atan2", reason = "system libm; use r2_kernel::smath::atan2" },
+    { path = "f64::sinh", reason = "system libm; use r2_kernel::smath::sinh" },
+    { path = "f64::cosh", reason = "system libm; use r2_kernel::smath::cosh" },
+    { path = "f64::tanh", reason = "system libm; use r2_kernel::smath::tanh" },
+    { path = "f64::hypot", reason = "system libm; use r2_kernel::smath::hypot" },
+    { path = "f64::cbrt", reason = "system libm; use r2_kernel::smath::pow, or add cbrt to smath" },
+    { path = "f32::exp", reason = "system libm; use r2_kernel::smath::exp through f64" },
+    { path = "f32::ln", reason = "system libm; use r2_kernel::smath::ln through f64" },
+    { path = "f32::log2", reason = "system libm; use r2_kernel::smath::log2 through f64" },
+    { path = "f32::powf", reason = "system libm; use r2_kernel::smath::pow through f64" },
+    { path = "f32::sin", reason = "system libm; use r2_kernel::smath::sin through f64" },
+    { path = "f32::cos", reason = "system libm; use r2_kernel::smath::cos through f64" },
+    { path = "f32::tanh", reason = "system libm; use r2_kernel::smath::tanh through f64" },
 ]

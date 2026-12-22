@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Is the silu backward slower in R2's arithmetic order than in PyTorch's?
 //!
 //! Same input, same `exp`, same 8-wide AVX2 loop, three variants:

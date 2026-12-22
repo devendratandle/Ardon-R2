@@ -7,6 +7,7 @@
 //! first of a vector parameter. tests/differential/cases/families.R compares
 //! them with R.
 
+use r2_kernel::smath;
 use r2_types::{EvalArg, R2Err, RVal, Real};
 
 use crate::betagamma::{ln1mexp, map_recycled, pbeta_log_tails};
@@ -33,7 +34,7 @@ pub fn bi_dnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if !x.is_finite() && m == x { return f64::NAN; }
         let z = (x - m) / s;
         if !z.is_finite() { return d_out(f64::NEG_INFINITY, log); }
-        d_out(-(LN_SQRT_2PI + 0.5 * z * z + s.ln()), log)
+        d_out(-(LN_SQRT_2PI + 0.5 * z * z + smath::ln(s)), log)
     })
 }
 
@@ -76,7 +77,7 @@ pub fn bi_qnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let Some((l, u)) = p_in(pr, lower, logp) else { return f64::NAN };
         if l == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
         if u == f64::NEG_INFINITY { return f64::INFINITY; }
-        let z = if l <= u { qnorm_approx(l.exp()) } else { -qnorm_approx(u.exp()) };
+        let z = if l <= u { qnorm_approx(smath::exp(l)) } else { -qnorm_approx(smath::exp(u)) };
         m + s * z
     })
 }
@@ -92,7 +93,7 @@ pub fn bi_dexp(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let r = p[0];
         if x.is_nan() || r.is_nan() || r <= 0.0 { return f64::NAN; }
         if x < 0.0 { return d_out(f64::NEG_INFINITY, log); }
-        d_out(r.ln() - r * x, log)
+        d_out(smath::ln(r) - r * x, log)
     })
 }
 
@@ -239,13 +240,13 @@ pub fn bi_dt(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let t = -bd0(n / 2.0, (n + 1.0) / 2.0) + stirlerr((n + 1.0) / 2.0) - stirlerr(n / 2.0);
         let x2n = x * x / n;
         let (l_x2n, u) = if x2n > 1.0 / f64::EPSILON {
-            let l = x.abs().ln() - n.ln() / 2.0;
+            let l = smath::ln(x.abs()) - smath::ln(n) / 2.0;
             (l, n * l)
         } else if x2n > 0.2 {
-            let l = (1.0 + x2n).ln() / 2.0;
+            let l = smath::ln(1.0 + x2n) / 2.0;
             (l, n * l)
         } else {
-            (x2n.ln_1p() / 2.0, -bd0(n / 2.0, (n + x * x) / 2.0) + x * x / 2.0)
+            (smath::log1p(x2n) / 2.0, -bd0(n / 2.0, (n + x * x) / 2.0) + x * x / 2.0)
         };
         d_out(t - u - (LN_SQRT_2PI + l_x2n), log)
     })
@@ -271,7 +272,7 @@ pub fn bi_pt(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let (big, small) = if t2 < 1.0 {
             // the middle: P(|T| <= |t|) = I_y(1/2, n/2), y = t^2 / (n + t^2)
             let (li, lq) = pbeta_log_tails(t2 / (n + t2), n / (n + t2), 0.5, n / 2.0);
-            (li.exp().ln_1p() - LN_2, lq - LN_2)
+            (smath::log1p(smath::exp(li)) - LN_2, lq - LN_2)
         } else {
             // the tail: P(|T| > |t|) = I_x(n/2, 1/2), x = n / (n + t^2)
             let li = pbeta_log_tails(n / (n + t2), t2 / (n + t2), n / 2.0, 0.5).0 - LN_2;
@@ -291,8 +292,8 @@ pub fn bi_qt(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let Some((l, u)) = p_in(pr, lower, logp) else { return f64::NAN };
         if l == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
         if u == f64::NEG_INFINITY { return f64::INFINITY; }
-        if !n.is_finite() { return if l <= u { qnorm_approx(l.exp()) } else { -qnorm_approx(u.exp()) }; }
-        if l <= u { qt(l.exp(), n) } else { -qt(u.exp(), n) }
+        if !n.is_finite() { return if l <= u { qnorm_approx(smath::exp(l)) } else { -qnorm_approx(smath::exp(u)) }; }
+        if l <= u { qt(smath::exp(l), n) } else { -qt(smath::exp(u), n) }
     })
 }
 

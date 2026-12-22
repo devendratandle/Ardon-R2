@@ -9,6 +9,7 @@
 //! — the way R code reads a histogram — could not work, and the bars it
 //! drew were not R's bars.
 
+use r2_kernel::smath;
 use crate::{gn, gv};
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, TypeInstance};
 use std::collections::HashMap;
@@ -47,7 +48,7 @@ fn r_pretty(lo: f64, up: f64, ndiv: usize, min_n: usize, shrink_sml: f64, h: f64
     if cell < subsmall { cell = subsmall; }
     else if cell > f64::MAX / 1.25 { cell = f64::MAX / 1.25; }
 
-    let base = 10f64.powf(cell.log10().floor());
+    let base = smath::pow(10f64, smath::log10(cell).floor());
     let mut unit = base;
     let ns2 = 2.0 * base;
     if ns2 - cell < h * (cell - unit) {
@@ -122,7 +123,7 @@ pub fn pretty(x: &[f64], n: usize, min_n: usize, shrink_sml: f64, h: f64, h5: f6
 
 /// `nclass.Sturges(x)`: `ceiling(log2(length(x)) + 1)`.
 pub fn nclass_sturges(n: usize) -> usize {
-    ((n as f64).log2() + 1.0).ceil() as usize
+    (smath::log2(n as f64) + 1.0).ceil() as usize
 }
 
 /// A histogram as R's `hist.default(x, breaks, right = TRUE,

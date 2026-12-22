@@ -6,6 +6,7 @@
 //! Products use Dekker's split, so nothing here needs a hardware FMA.
 
 #[derive(Clone, Copy, Debug)]
+#[repr(C)] // hi then lo: the AVX2 pow gathers each half from a table
 pub(crate) struct Dd { pub hi: f64, pub lo: f64 }
 
 #[inline] pub(crate) fn d(x: f64) -> Dd { Dd { hi: x, lo: 0.0 } }
@@ -61,10 +62,15 @@ pub(crate) fn sqrt(x: Dd) -> Dd {
 #[inline]
 pub(crate) fn scale(x: Dd, k: i32) -> Dd { let f = pow2(k); Dd { hi: x.hi * f, lo: x.lo * f } }
 
-/// 2^k from its exponent bits (no library call); |k| <= 1022 here.
+/// 2^k from its exponent bits, any k: past the normal range by one exact
+/// extra factor (0 below 2^-1075, Inf above 2^1023). Never `powi`: LLVM
+/// turns that into a call to the system `pow`, hoisted out of the branch.
 #[inline]
 pub(crate) fn pow2(k: i32) -> f64 {
-    if (-1022..=1023).contains(&k) { f64::from_bits(((k + 1023) as u64) << 52) } else { 2f64.powi(k) }
+    let bits = |e: i32| f64::from_bits(((e + 1023) as u64) << 52);
+    if (-1022..=1023).contains(&k) { return bits(k); }
+    let k = k.clamp(-1100, 1100);
+    if k > 0 { bits(k - 1023) * bits(1023) } else { bits(k + 1022) * bits(-1022) }
 }
 
 /// x rounded to the nearest integer (ties to even), |x| < 2^51, without

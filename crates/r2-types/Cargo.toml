@@ -5,6 +5,7 @@ edition = "2021"
 description = "Core data types for the Ardon-R2 statistical computing language"
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 thiserror.workspace = true
 r2-linalg = { path = "../r2-linalg" }
 r2-arrow = { path = "../r2-arrow" }

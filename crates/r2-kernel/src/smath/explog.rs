@@ -1,13 +1,13 @@
 #![allow(clippy::approx_constant, clippy::excessive_precision)] // fdlibm split constants, exact on purpose
-//! exp, ln, log2, log10. exp and ln are the vector kernels' algorithms
-//! (vmath.rs exp4 / ln4) one lane wide; log2 and log10 are FreeBSD's
+//! exp, log2, log10, expm1 (ln and log1p: logtab.rs). exp is table-driven,
+//! the scalar form of tab_avx2.rs exp4; log2 and log10 are FreeBSD's
 //! e_log2.c / e_log10.c on the same reduction.
 
+use super::pow::{exp_finish, exp_parts, tables};
 use super::Madd;
 
 const LN2_HI: f64 = 6.931_471_803_691_238_164_90e-01;
 const LN2_LO: f64 = 1.908_214_929_270_587_700_02e-10;
-const LOG2E: f64 = std::f64::consts::LOG2_E;
 /// Above this exp overflows; below `U_THRESHOLD` it rounds to 0.
 const O_THRESHOLD: f64 = 7.097_827_128_933_839_730_96e+02;
 const U_THRESHOLD: f64 = -7.451_332_191_019_411_084_20e+02;
@@ -22,41 +22,21 @@ fn nearest(t: f64) -> f64 { const M: f64 = 6_755_399_441_055_744.0; (t + M) - M 
 fn pow2(k: i64) -> f64 { f64::from_bits(((k + 1023) as u64) << 52) }
 
 // ── exp ──────────────────────────────────────────────────────────────
-
-/// exp(r) for x = k ln2 + r, and k (|x| <= ~746).
-#[inline(always)]
-fn exp_reduced<M: Madd>(x: f64) -> (f64, i64) {
-    let k = nearest(x * LOG2E);
-    let r = M::fma(-k, LN2_HI, x);
-    let r = M::fma(-k, LN2_LO, r);
-    // 1/n! for n = 13 down to 2.
-    const C: [f64; 12] = [
-        1.0 / 6_227_020_800.0, 1.0 / 479_001_600.0, 1.0 / 39_916_800.0,
-        1.0 / 3_628_800.0, 1.0 / 362_880.0, 1.0 / 40_320.0, 1.0 / 5_040.0,
-        1.0 / 720.0, 1.0 / 120.0, 1.0 / 24.0, 1.0 / 6.0, 0.5,
-    ];
-    let mut p = C[0];
-    for &c in &C[1..] { p = M::fma(p, r, c); }
-    let y = M::fma(p, r * r, r);
-    (1.0 + y, k as i64)
-}
+// x = (128 e + j) ln2/128 + r, |r| <= ln2/256: e^x = 2^e 2^(j/128) e^r, the
+// middle factor from the table (pow.rs), e^r - 1 by its series to r^5
+// (truncation below 2^-60). The scale enters as an integer add on the
+// table's bits. tab_avx2.rs exp4 is the same steps four lanes wide.
 
 #[inline(always)]
 pub(crate) fn exp<M: Madd>(x: f64) -> f64 {
-    if (-708.0..=709.0).contains(&x) {
-        let (er, k) = exp_reduced::<M>(x);
-        return er * pow2(k);
+    let normal = (-708.0..=709.0).contains(&x); // 2^e stays normal and finite
+    if !normal {
+        if x.is_nan() { return x + x; }
+        if x > O_THRESHOLD { return f64::INFINITY; }
+        if x < U_THRESHOLD { return 0.0; }
     }
-    if x.is_nan() { return x + x; }
-    if x > O_THRESHOLD { return f64::INFINITY; }
-    if x < U_THRESHOLD { return 0.0; }
-    let (er, k) = exp_reduced::<M>(x);
-    if k > 0 {
-        er * pow2(k - 1) * 2.0
-    } else {
-        // Subnormal result: er 2^(k+1000) is exact, the last product rounds once.
-        er * pow2(k + 1000) * pow2(-1000)
-    }
+    let (sb, tmp, k) = exp_parts::<M, false>(x, 0.0, tables());
+    exp_finish::<M>(sb, tmp, k, normal)
 }
 
 // ── logarithms ───────────────────────────────────────────────────────
@@ -99,16 +79,6 @@ fn log_poly<M: Madd>(f: f64) -> (f64, f64, f64) {
     (s, (0.5 * f) * f, t2 + t1)
 }
 
-#[inline(always)]
-pub(crate) fn ln<M: Madd>(x: f64) -> f64 {
-    if let Some(v) = log_special(x) { return v; }
-    let (f, k) = split(x);
-    let (s, hfsq, r) = log_poly::<M>(f);
-    let inner = M::fma(k, LN2_LO, s * (hfsq + r));
-    let v = (hfsq - inner) - f;
-    M::fma(k, LN2_HI, -v)
-}
-
 /// log(1 + f) as hi + lo with hi's low 32 bits zero (e_log2.c).
 #[inline(always)]
 fn log1p_hi_lo<M: Madd>(f: f64) -> (f64, f64) {
@@ -148,3 +118,38 @@ pub(crate) fn log10<M: Madd>(x: f64) -> f64 {
     val_lo += (y2 - w) + val_hi;
     val_lo + w
 }
+
+// ── expm1 (s_expm1.c): vmath_more.rs one lane wide ─────────────────────
+
+#[inline(always)]
+pub(crate) fn expm1<M: Madd>(x: f64) -> f64 {
+    let ax = x.abs();
+    if !(ax >= f64::EPSILON * f64::EPSILON / 4.0) { return if x.is_nan() { x + x } else { x }; } // |x| < 2^-54, ±0
+    if x > 700.0 { return exp::<M>(x); } // e^x - 1 rounds to e^x there (Inf above 709.78)
+    if x < -40.0 { return -1.0; } // e^x below half an ulp of 1
+    let k = nearest(x * 1.442_695_040_888_963_387_00e+00);
+    let hi = M::fma(-k, LN2_HI, x);
+    let lo = k * LN2_LO;
+    let xr = hi - lo;
+    let cc = (hi - xr) - lo;
+    let hfx = 0.5 * xr;
+    let hxs = xr * hfx;
+    let r1 = M::fma(hxs, M::fma(hxs, M::fma(hxs, M::fma(hxs,
+        M::fma(hxs, -2.010_992_181_836_243_713_26e-07, 4.008_217_827_329_362_395_52e-06),
+        -7.936_507_578_674_879_424_73e-05), 1.587_301_587_254_814_601_65e-03),
+        -3.333_333_333_333_313_164_28e-02), 1.0);
+    let t = M::fma(-r1, hfx, 3.0);
+    let e = hxs * ((r1 - t) / M::fma(-xr, t, 6.0));
+    if k == 0.0 { return xr - M::fma(xr, e, -hxs); }
+    let e2 = M::fma(xr, e - cc, -cc) - hxs;
+    if k == -1.0 { return 0.5 * (xr - e2) - 0.5; }
+    if k == 1.0 {
+        return if xr < -0.25 { -2.0 * (e2 - (xr + 0.5)) } else { M::fma(2.0, xr - e2, 1.0) };
+    }
+    let ki = k as i64;
+    let twok = pow2(ki);
+    if (2..20).contains(&ki) { return ((1.0 - pow2(-ki)) - (e2 - xr)) * twok; }
+    if (20..=56).contains(&ki) { return ((xr - (e2 + pow2(-ki))) + 1.0) * twok; }
+    (1.0 - (e2 - xr)) * twok - 1.0
+}
+

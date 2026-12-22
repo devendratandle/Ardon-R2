@@ -19,6 +19,7 @@
 //!     `nu = 0, nv = 0`; small singular values accurate to ~ε·σ_max and U
 //!     orthonormal even for rank-deficient input (see `bi_svd`).
 
+use r2_kernel::smath;
 use r2_linalg::{dgesvd_full, dpotrf, dsyev_full};
 use r2_types::{Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal, Tensor};
 use std::collections::HashMap;
@@ -283,7 +284,7 @@ pub fn bi_eigen(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Sort eigenvalue pairs by decreasing modulus (then decreasing real part).
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| {
-        let mi = re[i].hypot(im[i]); let mj = re[j].hypot(im[j]);
+        let mi = smath::hypot(re[i], im[i]); let mj = smath::hypot(re[j], im[j]);
         mj.partial_cmp(&mi).unwrap().then(re[j].partial_cmp(&re[i]).unwrap())
     });
     let re: Vec<f64> = order.iter().map(|&i| re[i]).collect();

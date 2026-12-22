@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Does fusing GEMMs that share a left operand pay?
 //!
 //! The SwiGLU FFN issues `h·w1` and `h·w3` — two 2048x256x768 GEMMs with

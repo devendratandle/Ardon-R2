@@ -1,6 +1,7 @@
 //! TS analytics (acf/pacf/decompose/lag/diff) + period aggregation
 //! (aggregate.ts / apply.* / to.*) — Phase R.T.4 & R.T.5.
 
+use r2_kernel::smath;
 use super::*;
 use r2_types::{RVal, Attrs, EvalArg, R2Err, ErrKind, Reals};
 use std::sync::Arc;
@@ -51,7 +52,7 @@ pub fn bi_acf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = complete_series(gv(a, 0))?;
     let n = x.len();
     if n < 2 { return Err(R2Err { msg: "acf(): need at least 2 observations".into(), kind: ErrKind::Runtime }); }
-    let default_max = ((10.0 * (n as f64).log10()).floor() as usize).min(n - 1);
+    let default_max = ((10.0 * smath::log10(n as f64)).floor() as usize).min(n - 1);
     let lag_max = named(a, "lag.max").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| &e.value))
         .and_then(|v| extract_numeric(v).ok().and_then(|xs| xs.first().copied()))
         .map(|x| (x as usize).min(n - 1))
@@ -78,7 +79,7 @@ pub fn bi_pacf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = complete_series(gv(a, 0))?;
     let n = x.len();
     if n < 2 { return Err(R2Err { msg: "pacf(): need at least 2 observations".into(), kind: ErrKind::Runtime }); }
-    let default_max = ((10.0 * (n as f64).log10()).floor() as usize).min(n - 1);
+    let default_max = ((10.0 * smath::log10(n as f64)).floor() as usize).min(n - 1);
     let lag_max = named(a, "lag.max").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| &e.value))
         .and_then(|v| extract_numeric(v).ok().and_then(|xs| xs.first().copied()))
         .map(|x| (x as usize).min(n - 1))

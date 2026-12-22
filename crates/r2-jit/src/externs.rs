@@ -69,15 +69,15 @@ pub(crate) extern "C" fn r2_math_exp(x: f64)   -> f64 { r2_kernel::smath::exp(x)
 pub(crate) extern "C" fn r2_math_ln(x: f64)    -> f64 { r2_kernel::smath::ln(x) }
 pub(crate) extern "C" fn r2_math_log2(x: f64)  -> f64 { r2_kernel::smath::log2(x) }
 pub(crate) extern "C" fn r2_math_log10(x: f64) -> f64 { r2_kernel::smath::log10(x) }
-pub(crate) extern "C" fn r2_math_sin(x: f64)   -> f64 { x.sin() }
-pub(crate) extern "C" fn r2_math_cos(x: f64)   -> f64 { x.cos() }
-pub(crate) extern "C" fn r2_math_tan(x: f64)   -> f64 { x.tan() }
-pub(crate) extern "C" fn r2_math_asin(x: f64)  -> f64 { x.asin() }
-pub(crate) extern "C" fn r2_math_acos(x: f64)  -> f64 { x.acos() }
-pub(crate) extern "C" fn r2_math_atan(x: f64)  -> f64 { x.atan() }
-pub(crate) extern "C" fn r2_math_sinh(x: f64)  -> f64 { x.sinh() }
-pub(crate) extern "C" fn r2_math_cosh(x: f64)  -> f64 { x.cosh() }
-pub(crate) extern "C" fn r2_math_tanh(x: f64)  -> f64 { x.tanh() }
+pub(crate) extern "C" fn r2_math_sin(x: f64)   -> f64 { r2_kernel::smath::sin(x) }
+pub(crate) extern "C" fn r2_math_cos(x: f64)   -> f64 { r2_kernel::smath::cos(x) }
+pub(crate) extern "C" fn r2_math_tan(x: f64)   -> f64 { r2_kernel::smath::tan(x) }
+pub(crate) extern "C" fn r2_math_asin(x: f64)  -> f64 { r2_kernel::smath::asin(x) }
+pub(crate) extern "C" fn r2_math_acos(x: f64)  -> f64 { r2_kernel::smath::acos(x) }
+pub(crate) extern "C" fn r2_math_atan(x: f64)  -> f64 { r2_kernel::smath::atan(x) }
+pub(crate) extern "C" fn r2_math_sinh(x: f64)  -> f64 { r2_kernel::scalar_hyper::sinh(x) }
+pub(crate) extern "C" fn r2_math_cosh(x: f64)  -> f64 { r2_kernel::scalar_hyper::cosh(x) }
+pub(crate) extern "C" fn r2_math_tanh(x: f64)  -> f64 { r2_kernel::scalar_hyper::tanh(x) }
 pub(crate) extern "C" fn r2_math_floor(x: f64) -> f64 { x.floor() }
 pub(crate) extern "C" fn r2_math_ceil(x: f64)  -> f64 { x.ceil() }
 pub(crate) extern "C" fn r2_math_round(x: f64) -> f64 { x.round() }
@@ -85,8 +85,8 @@ pub(crate) extern "C" fn r2_math_trunc(x: f64) -> f64 { x.trunc() }
 pub(crate) extern "C" fn r2_math_sign(x: f64)  -> f64 {
     if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
 }
-pub(crate) extern "C" fn r2_math_pow(x: f64, y: f64) -> f64 { x.powf(y) }
-pub(crate) extern "C" fn r2_math_atan2(y: f64, x: f64) -> f64 { y.atan2(x) }
+pub(crate) extern "C" fn r2_math_pow(x: f64, y: f64) -> f64 { r2_kernel::smath::pow(x, y) }
+pub(crate) extern "C" fn r2_math_atan2(y: f64, x: f64) -> f64 { r2_kernel::smath::atan2(y, x) }
 pub(crate) extern "C" fn r2_math_min2(a: f64, b: f64) -> f64 { a.min(b) }
 pub(crate) extern "C" fn r2_math_max2(a: f64, b: f64) -> f64 { a.max(b) }
 

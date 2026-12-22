@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Why is `grad_B` (TN) the slowest of the three GEMM cases?
 //!
 //! Parallelism in `sgemm` runs over ROW-BLOCKS of C. The three cases have

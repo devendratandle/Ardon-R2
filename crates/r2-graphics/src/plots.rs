@@ -14,6 +14,7 @@
 //! shifts and scales the SVG coordinates without changing the rest
 //! of the drawing code.
 
+use r2_kernel::smath;
 use crate::device::{begin_plot, with_device};
 use crate::{gn, gv, val_to_str};
 use crate::overlays::{path_data, positions};
@@ -378,7 +379,7 @@ fn plot_density(a: &[EvalArg], d: &[(Option<std::sync::Arc<str>>, RVal)]) -> Res
     if !has("xlab") {
         let n = get("n").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(0.0);
         let bw = get("bw").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(0.0);
-        let digits = (4 - 1 - bw.abs().log10().floor() as i32).max(0) as usize;
+        let digits = (4 - 1 - smath::log10(bw.abs()).floor() as i32).max(0) as usize;
         let bw_text = format!("{:.*}", digits, bw);
         args.push(EvalArg { name: Some("xlab".into()), value: text(format!("N = {}   Bandwidth = {}", n, bw_text)) });
     }
@@ -799,8 +800,8 @@ pub fn bi_pie(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for (i, &val) in x.iter().enumerate() {
         let frac = val / total;
         let a1 = a0 + frac * 2.0 * PI;
-        let (x0, y0) = (cx + r * a0.cos(), cy + r * a0.sin());
-        let (x1, y1) = (cx + r * a1.cos(), cy + r * a1.sin());
+        let (x0, y0) = (cx + r * smath::cos(a0), cy + r * smath::sin(a0));
+        let (x1, y1) = (cx + r * smath::cos(a1), cy + r * smath::sin(a1));
         let large = if frac > 0.5 { 1 } else { 0 };
         let color = &slice_cols[i % slice_cols.len()];
         frag.push_str(&format!(
@@ -808,8 +809,8 @@ pub fn bi_pie(a: &[EvalArg]) -> Result<RVal, R2Err> {
             cx, cy, x0, y0, r, r, large, x1, y1, color));
         // Label at the slice's mid-angle, just outside the radius.
         let am = (a0 + a1) / 2.0;
-        let (lx, ly) = (cx + (r + 16.0) * am.cos(), cy + (r + 16.0) * am.sin());
-        let anchor = if am.cos() > 0.1 { "start" } else if am.cos() < -0.1 { "end" } else { "middle" };
+        let (lx, ly) = (cx + (r + 16.0) * smath::cos(am), cy + (r + 16.0) * smath::sin(am));
+        let anchor = if smath::cos(am) > 0.1 { "start" } else if smath::cos(am) < -0.1 { "end" } else { "middle" };
         if let Some(lab) = labels.get(i) {
             frag.push_str(&format!(
                 r#"<text x="{:.1}" y="{:.1}" text-anchor="{}" font-family="Arial, Helvetica, sans-serif" font-size="11px" fill="black">{}</text>"#,

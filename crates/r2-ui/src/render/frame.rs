@@ -1,5 +1,6 @@
 //! The `Frame` builder — the per-frame drawing API (rects + glyphs).
 
+use r2_kernel::smath;
 use crate::theme::Color;
 use super::atlas::*;
 use super::renderer::*;
@@ -164,8 +165,8 @@ impl Frame {
             TextAnchorKind::End    => -width,
         };
         let rad = rotation_deg.to_radians();
-        let cos_r = rad.cos();
-        let sin_r = rad.sin();
+        let cos_r = smath::cos(rad as f64) as f32;
+        let sin_r = smath::sin(rad as f64) as f32;
         let rotated = rotation_deg.abs() > 1e-3;
         let c = color_to_f32(color);
         let mut pen_x = anchor_x + start_offset;
@@ -250,7 +251,7 @@ pub(crate) static SRGB_SURFACE: std::sync::atomic::AtomicBool =
 #[inline]
 pub(crate) fn srgb_u8_to_linear(v: u8) -> f32 {
     let c = v as f32 / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 { c / 12.92 } else { smath::pow(((c + 0.055) / 1.055) as f64, 2.4) as f32 }
 }
 
 /// Theme color → shader vertex color.

@@ -2,6 +2,7 @@
 //! DPARCK, for algorithm 2 (general optimisation, as `nlminb` uses).
 //! Fortran output (PU = 0 in R) is never produced.
 
+use r2_kernel::smath;
 use super::kernels::dr7mdc;
 use super::{Ws, iv as I, vx as V};
 
@@ -49,7 +50,7 @@ pub(crate) fn dv7dfl(m: &mut [f64], alg: i32, vb: usize) {
     let sqteps = dr7mdc(4);
     m[v(V::DFAC)] = 0.6;
     m[v(V::DTINIT)] = 1e-6;
-    let mepcrt = machep.powf(1.0 / 3.0);
+    let mepcrt = smath::pow(machep, 1.0 / 3.0);
     m[v(V::D0INIT)] = 1.0;
     m[v(V::EPSLON)] = 0.1;
     m[v(V::INCFAC)] = 2.0;
