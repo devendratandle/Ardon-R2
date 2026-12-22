@@ -16,6 +16,7 @@
 
 use crate::device::{begin_plot, with_device};
 use crate::{gn, gv, val_to_str};
+use crate::overlays::{path_data, positions};
 use r2_types::{Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal};
 
 // ─── Label / axis chrome — shared by every plot function ────────────
@@ -151,6 +152,7 @@ pub(crate) fn color_vec(arg: Option<RVal>, default: &str) -> Vec<String> {
 /// `r` in colour `col`. Covers the commonly-used codes; unknown codes
 /// fall back to an open circle (R's default `pch=1`).
 pub(crate) fn point_symbol(px: f64, py: f64, r: f64, pch: i32, col: &str) -> String {
+    if !(px.is_finite() && py.is_finite()) { return String::new(); }
     let open = format!(r#"fill="none" stroke="{}" stroke-width="1""#, col);
     let fill = format!(r#"fill="{}" stroke="{}" stroke-width="0.5""#, col, col);
     match pch {
@@ -388,9 +390,9 @@ pub fn bi_plot(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if at.class.as_deref() == Some("density") { return plot_density(a, items); }
         if let Some(args) = xy_args(a) { return bi_plot(&args); }
     }
-    let x: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let x = positions(&gv(a, 0))?;
     let y: Vec<f64> = if a.len() > 1 && a[1].name.is_none() {
-        gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect()
+        positions(&gv(a, 1))?
     } else {
         (1..=x.len()).map(|i| i as f64).collect()
     };
@@ -478,6 +480,7 @@ pub fn bi_plot(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if ptype == "h" {
         let baseline = oy + mt + ph - (0.0_f64.max(ymin) - ymin) / yrange * ph;
         for (i, &(px, py)) in pts.iter().enumerate() {
+            if !(px.is_finite() && py.is_finite()) { continue; }
             let c = &cols[i % cols.len()];
             frag.push_str(&format!(
                 r#"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-width="{:.1}"/>"#,
@@ -485,9 +488,7 @@ pub fn bi_plot(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
     if draw_lines && pts.len() > 1 {
-        let path: String = pts.iter().enumerate()
-            .map(|(i, &(px, py))| format!("{}{:.1},{:.1}", if i == 0 { "M" } else { " L" }, px, py))
-            .collect();
+        let path = path_data(&pts);
         frag.push_str(&format!(
             r#"<path d="{}" fill="none" stroke="{}" stroke-width="{:.1}"/>"#, path, line_col, lwd));
     }
@@ -544,7 +545,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
         let mut names = Vec::new();
         for (nm, v) in &df.columns {
             if let Ok(reals) = v.as_reals() {
-                let col: Vec<f64> = reals.into_iter().flatten().collect();
+                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                 if !col.is_empty() {
                     cols.push(col);
                     names.push(nm.to_string());
@@ -559,7 +560,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
         let mut names = Vec::new();
         for (idx, (nm, v)) in items.iter().enumerate() {
             if let Ok(reals) = v.as_reals() {
-                let col: Vec<f64> = reals.into_iter().flatten().collect();
+                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                 if !col.is_empty() {
                     cols.push(col);
                     names.push(nm.as_ref().map(|s| s.to_string())
@@ -574,7 +575,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
     let mut names = Vec::new();
     for (i, e) in a.iter().filter(|e| e.name.is_none()).enumerate() {
         if let Ok(reals) = e.value.as_reals() {
-            let col: Vec<f64> = reals.into_iter().flatten().collect();
+            let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             if !col.is_empty() {
                 cols.push(col);
                 names.push(format!("V{}", i + 1));
@@ -840,14 +841,14 @@ fn matrix_columns(v: &RVal) -> (Vec<Vec<f64>>, Vec<String>) {
             let mut names = Vec::new();
             for (nm, col) in &df.columns {
                 if let Ok(r) = col.as_reals() {
-                    cols.push(r.into_iter().flatten().collect());
+                    cols.push(r.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect());
                     names.push(nm.to_string());
                 }
             }
             (cols, names)
         }
         other => match other.as_reals() {
-            Ok(r) => (vec![r.into_iter().flatten().collect()], vec!["V1".into()]),
+            Ok(r) => (vec![r.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect()], vec!["V1".into()]),
             Err(_) => (Vec::new(), Vec::new()),
         },
     }
@@ -933,9 +934,7 @@ pub fn bi_matplot(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let n = xc.len().min(yc.len());
         let pts: Vec<(f64, f64)> = (0..n).map(|i| to_px(xc[i], yc[i])).collect();
         if draw_lines && pts.len() > 1 {
-            let path: String = pts.iter().enumerate()
-                .map(|(i, &(px, py))| format!("{}{:.1},{:.1}", if i == 0 { "M" } else { " L" }, px, py))
-                .collect();
+            let path = path_data(&pts);
             frag.push_str(&format!(
                 r#"<path d="{}" fill="none" stroke="{}" stroke-width="1.5"/>"#, path, color));
         }
@@ -1068,7 +1067,7 @@ pub fn bi_boxplot(a: &[EvalArg]) -> Result<RVal, R2Err> {
                        | Some("col.main") | Some("col.sub") | Some("col.lab") | Some("col.axis")
                        | Some("las"))
         { continue; }
-        let data: Vec<f64> = arg.value.as_reals()?.into_iter().filter_map(|x| x).collect();
+        let data: Vec<f64> = arg.value.as_reals()?.into_iter().flatten().filter(|x| !x.is_nan()).collect();
         let name = arg.name.as_ref().map(|n| n.to_string()).unwrap_or(format!("V{}", gi + 1));
         groups.push((name, data));
     }
@@ -1158,7 +1157,7 @@ pub fn bi_boxplot(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `barplot(heights, names.arg=, main=)` — colour-cycled bars into the device.
 pub fn bi_barplot(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let heights: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let heights: Vec<f64> = gv(a, 0).as_reals()?.into_iter().map(|x| x.filter(|x| !x.is_nan()).unwrap_or(0.0)).collect();
     let title = gn(a, "main").map(|v| val_to_str(&v)).unwrap_or_default();
     let sub   = gn(a, "sub" ).map(|v| val_to_str(&v)).unwrap_or_default();
     let xlab  = gn(a, "xlab").map(|v| val_to_str(&v)).unwrap_or_default();

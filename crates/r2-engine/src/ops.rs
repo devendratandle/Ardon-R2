@@ -29,14 +29,17 @@ impl Engine {
                     a.matmul(b).map(RVal::Matrix).map_err(|e| R2Err{msg:e,kind:ErrKind::Runtime})
                 }
                 _ => {
-                    // Treat numeric vectors as column vectors, or coerce to matrix
-                    let lv: Vec<f64> = self.as_reals(lhs)?.into_iter().filter_map(|x| x).collect();
-                    let rv: Vec<f64> = self.as_reals(rhs)?.into_iter().filter_map(|x| x).collect();
-                    let (lm, rm) = match (lhs, rhs) {
-                        (RVal::Matrix(a), _) => (a.clone(), Matrix::new(rv.clone(), rv.len(), 1)),
-                        (_, RVal::Matrix(b)) => (Matrix::new(lv.clone(), 1, lv.len()), b.clone()),
-                        _ => (Matrix::new(lv.clone(), lv.len(), 1), Matrix::new(rv.clone(), 1, rv.len())),
+                    // R's rules for a vector operand: two of one length are the
+                    // inner product; else it is a row or a column, whichever fits.
+                    let mat = |v: &RVal| -> Result<(Matrix, bool), R2Err> {
+                        if let RVal::Matrix(m) = v { return Ok((m.clone(), false)); }
+                        let d: Vec<f64> = self.as_reals(v)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                        let n = d.len();
+                        Ok((Matrix::new(d, n, 1), true))
                     };
+                    let ((a, a_vec), (b, b_vec)) = (mat(lhs)?, mat(rhs)?);
+                    let lm = if a_vec && (b_vec || a.nrow == b.nrow) { a.transpose() } else { a };
+                    let rm = if b_vec && lm.ncol != b.nrow && lm.ncol == 1 { b.transpose() } else { b };
                     lm.matmul(&rm).map(RVal::Matrix).map_err(|e| R2Err{msg:e,kind:ErrKind::Runtime})
                 }
             };

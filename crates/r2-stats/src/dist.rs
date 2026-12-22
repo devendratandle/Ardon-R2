@@ -361,7 +361,10 @@ pub fn bi_qchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// Returns a list with `$x` and `$y` (R's density object, simplified).
 pub fn bi_density(a: &[EvalArg]) -> Result<RVal, R2Err> {
     use std::sync::Arc;
-    let x: Vec<f64> = first(a).as_reals()?.into_iter().flatten().collect();
+    let x = match r2_types::na::clean_reals(&first(a).as_reals()?, r2_types::na::na_rm(a)?) {
+        r2_types::na::Clean::Values(v) => v.into_owned(),
+        r2_types::na::Clean::Missing(_) => return Err(R2Err { msg: "'x' contains missing values".into(), kind: ErrKind::Runtime }),
+    };
     if x.is_empty() {
         return Err(R2Err { msg: "density: need a non-empty numeric vector".into(), kind: ErrKind::Runtime });
     }

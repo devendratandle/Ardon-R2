@@ -8,6 +8,69 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+
+### A binomial glm reads its outcome as R does — 2026-12-22
+
+`glm(y ~ x, family = binomial)` fitted nonsense, without a word, for two
+kinds of outcome: coefficients near 1e16 and a NaN deviance.
+
+- A factor outcome is "not the first level", as in R: `glm(sex ~ weight,
+  family = binomial)` models the second level and above. R2 fitted the
+  level codes 1, 2, ...
+- An outcome outside [0, 1] is an error, "y values must be 0 <= y <= 1",
+  and a negative count in a poisson glm is one too. R2 fitted them.
+
+Checked against R 4.6.2 in `tests/differential/cases/glm_outcomes.R`.
+
+### Missing values no longer shift, shrink or crash a result — 2026-12-15
+
+Third step of the NA work: the functions that dropped missing values
+without a word. Checked against R 4.6.2 in
+`tests/differential/cases/na_rules_stats.R` and `na_rules_models.R`; what
+R prints differently is in `crates/r2-engine/tests/na_rows.rs`.
+
+**Wrong without any missing value, too:**
+
+- `IQR` is the difference of `quantile`'s quartiles, with `type =`.
+  `IQR(c(1, 2, 3, 9))` gave 7; it is 2.75. `summary()` of a data frame and
+  of a plain numeric report had the same quartile error.
+- Two vectors in `%*%` give the inner product: `1:3 %*% 4:6` is 32. It
+  gave the 3 x 3 outer product. Lengths that do not fit are an error.
+- `aov(y ~ t + Error(s))` on unbalanced data uses the multi-stratum fit.
+  The balanced formula it used is wrong there.
+- `ave` takes every grouping variable, and a FUN that returns one value
+  per element (`cumsum`). `union`, `intersect` and `setdiff` keep integer
+  and logical types, and hash instead of scanning.
+- `mad(center =)`, `mean(trim =)`, `acf(x, k)` and `crossprod(x, y)` read
+  arguments they ignored; `crossprod` takes vectors. `quantile` names its
+  result (`names = FALSE` to leave them off).
+- `wilcox.test` applies no continuity correction to a statistic at its
+  mean. A tied vote in `rpart`, `rf` and `knn` goes to the smallest label;
+  it was random from run to run.
+
+**Missing values:**
+
+- `mad`, `IQR`, `fivenum`, `weighted.mean` and the trimmed mean follow
+  R's `na.rm` (new `r2-stats/src/robust.rs`).
+- NA is an ordinary member of a set, and keeps its position in `outer`,
+  `combn`, `substring`, `ave`, `%*%`, `solve`, `backsolve` and `par.sapply`
+  (new `builtins/vectors.rs`).
+- A paired `wilcox.test` and `confusion.matrix` drop whole pairs. They
+  dropped each side alone, which paired every later value with another case.
+- `aov`, `lmer`, `rpart`, `rf`, `gbm`, `cv` and `naive.bayes` leave out
+  incomplete rows, as `lm` does; a factor then loses the levels no row
+  uses, in `lm` and `glm` as well. `y ~ .` and the tree models no longer
+  leave a whole predictor out of the model because it holds one NA.
+- `acf`, `pacf`, `density`, `kmeans`, `prcomp`, `eigen`, `svd` and `knn`
+  refuse missing values, as in R.
+- `plot`, `lines`, `points`, `text`, `rect`, `pairs` and `matplot` skip a
+  missing point and break the line there; `barplot` leaves the bar's place.
+- NaN no longer crashes `mad`, `fivenum`, `IQR`, `density`, `cut`,
+  `boxplot`, `eigen` or `summary(data.frame)`, which now counts `NA's`.
+
+Not as R: `rpart` and `rf` drop incomplete rows, where R's `rpart` uses
+surrogate splits and `randomForest` stops.
+
 ### One NA module: NA and NaN alike in every reduction — 2026-12-14
 
 `r2_types::na` holds R's missing-value rules once. It has one reader for

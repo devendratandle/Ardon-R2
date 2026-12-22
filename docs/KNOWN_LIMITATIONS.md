@@ -24,13 +24,11 @@ to be worse than documented and was fixed here rather than scheduled.
 
 | Limitation | Impact | Target |
 |---|---|---|
-| `acf(x, k)` ignores the lag argument and returns every lag | Low — values are right, the count is not | **next release** |
 | `ecdf(x)` is not implemented (the last item of the old `MISSING_FUNCTIONS.md` roadmap; the other 15 shipped) | Low | **next release** |
-| Mixed-effects models — `lmer` exists but rejects the `(1\|group)` random-effect term | Medium | **v0.5.0** |
+| Mixed-effects models — `lmer` fits one random intercept, `(1\|group)`; random slopes and crossed or nested terms stop with an error | Medium | **v0.5.0** |
 | Addon package system (load R2-script packages; optional-domain feature flags) | Medium — ecosystem | **v0.5.0** |
 | `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
 | `hist(breaks = "Scott" / "FD" / a function)` is not supported (Sturges, a number of cells or a vector of breaks are); `hist(x, plot = FALSE)` typed at the console does not print the object (assign it); `freq =` / `right =` / `include.lowest =` are not read | Low | **next release** |
-| `quantile()` drops NAs silently (R errors unless `na.rm = TRUE`) and its result is unnamed (R: `"30%"`) | Low | **next release** |
 | Parquet corpora must be converted first (`r2-arrow/parquet_io.rs` is unwired from training) | Low — memmap path now ships | **v0.5.0** |
 | LLM tokens have no end-of-text marker, so `llm.generate` runs on past a learned answer for the `n` it was asked for | Medium — fine-tuned answers need trimming | **next release** |
 | On the GPU (`device = "gpu"`), frozen blocks, LoRA adapters and `accum` stop with an error (CPU only); AdamW, clipping, the schedule, ignored targets and padded batches run there | Medium | **v0.5.0** |
@@ -173,24 +171,18 @@ answer `class()` more simply than in R:
   top-level layout (`Warning message:` /
   `In log(-1) :`); R2 prints one line, `Warning: In log() : ...`.
 
-## Dates & time series
-
-- **`acf(x, k)` ignores `k`.** R returns lags `0..k`; R2 returns every lag
-  it can compute regardless of the argument. On `x` of length 10,
-  `acf(x, 3)` gives 4 values in R and 10 in R2. The **autocorrelations
-  themselves are exact** — the overlapping values match R to every digit
-  printed (`1, 0.45, 0.5, -0.033333333`) — so this is an argument-handling
-  bug, not a numerical one. Targeted for the next release.
-
 ## Statistics
 
+- **`rpart`, `rf` and `gbm` leave out rows with a missing value.** R's `rpart`
+  keeps them through surrogate splits; `randomForest` stops with an error.
+- **`shapiro.test` is approximate.** Neither `W` nor the p-value comes from
+  Royston's algorithm: for `c(2.1, 3.4, 1.9, 5.6, 4.4, 3.8, 2.7)` R2 gives
+  W = 0.938, p = 0.715 where R gives 0.956 and 0.785.
 - **Non-central distributions** (`ncp != 0` in the chi-squared, t, F and beta
   functions) are not implemented and say so with an error.
-- **Mixed-effects models are stubbed, not working.** `lmer` is registered
-  as a builtin, but a formula carrying the standard random-effect term is
-  rejected: `lmer(y ~ x + (1|g))` errors with "formula must include at
-  least one random-effect term". So the function exists and cannot yet be
-  called successfully — verified against v0.4.0. v0.5.0.
+- **`lmer` fits one random intercept only.** `lmer(y ~ x + (1|g))` gives the
+  REML fit of R's `nlme::lme` to every digit printed. Random slopes
+  `(x|g)` and several random terms are not supported. v0.5.0.
 - **Paired Hotelling T².** R's `Hotelling` package and standard textbooks
   disagree on the paired convention; R2 follows the textbook definition.
   Documented difference, not a bug.

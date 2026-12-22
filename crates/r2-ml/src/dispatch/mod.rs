@@ -43,23 +43,12 @@ pub fn bi_kmeans(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let arg0 = a.first().map(|e| &e.value).unwrap_or(&RVal::Null);
     let mat = match arg0 {
         RVal::Matrix(m) => m.clone(),
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let mut data = Vec::new();
-            let mut names: Vec<Arc<str>> = Vec::new();
-            let mut ncol = 0;
-            for (n, col) in &df.columns {
-                if let Ok(vals) = col.as_reals() {
-                    let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
-                    if nums.len() == nrow { data.extend(nums); names.push(n.clone()); ncol += 1; }
-                }
-            }
-            let mut m = Matrix::new(data, nrow, ncol);
-            m.col_names = Some(names);
-            m
-        }
+        RVal::DataFrame(df) => crate::data::frame_matrix(df),
         _ => return Err(R2Err { msg: "kmeans() needs a matrix or data.frame".into(), kind: ErrKind::Runtime }),
     };
+    if mat.data.iter().any(|x| !x.is_finite()) {
+        return Err(R2Err { msg: "NA/NaN/Inf in foreign function call (arg 1)".into(), kind: ErrKind::Runtime });
+    }
     let col_names: Vec<String> = match &mat.col_names {
         Some(ns) if ns.len() == mat.ncol => ns.iter().map(|s| s.to_string()).collect(),
         _ => (0..mat.ncol).map(|i| format!("X{}", i + 1)).collect(),
@@ -198,7 +187,7 @@ pub fn bi_cv(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => return Err(R2Err { msg: "cv: x must be matrix".into(), kind: ErrKind::Runtime }),
     };
     let y_arg = a.get(1).map(|e| e.value.clone()).unwrap_or(RVal::Null);
-    let y: Vec<f64> = y_arg.as_reals()?.into_iter().filter_map(|x| x).collect();
+    let (y, mat) = crate::data::complete_rows(crate::data::aligned(&y_arg)?, mat);
     let model_type = gn(a, "model").map(|v| rval_to_string(&v)).unwrap_or("lm".into());
     let k = gn(a, "k").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(5.0) as usize;
 
@@ -338,8 +327,10 @@ pub fn bi_knn(a: &[EvalArg]) -> Result<RVal, R2Err> {
         RVal::Matrix(m) => m.clone(),
         _ => return Err(R2Err { msg: "knn: test must be matrix".into(), kind: ErrKind::Runtime }),
     };
-    let labels: Vec<f64> = a.get(2).map(|e| e.value.clone()).unwrap_or(RVal::Null)
-        .as_reals()?.into_iter().filter_map(|x| x).collect();
+    let labels = crate::data::aligned(a.get(2).map(|e| &e.value).unwrap_or(&RVal::Null))?;
+    if train.data.iter().chain(test.data.iter()).chain(&labels).any(|x| x.is_nan()) {
+        return Err(R2Err { msg: "knn: no missing values are allowed".into(), kind: ErrKind::Runtime });
+    }
     let k = gn(a, "k").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(3.0) as usize;
 
     let (n_train, p) = (train.nrow, train.ncol);
@@ -362,7 +353,7 @@ pub fn bi_knn(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let label = labels[dists[idx].1] as i64;
             *votes.entry(label).or_insert(0) += 1;
         }
-        let best = votes.into_iter().max_by_key(|(_, c)| *c).map(|(l, _)| l).unwrap_or(0);
+        let best = votes.into_iter().max_by_key(|(l, c)| (*c, std::cmp::Reverse(*l))).map(|(l, _)| l).unwrap_or(0);
         predictions.push(Some(best as f64));
     }
 
@@ -377,8 +368,8 @@ pub fn bi_naive_bayes(a: &[EvalArg]) -> Result<RVal, R2Err> {
         RVal::Matrix(m) => m.clone(),
         _ => return Err(R2Err { msg: "naive.bayes: x must be matrix".into(), kind: ErrKind::Runtime }),
     };
-    let labels: Vec<f64> = a.get(1).map(|e| e.value.clone()).unwrap_or(RVal::Null)
-        .as_reals()?.into_iter().filter_map(|x| x).collect();
+    let labels = crate::data::aligned(a.get(1).map(|e| &e.value).unwrap_or(&RVal::Null))?;
+    let (labels, mat) = crate::data::complete_rows(labels, mat);
 
     let (m, n) = (mat.nrow, mat.ncol);
     if labels.len() != m {
@@ -435,27 +426,12 @@ pub fn bi_prcomp(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let arg0 = a.first().map(|e| &e.value).unwrap_or(&RVal::Null);
     let mat = match arg0 {
         RVal::Matrix(m) => m.clone(),
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let mut data = Vec::new();
-            let mut col_names: Vec<Arc<str>> = Vec::new();
-            let mut ncol_num = 0;
-            for (name, col) in &df.columns {
-                if let Ok(vals) = col.as_reals() {
-                    let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
-                    if nums.len() == nrow {
-                        data.extend(nums);
-                        col_names.push(name.clone());
-                        ncol_num += 1;
-                    }
-                }
-            }
-            let mut m = Matrix::new(data, nrow, ncol_num);
-            m.col_names = Some(col_names);
-            m
-        }
+        RVal::DataFrame(df) => crate::data::frame_matrix(df),
         _ => return Err(R2Err { msg: "prcomp() needs a matrix or data.frame".into(), kind: ErrKind::Runtime }),
     };
+    if mat.data.iter().any(|x| !x.is_finite()) {
+        return Err(R2Err { msg: "infinite or missing values in 'x'".into(), kind: ErrKind::Runtime });
+    }
     let _col_labels: Vec<String> = match &mat.col_names {
         Some(ns) if ns.len() == mat.ncol => ns.iter().map(|s| s.to_string()).collect(),
         _ => (0..mat.ncol).map(|i| format!("X{}", i + 1)).collect(),

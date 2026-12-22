@@ -40,5 +40,6 @@ pub(crate) mod nlminb_r;
 pub(crate) mod functional_r;
 pub(crate) mod unlist_r;
 pub(crate) mod seq_r;
+pub(crate) mod vectors;
 pub(crate) mod rng_block;
 pub(crate) mod summary;

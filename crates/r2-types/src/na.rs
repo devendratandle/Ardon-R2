@@ -151,6 +151,79 @@ pub fn is_na_at(v: &RVal, i: usize) -> bool {
     }
 }
 
+/// `na.action = na.omit` for a call whose first argument is a resolved model
+/// formula: a row with a missing value in the response, a predictor, a
+/// grouping or an `Error()` term leaves every one of them together, and a
+/// factor then loses the levels no row uses. Any other call, and one with
+/// nothing missing, comes back as it is.
+pub fn omit_incomplete(args: &[EvalArg]) -> Cow<'_, [EvalArg]> {
+    let Some(RVal::List(items, at)) = args.first().map(|a| &a.value) else { return Cow::Borrowed(args) };
+    let Some(lhs) = items.iter().find(|(n, _)| n.as_deref() == Some("~lhs")).map(|(_, v)| v) else { return Cow::Borrowed(args) };
+    let n = rows_of(lhs);
+    let mut drop = vec![false; n];
+    for (_, v) in items { mark_missing(v, &mut drop); }
+    if !drop.contains(&true) { return Cow::Borrowed(args); }
+    let keep: Vec<usize> = (0..n).filter(|&i| !drop[i]).collect();
+    let kept = items.iter().map(|(k, v)| (k.clone(), keep_rows(v, n, &keep))).collect();
+    let mut out = args.to_vec();
+    out[0].value = RVal::List(kept, at.clone());
+    Cow::Owned(out)
+}
+
+/// Rows of a formula's response: those of its first column.
+fn rows_of(v: &RVal) -> usize {
+    match v {
+        RVal::List(items, _) => items.first().map_or(0, |(_, v)| rows_of(v)),
+        RVal::Matrix(m) => m.nrow,
+        v => crate::rval_length(v),
+    }
+}
+
+/// Flag the rows missing in any column under `v`. A value of another length
+/// is not a column (the formula's own markers).
+fn mark_missing(v: &RVal, drop: &mut [bool]) {
+    let n = drop.len();
+    match v {
+        RVal::List(items, _) => for (_, v) in items { mark_missing(v, drop); },
+        RVal::Matrix(m) if m.nrow == n => for (i, x) in m.data.iter().enumerate() { drop[i % n] |= x.is_nan(); },
+        RVal::Matrix(_) => {}
+        v if crate::rval_length(v) == n => for (i, d) in drop.iter_mut().enumerate() { *d |= is_na_at(v, i); },
+        _ => {}
+    }
+}
+
+fn keep_rows(v: &RVal, n: usize, keep: &[usize]) -> RVal {
+    match v {
+        RVal::List(items, at) => RVal::List(items.iter().map(|(k, v)| (k.clone(), keep_rows(v, n, keep))).collect(), at.clone()),
+        RVal::Matrix(m) if m.nrow == n => RVal::Matrix(matrix_rows(m, keep)),
+        RVal::Matrix(_) => v.clone(),
+        v if crate::rval_length(v) == n => match crate::take(v, keep) {
+            RVal::Factor(f) => RVal::Factor(used_levels(f)),
+            v => v,
+        },
+        v => v.clone(),
+    }
+}
+
+/// The rows `keep` of a matrix, with their names.
+pub fn matrix_rows(m: &crate::Matrix, keep: &[usize]) -> crate::Matrix {
+    let data = (0..m.ncol).flat_map(|j| keep.iter().map(move |&i| j * m.nrow + i)).map(|at| m.data[at]).collect::<Vec<f64>>();
+    let mut out = crate::Matrix::new(data, keep.len(), m.ncol);
+    out.col_names = m.col_names.clone();
+    out.row_names = m.row_names.as_ref().map(|r| keep.iter().map(|&i| r[i].clone()).collect());
+    out
+}
+
+fn used_levels(mut f: crate::Factor) -> crate::Factor {
+    let used: Vec<bool> = (0..f.levels.len()).map(|l| f.codes.iter().any(|c| c.is_some_and(|c| c as usize == l))).collect();
+    if used.iter().all(|u| *u) { return f; }
+    let mut next = 0;
+    let renumbered: Vec<_> = used.iter().map(|u| { let c = next; next += *u as u32; c }).collect();
+    f.codes = f.codes.iter().map(|c| c.map(|c| renumbered[c as usize] as _)).collect();
+    f.levels = f.levels.iter().zip(&used).filter(|(_, u)| **u).map(|(l, _)| l.clone()).collect();
+    f
+}
+
 /// Combine the missing values of several pieces: NA wins over NaN.
 pub fn worst(a: Option<Real>, b: Real) -> Option<Real> {
     match (a, b) {

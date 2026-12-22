@@ -361,6 +361,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     #[test]
     fn cr_ops_handle_zeros_and_infinities_like_ieee() {
         if gpu().is_none() { eprintln!("no GPU adapter; skipped"); return; }
+        if fma_exact() == Some(false) { eprintln!("adapter's fma is not fused: bit-identity is not promised here; skipped"); return; }
         let xs = [0.0f32, -0.0, f32::MIN_POSITIVE, 1.0, 2.0, 1e-30, 1e30, f32::MAX, f32::INFINITY, -1.0, -f32::INFINITY];
         let cases: [(&str, fn(f32) -> f32); 4] = [
             ("sqrt_cr(abs(x))", |x| x.abs().sqrt()),

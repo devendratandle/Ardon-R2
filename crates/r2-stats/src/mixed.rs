@@ -290,6 +290,7 @@ fn compute_blups(
 // ── `bi_lmer` — public builtin ───────────────────────────────────────
 
 pub fn bi_lmer(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
     let items: Vec<(Option<Arc<str>>, RVal)> = match &first {
         RVal::List(v, _) => v.clone(),

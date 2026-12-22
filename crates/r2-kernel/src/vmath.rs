@@ -375,3 +375,7 @@ mod truth;
 #[cfg(all(test, target_arch = "x86_64"))]
 #[path = "vmath_edge.rs"]
 mod edge;
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[path = "smath_tests.rs"]
+mod smath_tests;

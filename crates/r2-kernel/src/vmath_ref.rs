@@ -96,6 +96,12 @@ pub(super) fn log1p_series(u: Dd) -> Dd {
 }
 
 pub(super) fn ln_dd(x: f64) -> Dd {
+    // Near the ends of the range the Newton step's exp(-y) is subnormal and
+    // loses its digits (the reference came out ln 2 off at f64::MAX):
+    // ln x = ln(x / 2^512) + 512 ln 2, both scalings exact.
+    let s = 2f64.powi(512);
+    if x > s { return add(ln_dd(x / s), mul(d(512.0), ln_dd(2.0))); }
+    if x < 1.0 / s { return sub(ln_dd(x * s), mul(d(512.0), ln_dd(2.0))); }
     if (x - 1.0).abs() < 0.01 { return log1p_series(d(x - 1.0)); } // x - 1 exact here
     let mut y = d(x.ln());
     for _ in 0..2 { y = add(y, sub(mul(d(x), exp_dd(neg(y))), d(1.0))); }

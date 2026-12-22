@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
-use crate::{gv, gn, err};
+use crate::{gv, err};
 
 use crate::Engine;
 
@@ -330,10 +330,11 @@ pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
 
 pub(crate) fn bi_confusion_matrix(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // confusion.matrix(predicted, actual) or confusion.matrix(model)
-    let pred: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|x| x).collect();
-    let actual: Vec<f64> = e.as_reals(&gv(a,1))?.into_iter().filter_map(|x| x).collect();
-
+    let (pred, actual) = (e.as_reals(&gv(a,0))?, e.as_reals(&gv(a,1))?);
     if pred.len() != actual.len() { return err!(Runtime, "confusion.matrix: lengths must match"); }
+    // a case with either label missing leaves whole
+    let (pred, actual): (Vec<f64>, Vec<f64>) = pred.into_iter().zip(actual)
+        .filter_map(|(p, a)| Some((p?, a?))).filter(|(p, a)| !p.is_nan() && !a.is_nan()).unzip();
 
     // Find unique classes
     let mut classes: Vec<i64> = Vec::new();
@@ -420,31 +421,13 @@ pub(crate) fn bi_wilcox_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 pub(crate) fn bi_fisher_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::bi_fisher_test(a) }
 
-// ── weighted.mean() ──────────────────────────────────────────────────
+// ── weighted.mean(), IQR(), mad(), fivenum() ─────────────────────────
 
-pub(crate) fn bi_weighted_mean(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|v| v).collect();
-    let w: Vec<f64> = gn(a, "w").or(Some(gv(a, 1)))
-        .and_then(|v| e.as_reals(&v).ok())
-        .unwrap_or(vec![Some(1.0); x.len()])
-        .into_iter().filter_map(|v| v).collect();
-    let n = x.len().min(w.len());
-    let sum_w: f64 = w[..n].iter().sum();
-    let wm: f64 = x[..n].iter().zip(w[..n].iter()).map(|(x, w)| x * w).sum::<f64>() / sum_w;
-    Ok(rnum(wm))
-}
+pub(crate) fn bi_weighted_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_weighted_mean(a) }
+pub(crate) fn bi_iqr(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_iqr(a) }
+pub(crate) fn bi_mad(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_mad(a) }
+pub(crate) fn bi_fivenum(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_fivenum(a) }
 
-// ── IQR() — interquartile range ──────────────────────────────────────
-
-pub(crate) fn bi_iqr(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let mut x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|v| v).collect();
-    x.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = x.len();
-    if n < 2 { return err!(Runtime, "IQR needs at least 2 values"); }
-    let q1 = x[n / 4];
-    let q3 = x[3 * n / 4];
-    Ok(rnum(q3 - q1))
-}
 
 /// Move warnings the shared NA module queued (r2_types::na::warn) into the
 /// engine's list, right after the builtin that raised them.

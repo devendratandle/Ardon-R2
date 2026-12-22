@@ -51,6 +51,7 @@ pub mod families;
 pub mod rfamilies;
 pub mod moments;
 pub mod summary;
+pub mod robust;
 pub mod htest;
 pub mod models;
 pub mod anova_lm;
@@ -243,6 +244,7 @@ fn one_na(r: Result<Real, Real>) -> RVal { num(r.unwrap_or(None)) }
 pub fn bi_sum(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::sum, nan)?)) }
 pub fn bi_prod(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::prod, nan)?)) }
 pub fn bi_mean(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(t) = robust::trim_arg(args)? { return robust::trimmed_mean(args, t); }
     Ok(one(on_clean(args, false, |x| if x.is_empty() { f64::NAN } else { r2_arrow::rsum::mean(x) }, |m| m.is_nan())?))
 }
 pub fn bi_min(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, false), nan)?)) }

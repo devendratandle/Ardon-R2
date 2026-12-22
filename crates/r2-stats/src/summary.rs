@@ -297,10 +297,6 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
             }
         }
     }
-    if v.is_empty() {
-        r2_memory::scratch_release(v);
-        return Ok(rna());
-    }
     v.sort_by(f64::total_cmp);
     // probs: by name, else the second unnamed argument.
     let probs_arg = named(a, "probs").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
@@ -309,6 +305,14 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
     } else {
         vec![0.0, 0.25, 0.5, 0.75, 1.0]
     };
+    let mut attrs = Attrs::default();
+    if named(a, "names").and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()) != Some(false) {
+        attrs.names = Some(probs.iter().map(|p| std::sync::Arc::from(format!("{}%", r2_types::format_reals(&[Some(100.0 * p)], 7, 0)[0].trim_start()))).collect());
+    }
+    if v.is_empty() {
+        r2_memory::scratch_release(v);
+        return Ok(RVal::Numeric(vec![None; probs.len()].into(), attrs));
+    }
     let n = v.len();
     // `type =` 1..9, R's `quantile.default` line for line (Hyndman & Fan
     // 1996). It used to be ignored: every type returned type 7.
@@ -361,7 +365,7 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
         Some(q)
     }).collect();
     r2_memory::scratch_release(v);
-    Ok(RVal::Numeric(result.into(), Attrs::default()))
+    Ok(RVal::Numeric(result.into(), attrs))
 }
 
 pub fn bi_range(a: &[EvalArg]) -> Result<RVal, R2Err> {

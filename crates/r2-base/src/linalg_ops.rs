@@ -122,7 +122,7 @@ pub fn bi_matrix(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `tensor(data, shape=)` — n-dimensional tensor constructor.
 pub fn bi_tensor(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let data: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let data: Vec<f64> = gv(a, 0).as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
     let shape: Vec<usize> = if let Some(s) = gn(a, "shape") {
         s.as_reals()?.into_iter().filter_map(|x| x.map(|n| n as usize)).collect()
     } else {
@@ -139,11 +139,26 @@ pub fn bi_transpose(a: &[EvalArg]) -> Result<RVal, R2Err> {
     }
 }
 
+/// A matrix as it is, a vector as one column (a missing value as NaN).
+fn column_matrix(v: &RVal) -> Result<Matrix, R2Err> {
+    if let RVal::Matrix(m) = v { return Ok(m.clone()); }
+    let data: Vec<f64> = v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+    let n = data.len();
+    Ok(Matrix::new(data, n, 1))
+}
+
+/// The decompositions need finite input: LAPACK's iterations do not end on NaN.
+fn all_finite(m: &Matrix) -> Result<(), R2Err> {
+    if m.data.iter().all(|x| x.is_finite()) { return Ok(()); }
+    Err(R2Err { msg: "infinite or missing values in 'x'".into(), kind: ErrKind::Runtime })
+}
+
 /// `crossprod(M)` — Mᵀ · M.
 pub fn bi_crossprod(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Matrix(m) => Ok(RVal::Matrix(m.crossprod())),
-        _ => Err(R2Err { msg: "crossprod needs matrix".into(), kind: ErrKind::Runtime }),
+    let x = column_matrix(&gv(a, 0))?;
+    match gn(a, "y").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| e.value.clone())) {
+        None | Some(RVal::Null) => Ok(RVal::Matrix(x.crossprod())),
+        Some(y) => x.transpose().matmul(&column_matrix(&y)?).map(RVal::Matrix).map_err(|msg| R2Err { msg, kind: ErrKind::Runtime }),
     }
 }
 
@@ -172,6 +187,7 @@ pub fn bi_svd(a: &[EvalArg]) -> Result<RVal, R2Err> {
         RVal::Matrix(m) => m.clone(),
         _ => return Err(R2Err { msg: "svd() needs a matrix".into(), kind: ErrKind::Runtime }),
     };
+    all_finite(&mat)?;
     let (m, n) = (mat.nrow, mat.ncol);
     let fail = |e: r2_linalg::LinalgError| R2Err { msg: format!("svd failed: {}", e), kind: ErrKind::Runtime };
     // svd(x, nu = 0, nv = 0): R returns only $d — and the values-only
@@ -239,6 +255,7 @@ pub fn bi_eigen(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if mat.nrow != mat.ncol {
         return Err(R2Err { msg: "eigen() needs a square matrix".into(), kind: ErrKind::Runtime });
     }
+    all_finite(&mat)?;
     let n = mat.nrow;
 
     // Symmetry test: max|a_ij - a_ji| relative to the matrix scale.

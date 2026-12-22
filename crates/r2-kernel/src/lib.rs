@@ -28,6 +28,7 @@ mod reduce;
 mod map;
 mod vmath;
 pub mod scalar_math;
+pub mod smath;
 mod dd;
 pub mod scalar_hyper;
 mod binary;

@@ -12,7 +12,6 @@
 
 #![allow(clippy::needless_pass_by_value)]
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use r2_types::*;
@@ -503,35 +502,6 @@ pub(crate) fn p_extreme(e: &mut Engine, a: &[EvalArg], want_max: bool) -> Result
 pub(crate) fn bi_pmin(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { p_extreme(e, a, false) }
 pub(crate) fn bi_pmax(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { p_extreme(e, a, true) }
 
-#[derive(Clone, Copy)] pub(crate) enum SetOp { Union, Intersect, Diff }
-pub(crate) fn set_op(e: &mut Engine, a: &[EvalArg], op: SetOp) -> Result<RVal, R2Err> {
-    let x = gv(a,0); let y = gv(a,1);
-    let chr = matches!(x, RVal::Character(..)|RVal::Factor(..)) || matches!(y, RVal::Character(..)|RVal::Factor(..));
-    if chr {
-        let xs: Vec<Arc<str>> = str_vec(&x).into_iter().flatten().collect();
-        let ys: Vec<Arc<str>> = str_vec(&y).into_iter().flatten().collect();
-        let mut out: Vec<Arc<str>> = Vec::new();
-        match op {
-            SetOp::Union => { for v in xs.iter().chain(ys.iter()) { if !out.contains(v) { out.push(v.clone()); } } }
-            SetOp::Intersect => { for v in &xs { if ys.contains(v) && !out.contains(v) { out.push(v.clone()); } } }
-            SetOp::Diff => { for v in &xs { if !ys.contains(v) && !out.contains(v) { out.push(v.clone()); } } }
-        }
-        Ok(RVal::Character(out.into_iter().map(Some).collect(), Attrs::default()))
-    } else {
-        let xs: Vec<f64> = e.as_reals(&x)?.into_iter().flatten().collect();
-        let ys: Vec<f64> = e.as_reals(&y)?.into_iter().flatten().collect();
-        let mut out: Vec<f64> = Vec::new();
-        match op {
-            SetOp::Union => { for &v in xs.iter().chain(ys.iter()) { if !out.contains(&v) { out.push(v); } } }
-            SetOp::Intersect => { for &v in &xs { if ys.contains(&v) && !out.contains(&v) { out.push(v); } } }
-            SetOp::Diff => { for &v in &xs { if !ys.contains(&v) && !out.contains(&v) { out.push(v); } } }
-        }
-        Ok(rnums(&out))
-    }
-}
-pub(crate) fn bi_union(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { set_op(e, a, SetOp::Union) }
-pub(crate) fn bi_intersect(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { set_op(e, a, SetOp::Intersect) }
-pub(crate) fn bi_setdiff(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { set_op(e, a, SetOp::Diff) }
 
 /// `x %in% y` — element-wise membership test, returns a logical vector.
 pub(crate) fn bi_in(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -591,7 +561,7 @@ fn cut_label(x: f64, digits: usize) -> String {
 pub(crate) fn bi_cut(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
     let breaks_arg = gn(a, "breaks").unwrap_or_else(|| gv(a,1));
-    let mut br: Vec<f64> = e.as_reals(&breaks_arg)?.into_iter().flatten().collect();
+    let mut br: Vec<f64> = e.as_reals(&breaks_arg)?.into_iter().flatten().filter(|b| !b.is_nan()).collect();
     if br.len() == 1 {
         let n = br[0].floor();
         if n < 2.0 { return err!(Runtime, "invalid number of intervals"); }
@@ -733,38 +703,6 @@ pub(crate) fn bi_stopifnot(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     }
     Ok(RVal::Null)
 }
-pub(crate) fn bi_outer(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let xs: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let ys: Vec<f64> = e.as_reals(&gv(a,1))?.into_iter().flatten().collect();
-    let fun = gn(a,"FUN").or_else(|| if a.len() > 2 && a[2].name.is_none() { Some(gv(a,2)) } else { None });
-    let (m, n) = (xs.len(), ys.len());
-    let op: Option<char> = match &fun {
-        Some(RVal::Character(cv, _)) => cv.first().and_then(|o| o.as_ref()).and_then(|s| s.chars().next()),
-        None => Some('*'),
-        _ => None,
-    };
-    let mut data = vec![0.0; m * n];
-    for j in 0..n {
-        for i in 0..m {
-            let val = match op {
-                Some('*') => xs[i] * ys[j],
-                Some('+') => xs[i] + ys[j],
-                Some('-') => xs[i] - ys[j],
-                Some('/') => xs[i] / ys[j],
-                Some('^') => xs[i].powf(ys[j]),
-                _ => {
-                    // FUN is a function value — apply it element-wise.
-                    let r = e.call_fn(fun.as_ref().unwrap(),
-                        &[EvalArg { name: None, value: rnum(xs[i]) },
-                          EvalArg { name: None, value: rnum(ys[j]) }], env)?;
-                    e.scalar_f64(&r)?.unwrap_or(f64::NAN)
-                }
-            };
-            data[j * m + i] = val;
-        }
-    }
-    Ok(RVal::Matrix(Matrix::new(data, m, n)))
-}
 
 // ── Tier-3 argument / grouping helpers ─────────────────────────────
 
@@ -782,32 +720,6 @@ pub(crate) fn bi_match_arg(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     if pref.len() == 1 { return Ok(rstr(pref[0])); }
     err!(Runtime, "'arg' should be one of the supplied choices")
 }
-pub(crate) fn bi_ave(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let n = x.len();
-    let pos: Vec<&EvalArg> = a.iter().filter(|e| e.name.is_none()).collect();
-    let g: Vec<Arc<str>> = if pos.len() >= 2 {
-        str_vec(&pos[1].value).into_iter().map(|o| o.unwrap_or_else(|| Arc::from("NA"))).collect()
-    } else { vec![Arc::from(""); n.max(1)] };
-    let fun = gn(a, "FUN");
-    let mut groups: HashMap<Arc<str>, Vec<usize>> = HashMap::new();
-    for i in 0..n {
-        let k = g[i % g.len().max(1)].clone();
-        groups.entry(k).or_default().push(i);
-    }
-    let mut out = vec![f64::NAN; n];
-    for idxs in groups.values() {
-        let vals: Vec<f64> = idxs.iter().map(|&i| x[i]).collect();
-        let stat = match &fun {
-            Some(f) => e.call_fn(f, &[EvalArg { name: None, value: rnums(&vals) }], env)?
-                .scalar_f64().ok().flatten().unwrap_or(f64::NAN),
-            None => vals.iter().sum::<f64>() / (vals.len().max(1) as f64),
-        };
-        for &i in idxs { out[i] = stat; }
-    }
-    // Columnar-first: `out` is a dense Vec<f64> with no NAs.
-    Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()))
-}
 pub(crate) fn bi_nargs(_: &mut Engine, _a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let key: Arc<str> = Arc::from(".nargs");
     Ok(env.lookup(&key).unwrap_or_else(|| rint(0)))
@@ -815,22 +727,6 @@ pub(crate) fn bi_nargs(_: &mut Engine, _a: &[EvalArg], env: &EnvRef) -> Result<R
 
 // ── Tier-3 string / I/O ────────────────────────────────────────────
 
-pub(crate) fn bi_substring(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x = str_vec(&gv(a,0));
-    let first: Vec<f64> = e.as_reals(&gv(a,1)).unwrap_or_default().into_iter().flatten().collect();
-    let last: Vec<f64> = e.as_reals(&gv(a,2)).unwrap_or_default().into_iter().flatten().collect();
-    let out: Vec<Option<Arc<str>>> = (0..x.len()).map(|i| {
-        x[i].as_ref().map(|s| {
-            let chars: Vec<char> = s.chars().collect();
-            let f = if first.is_empty() { 1 } else { first[i % first.len()].max(1.0) as usize };
-            let l = if last.is_empty() { chars.len() } else { (last[i % last.len()] as usize).min(chars.len()) };
-            let fi = f.saturating_sub(1);
-            let sub: String = if fi < chars.len() && l >= f { chars[fi..l].iter().collect() } else { String::new() };
-            Arc::from(sub.as_str())
-        })
-    }).collect();
-    Ok(RVal::Character(out.into(), Attrs::default()))
-}
 pub(crate) fn bi_read_lines(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let path = val_to_str(&gv(a,0));
     let content = r2_io::read_text_file(&path, r2_io::encoding_arg(a).as_deref())

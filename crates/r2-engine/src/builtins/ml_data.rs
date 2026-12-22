@@ -80,7 +80,7 @@ pub(crate) fn bi_solve(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
         }
         // solve(a, b): b a vector.
         Some(other) => {
-            let bvec: Vec<f64> = e.as_reals(other)?.into_iter().flatten().collect();
+            let bvec: Vec<f64> = e.as_reals(other)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             if bvec.len() != m.nrow { return err!(Runtime, "solve: length of 'b' must match the matrix dimension"); }
             let x = lu_solve(&m, &bvec, 1)?;
             Ok(RVal::Numeric(x.iter().map(|v| Some(*v)).collect::<Vec<_>>().into(), Attrs::default()))
@@ -156,7 +156,7 @@ fn triangular_solve(e: &mut Engine, a: &[EvalArg], default_upper: bool, who: &st
             Ok(RVal::Matrix(Matrix::new(out, k, x.ncol)))
         }
         other => {
-            let xv: Vec<f64> = e.as_reals(&other)?.into_iter().flatten().collect();
+            let xv: Vec<f64> = e.as_reals(&other)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             if xv.len() < k { return err!(Runtime, "{}: length of 'x' is less than 'k'", who); }
             let mut b = xv[..k].to_vec();
             solve_col(&mut b)?;

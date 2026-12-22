@@ -189,14 +189,14 @@ dhyper(x,m,n,k) / phyper(q,m,n,k) / qhyper(p,m,n,k)  Hypergeometric density / CD
 rhyper(nn,m,n,k)              Random hypergeometric variates
 dt(x,df) / pt(q,df) / qt(p,df)              Student-t density / CDF / quantile
 binomial() / poisson() / gaussian()         glm family objects (family= argument)
-mean(x)         Arithmetic mean
+mean(x, trim=0)  Arithmetic mean, trimmed at each end
 sd(x)           Standard deviation
 var(x)          Variance
 cor(x,y)        Correlation
 median(x)       Median
-quantile(x,p)   Quantile at probability p
+quantile(x, probs, na.rm=, names=TRUE, type=7)  Quantiles, named by probability
 lm(y~x,data)    Linear regression
-glm(y~x,data,family) Generalized linear model
+glm(y~x,data,family) Generalized linear model. binomial: y in [0, 1], or a factor (first level 0, the rest 1)
 aov(y~x,data)   One-way analysis of variance
                 Repeated measures:
                   aov(y ~ x + Error(subject), data=df)
@@ -242,8 +242,8 @@ pnorm(x)        Normal CDF
 qnorm(p)        Normal quantile
 set.seed(n)     Set random seed
 sample(x,n)     Random sample
-mad(x)          Median absolute deviation (constant=1.4826)
-fivenum(x)      Tukey's five-number summary
+mad(x, center, constant=1.4826, na.rm=)  Median absolute deviation
+fivenum(x, na.rm=TRUE)  Tukey's five-number summary
 dexp/pexp/qexp(x, rate=)         Exponential density / CDF / quantile
 dbinom/pbinom(x, size, prob)     Binomial pmf / CDF
 dpois/ppois(x, lambda)           Poisson pmf / CDF
@@ -409,7 +409,7 @@ split(x,f)          Split a vector into a list grouped by factor f
 setdiff(x,y)        Set difference
 union(x,y)          Set union
 intersect(x,y)      Set intersection
-ave(x,g,FUN=)       Group-wise statistic broadcast back over x
+ave(x,g1,g2,...,FUN=) Group-wise statistic broadcast back over x
 ```
 
 ## String Functions (20)

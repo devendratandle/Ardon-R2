@@ -4,7 +4,6 @@
 #![allow(clippy::all)]
 use std::collections::HashMap;
 use std::sync::Arc;
-use rayon::prelude::*;
 use r2_stats::htest::{fmt_pval, signif_stars, ln_gamma};
 use r2_types::*;
 use super::core::*;
@@ -250,12 +249,6 @@ pub(crate) fn choose_fn(n: f64, k: f64) -> f64 {
         r
     }
 }
-pub(crate) fn median_sorted(mut v: Vec<f64>) -> f64 {
-    if v.is_empty() { return f64::NAN; }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = v.len();
-    if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
-}
 pub(crate) fn map1(e: &mut Engine, a: &[EvalArg], f: impl Fn(f64) -> f64) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
     let out: Vec<Option<f64>> = xs.into_iter().map(|o| o.map(&f)).collect();
@@ -281,48 +274,6 @@ pub(crate) fn bi_choose(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     let out: Vec<Option<f64>> = (0..m).map(|i| match (ns[i % ns.len()], ks[i % ks.len()]) {
         (Some(n), Some(k)) => Some(choose_fn(n, k)),
         _ => None,
-    }).collect();
-    Ok(RVal::Numeric(out.into(), Attrs::default()))
-}
-pub(crate) fn bi_combn(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let xr: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let x: Vec<f64> = if xr.len() == 1 { (1..=xr[0] as i64).map(|i| i as f64).collect() } else { xr };
-    let m = e.scalar_f64(&gv(a,1))?.unwrap_or(2.0) as usize;
-    let n = x.len();
-    if m == 0 || m > n { return err!(Runtime, "combn(): need 1 <= m <= length(x)"); }
-    let mut cols: Vec<Vec<f64>> = Vec::new();
-    let mut idx: Vec<usize> = (0..m).collect();
-    loop {
-        cols.push(idx.iter().map(|&i| x[i]).collect());
-        let mut i = m as isize - 1;
-        while i >= 0 && idx[i as usize] == n - m + i as usize { i -= 1; }
-        if i < 0 { break; }
-        idx[i as usize] += 1;
-        for j in (i as usize + 1)..m { idx[j] = idx[j - 1] + 1; }
-    }
-    let ncol = cols.len();
-    let mut data = vec![0.0; m * ncol];
-    for (c, col) in cols.iter().enumerate() { for r in 0..m { data[c * m + r] = col[r]; } }
-    Ok(RVal::Matrix(Matrix::new(data, m, ncol)))
-}
-pub(crate) fn bi_mad(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let xs: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let constant = gn(a,"constant").and_then(|v| e.scalar_f64(&v).ok().flatten()).unwrap_or(1.4826);
-    let med = median_sorted(xs.clone());
-    let dev: Vec<f64> = xs.iter().map(|v| (v - med).abs()).collect();
-    Ok(rnum(median_sorted(dev) * constant))
-}
-pub(crate) fn bi_fivenum(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let mut x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    if x.is_empty() { return Ok(RVal::Numeric(vec![None; 5].into(), Attrs::default())); }
-    x.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = x.len() as f64;
-    let n4 = ((n + 3.0) / 2.0).floor() / 2.0;
-    let d = [1.0, n4, (n + 1.0) / 2.0, n + 1.0 - n4, n];
-    let out: Vec<Option<f64>> = d.iter().map(|&di| {
-        let lo = (di.floor() as usize).saturating_sub(1).min(x.len() - 1);
-        let hi = (di.ceil() as usize).saturating_sub(1).min(x.len() - 1);
-        Some(0.5 * (x[lo] + x[hi]))
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
@@ -902,105 +853,6 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
         return Ok(RVal::Null);
     }
     match &v {
-        RVal::DataFrame(df) => {
-            // [DEAD: handled by r2-data::summary::try_summary above. Kept
-            // for #[allow(unreachable_code)] body-balance.]
-            let mut headers: Vec<String> = Vec::new();
-            // Pre-extracted per-column work item.
-            enum ColData {
-                Numeric(Vec<f64>),                      // pre-filtered, NA-stripped
-                Char(Vec<Option<Arc<str>>>),            // raw values for counting
-                AllNA,
-                Other(&'static str),                    // type name to display
-            }
-            let mut prepped: Vec<ColData> = Vec::with_capacity(df.columns.len());
-            for (name, col) in &df.columns {
-                headers.push(format!("{:^18}", name));
-                let item = match col {
-                    RVal::Numeric(_, _) | RVal::Integer(_, _) => {
-                        let n: Vec<f64> = e.as_reals(col).unwrap_or_default().into_iter().filter_map(|x| x).collect();
-                        if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n) }
-                    }
-                    RVal::Character(vals, _) => ColData::Char(vals.to_vec()),
-                    other => ColData::Other(other.type_name()),
-                };
-                prepped.push(item);
-            }
-
-            // Stage 2: parallel per-column compute (no engine borrow needed).
-            let go_par = r2_oracle::should_parallelize(
-                r2_oracle::Op::PerElementMap,
-                r2_oracle::Shape::n(prepped.len() * 100), // weight columns; threshold avoids parallelizing tiny frames
-            );
-            let compute_one = |item: &ColData| -> Vec<String> {
-                let fs = |v: f64| -> String {
-                    if (v - v.round()).abs() < 1e-10 { format!("{}", v as i64) }
-                    else { let s = format!("{:.4}", v); s.trim_end_matches('0').trim_end_matches('.').to_string() }
-                };
-                match item {
-                    ColData::Numeric(data) => {
-                        let mut n = data.clone();
-                        n.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        let len = n.len();
-                        let mean = n.iter().sum::<f64>() / len as f64;
-                        let median = if len % 2 == 0 { (n[len/2-1] + n[len/2]) / 2.0 } else { n[len/2] };
-                        vec![
-                            format!(" Min.   :{:>8}", fs(n[0])),
-                            format!(" 1st Qu.:{:>8}", fs(n[len/4])),
-                            format!(" Median :{:>8}", fs(median)),
-                            format!(" Mean   :{:>8}", fs(mean)),
-                            format!(" 3rd Qu.:{:>8}", fs(n[3*len/4])),
-                            format!(" Max.   :{:>8}", fs(n[len-1])),
-                        ]
-                    }
-                    ColData::Char(vals) => {
-                        let mut counts: Vec<(String, usize)> = Vec::new();
-                        for x in vals {
-                            if let Some(s) = x {
-                                if let Some(entry) = counts.iter_mut().find(|(k, _)| k == s.as_ref()) { entry.1 += 1; }
-                                else { counts.push((s.to_string(), 1)); }
-                            }
-                        }
-                        counts.sort_by(|a, b| b.1.cmp(&a.1));
-                        let mut lines: Vec<String> = counts.iter().take(6).map(|(k, v)| format!(" {}:{}", k, v)).collect();
-                        while lines.len() < 6 { lines.push(String::new()); }
-                        lines
-                    }
-                    ColData::AllNA => vec!["all NA".into(); 6],
-                    ColData::Other(t) => vec![format!(" {}", t); 6],
-                }
-            };
-            let col_summaries: Vec<Vec<String>> = if go_par {
-                prepped.par_iter().map(|item| compute_one(item)).collect()
-            } else {
-                prepped.iter().map(|item| compute_one(item)).collect()
-            };
-
-            // Print columns side by side
-            for h in &headers { sout!("{}", h); }
-            soutln!();
-            for row in 0..6 {
-                for (ci, _) in headers.iter().enumerate() {
-                    let s = col_summaries.get(ci).and_then(|c| c.get(row)).map(|s| s.as_str()).unwrap_or("");
-                    sout!("{:<18}", s);
-                }
-                soutln!();
-            }
-            Ok(RVal::Null)
-        }
-        RVal::Numeric(v,_) => {
-            let mut n: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-            if n.is_empty() { soutln!("No data"); return Ok(RVal::Null); }
-            n.sort_by(|a,b| a.partial_cmp(b).unwrap());
-            let len = n.len();
-            let mean = n.iter().sum::<f64>() / len as f64;
-            let median = if len % 2 == 0 { (n[len/2-1] + n[len/2]) / 2.0 } else { n[len/2] };
-            soutln!("   Min. 1st Qu.  Median    Mean 3rd Qu.    Max.");
-            soutln!("{:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
-                fmt_num(n[0]), fmt_num(n[len/4]), fmt_num(median),
-                fmt_num(mean), fmt_num(n[3*len/4]), fmt_num(n[len-1]));
-            Ok(RVal::Null)
-        }
         RVal::TypeInstance(inst) => {
             // Phase R.S.3 — `summary(lmer)` dispatches to the verbose
             // R-style formatter (scaled residuals + variance/Std.Dev. columns
@@ -1023,7 +875,7 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                         let r: Vec<f64> = e.as_reals(res).unwrap_or_default().into_iter().filter_map(|x| x).collect();
                         if !r.is_empty() {
                             let mut sorted = r.clone();
-                            sorted.sort_by(|a,b| a.partial_cmp(b).unwrap());
+                            sorted.sort_by(f64::total_cmp);
                             let n = sorted.len();
                             soutln!("\nResiduals:");
                             soutln!("      Min        1Q    Median        3Q       Max");

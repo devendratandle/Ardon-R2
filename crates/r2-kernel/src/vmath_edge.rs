@@ -184,7 +184,10 @@ fn edge_cases_atan2() {
             for f in [|a: f64, b: f64| sh::atan2(a, b), |a: f64, b: f64| {
                 let mut o = [0.0; 5];
                 atan2(&[a, 0.3, a, -1.2, a], &[b, 0.7, b, 0.4, b], &mut o);
-                if has_avx2_fma() { assert_eq!(o[0].to_bits(), o[4].to_bits()); }
+                // the same bits in a group and at the tail; a NaN's sign is not
+                // specified (IEEE 754), and the compiler may swap the operands
+                // that decide it
+                if has_avx2_fma() { assert!(o[0].to_bits() == o[4].to_bits() || (o[0].is_nan() && o[4].is_nan()), "atan2({a:e}, {b:e})"); }
                 if has_avx2_fma() { o[2] } else { sh::atan2(a, b) }
             }] { outs.push(f(y, x)); }
             for got in outs {

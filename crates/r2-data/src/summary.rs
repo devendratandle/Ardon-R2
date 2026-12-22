@@ -37,7 +37,8 @@ pub fn try_summary(arg: &RVal) -> Option<()> {
 // ── DataFrame path ──────────────────────────────────────────────────
 
 enum ColData {
-    Numeric(Vec<f64>),
+    /// The values present, and how many are missing.
+    Numeric(Vec<f64>, usize),
     Char(Vec<Option<Arc<str>>>),
     AllNA,
     Other(&'static str),
@@ -51,9 +52,10 @@ fn summary_dataframe(df: &DataFrame) {
         headers.push(format!("{:^18}", name));
         let item = match col {
             RVal::Numeric(_, _) | RVal::Integer(_, _) => {
-                let n: Vec<f64> = col.as_reals().unwrap_or_default()
-                    .into_iter().filter_map(|x| x).collect();
-                if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n) }
+                let all = col.as_reals().unwrap_or_default();
+                let n: Vec<f64> = all.iter().flatten().copied().filter(|x| !x.is_nan()).collect();
+                let missing = all.len() - n.len();
+                if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n, missing) }
             }
             RVal::Character(vals, _) => ColData::Char(vals.to_vec()),
             other => ColData::Other(other.type_name()),
@@ -72,7 +74,7 @@ fn summary_dataframe(df: &DataFrame) {
     // Print headers + 6-row summary block.
     for h in &headers { sout!("{}", h); }
     soutln!();
-    for row in 0..6 {
+    for row in 0..col_summaries.iter().map(Vec::len).max().unwrap_or(0) {
         for (ci, _) in headers.iter().enumerate() {
             let s = col_summaries.get(ci).and_then(|c| c.get(row))
                 .map(|s| s.as_str()).unwrap_or("");
@@ -91,20 +93,12 @@ fn compute_one(item: &ColData) -> Vec<String> {
         }
     };
     match item {
-        ColData::Numeric(data) => {
-            let mut n = data.clone();
-            n.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let len = n.len();
-            let mean = n.iter().sum::<f64>() / len as f64;
-            let median = if len % 2 == 0 { (n[len/2 - 1] + n[len/2]) / 2.0 } else { n[len/2] };
-            vec![
-                format!(" Min.   :{:>8}", fs(n[0])),
-                format!(" 1st Qu.:{:>8}", fs(n[len/4])),
-                format!(" Median :{:>8}", fs(median)),
-                format!(" Mean   :{:>8}", fs(mean)),
-                format!(" 3rd Qu.:{:>8}", fs(n[3 * len / 4])),
-                format!(" Max.   :{:>8}", fs(n[len - 1])),
-            ]
+        ColData::Numeric(data, missing) => {
+            let six = r2_stats::robust::six_numbers(data).unwrap_or([f64::NAN; 6]);
+            let mut lines: Vec<String> = [" Min.   :", " 1st Qu.:", " Median :", " Mean   :", " 3rd Qu.:", " Max.   :"]
+                .iter().zip(six).map(|(label, v)| format!("{label}{:>8}", fs(v))).collect();
+            if *missing > 0 { lines.push(format!(" NA's   :{missing:>8}")); }
+            lines
         }
         ColData::Char(vals) => {
             let mut counts: Vec<(String, usize)> = Vec::new();
@@ -131,16 +125,11 @@ fn compute_one(item: &ColData) -> Vec<String> {
 // ── Numeric vector path ─────────────────────────────────────────────
 
 fn summary_numeric(v: &[Real]) {
-    let mut n: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-    if n.is_empty() { soutln!("No data"); return; }
-    n.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let len = n.len();
-    let mean = n.iter().sum::<f64>() / len as f64;
-    let median = if len % 2 == 0 { (n[len/2 - 1] + n[len/2]) / 2.0 } else { n[len/2] };
+    let n: Vec<f64> = v.iter().flatten().copied().filter(|x| !x.is_nan()).collect();
+    let Some(six) = r2_stats::robust::six_numbers(&n) else { soutln!("No data"); return; };
     soutln!("   Min. 1st Qu.  Median    Mean 3rd Qu.    Max.");
     soutln!("{:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
-        fmt_num(n[0]), fmt_num(n[len/4]), fmt_num(median),
-        fmt_num(mean), fmt_num(n[3 * len / 4]), fmt_num(n[len - 1]));
+        fmt_num(six[0]), fmt_num(six[1]), fmt_num(six[2]), fmt_num(six[3]), fmt_num(six[4]), fmt_num(six[5]));
 }
 
 #[cfg(test)]

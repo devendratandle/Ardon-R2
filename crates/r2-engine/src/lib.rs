@@ -77,6 +77,7 @@ use builtins::graphics::*;
 use builtins::io::*;
 use builtins::ml::*;
 use builtins::stats::*;
+use crate::builtins::vectors::*;
 use builtins::strings::*;
 use builtins::lang::*;
 use builtins::coerce::*;
@@ -1199,19 +1200,19 @@ pub(crate) fn bi_par_sapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
     };
     if items.is_empty() { return Ok(RVal::list(items)); }
     // Try to read every result as a dense numeric vector of equal length.
-    let cols: Option<Vec<Vec<f64>>> = items.iter()
-        .map(|(_, v)| v.as_reals().ok().map(|r| r.into_iter().flatten().collect::<Vec<f64>>()))
+    let cols: Option<Vec<Vec<Real>>> = items.iter()
+        .map(|(_, v)| v.as_reals().ok())
         .collect();
     if let Some(cols) = cols {
         let len = cols[0].len();
         if len >= 1 && cols.iter().all(|c| c.len() == len) {
             if len == 1 {
-                let flat: Vec<Real> = cols.iter().map(|c| Some(c[0])).collect();
+                let flat: Vec<Real> = cols.iter().map(|c| c[0]).collect();
                 return Ok(RVal::Numeric(flat.into(), Attrs::default()));
             }
             // column-major matrix: len rows × items cols
             let mut data = Vec::with_capacity(len * cols.len());
-            for c in &cols { data.extend_from_slice(c); }
+            for c in &cols { data.extend(c.iter().map(|x| x.unwrap_or(f64::NAN))); }
             return Ok(RVal::Matrix(r2_types::Matrix::new(data, len, cols.len())));
         }
     }

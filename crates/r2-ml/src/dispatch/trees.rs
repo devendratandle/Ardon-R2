@@ -133,7 +133,7 @@ pub fn bi_rf(a: &[EvalArg]) -> Result<RVal, R2Err> {
             for t in 0..ntrees {
                 *votes.entry(all_preds[t][i] as i64).or_insert(0) += 1;
             }
-            final_preds[i] = votes.into_iter().max_by_key(|(_, c)| *c).map(|(k, _)| k as f64).unwrap_or(0.0);
+            final_preds[i] = votes.into_iter().max_by_key(|(l, c)| (*c, std::cmp::Reverse(*l))).map(|(k, _)| k as f64).unwrap_or(0.0);
         }
         let correct = final_preds.iter().zip(y.iter())
             .filter(|(p, y)| (**p as i64) == (**y as i64)).count();

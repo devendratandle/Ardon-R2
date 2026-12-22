@@ -54,7 +54,7 @@ hist(d$score, plot = FALSE)$counts
 
 | Compared with R 4.6.2 (reference BLAS), v0.4.2 | R2 |
 |---|---|
-| Accuracy | **R's answer on every benchmark row** (42 of 56 bit-identical, the rest within 2e-14); 81/81 differential cases |
+| Accuracy | **R's answer on every benchmark row** (42 of 56 bit-identical, the rest within 2e-14); 83/83 differential cases |
 | Built-ins (`sum`, `mean`, `sd`, `cor`, `sort`, `colSums`, `na.rm`) | **1.0–3.1× faster** |
 | Maths and distributions (`exp`, `log`, `pnorm`, `pgamma`, `pbeta`, …) | **2.3–28× faster**; `qt` 5× slower |
 | Data handling (`aggregate`, `merge`, `table`, `tapply`, `split`) | **1.9–13× faster**; `by`, `unique`, `match` 1.5–1.7× slower |
