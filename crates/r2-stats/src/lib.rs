@@ -51,6 +51,7 @@ pub mod families;
 pub mod rfamilies;
 pub mod moments;
 pub mod summary;
+pub mod covmat;
 pub mod robust;
 pub mod htest;
 pub mod models;
@@ -250,6 +251,8 @@ pub fn bi_mean(args: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_min(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, false), nan)?)) }
 pub fn bi_max(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, true), nan)?)) }
 pub fn bi_var(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    // var(matrix or data frame) is its covariance matrix, as in R
+    if let Some(r) = crate::covmat::pairwise(args, false) { return r; }
     Ok(one_na(on_clean(args, false, |x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x)), nan_opt)?))
 }
 pub fn bi_sd(args: &[EvalArg]) -> Result<RVal, R2Err> {

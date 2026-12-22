@@ -641,7 +641,8 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
 
-    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = if let Some(RVal::DataFrame(_)) = &data {
+    // A formula reads its variables the same way with or without `data =`.
+    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = if matches!(&data, Some(RVal::DataFrame(_))) || is_formula(&first) {
         let items: Vec<(Option<Arc<str>>, RVal)> = match &first { RVal::List(v, _) => v.clone(), _ => vec![] };
         let lhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~lhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
         let rhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~rhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);

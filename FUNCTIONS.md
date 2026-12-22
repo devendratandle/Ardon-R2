@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 573 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 574 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -34,6 +34,7 @@ isTRUE(x)/isFALSE(x) Test for a length-1 logical TRUE/FALSE
 identical(a,b)      Exact (type-strict) equality
 all.equal(a,b)      Near-equality (numeric tolerance) — TRUE or a diff message
 diag(x)             Matrix diagonal / diagonal matrix / k×k identity
+diag(x) <- value    Replace a matrix's main diagonal (length 1 or min(nrow, ncol))
 length(x)           Length of vector
 print(x)            Print value
 cat(...)            Print without newline

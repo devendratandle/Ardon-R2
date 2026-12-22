@@ -1,5 +1,5 @@
 //! Vector functions whose result lines up with their input: `union`,
-//! `intersect`, `setdiff`, `outer`, `ave`, `combn`, `substring`.
+//! `intersect`, `setdiff`, `outer`, `ave`, `combn`, `substring`; and `diag<-`.
 //!
 //! None of them drops a missing value. NA is an ordinary member of a set
 //! and an ordinary position in a vector; dropping one shifts every value
@@ -198,4 +198,18 @@ pub(crate) fn bi_substring(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         Some(Arc::from(s.chars().skip(f - 1).take((l + 1).saturating_sub(f)).collect::<String>().as_str()))
     }).collect();
     Ok(RVal::Character(out.into(), Attrs::default()))
+}
+
+/// `diag(m) <- value`: the main diagonal, `value` of length 1 (recycled) or
+/// `min(nrow, ncol)`, as R requires.
+pub(crate) fn bi_diag_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let RVal::Matrix(mut m) = gv(a, 0) else { return err!(Type, "only matrix diagonals can be replaced") };
+    let value = gn(a, "value").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()))
+        .unwrap_or(RVal::Null).as_reals()?;
+    let k = m.nrow.min(m.ncol);
+    if value.len() != 1 && value.len() != k { return err!(Runtime, "replacement diagonal has wrong length"); }
+    for i in 0..k {
+        m.data[i * m.nrow + i] = value[i % value.len()].unwrap_or(f64::NAN);
+    }
+    Ok(RVal::Matrix(m))
 }

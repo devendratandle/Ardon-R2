@@ -3,25 +3,7 @@
 //! `cov`, `quantile`, `range`, `which.min`, `which.max`, `cumsum`,
 //! `cumprod`, `cummax`, `cummin`, `diff`. Pure builtins.
 
-use r2_types::{Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal, Real};
-
-/// `cor(X)` for a matrix — the p×p Pearson correlation matrix (column-major).
-fn cor_matrix(m: &Matrix) -> RVal {
-    // Column-pair Pearson via the shared centred-moment primitive — the
-    // same numerics as cor(x, y) and cor.test, by construction.
-    let (n, p) = (m.nrow, m.ncol);
-    let mut out = vec![0.0f64; p * p];
-    for i in 0..p {
-        for j in i..p {
-            let ci = &m.data[i * n..i * n + n];
-            let cj = &m.data[j * n..j * n + n];
-            // R sets the diagonal to exactly 1
-            let r = if i == j { 1.0 } else { crate::moments::centred2_dense(ci, cj).cor() };
-            out[j * p + i] = r; out[i * p + j] = r;
-        }
-    }
-    RVal::Matrix(Matrix::new(out, p, p))
-}
+use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 #[inline]
 fn first(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
@@ -35,7 +17,7 @@ fn named(a: &[EvalArg], name: &str) -> Option<RVal> {
 }
 
 /// Ranks with ties averaged — R's `rank(x, ties.method = "average")`.
-fn avg_ranks(x: &[f64]) -> Vec<f64> {
+pub(crate) fn avg_ranks(x: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..x.len()).collect();
     idx.sort_by(|&i, &j| x[i].total_cmp(&x[j]));
     let mut r = vec![0.0; x.len()];
@@ -53,7 +35,7 @@ fn avg_ranks(x: &[f64]) -> Vec<f64> {
 /// Kendall's tau-b, what R's `cor(method = "kendall")` returns:
 /// `(C - D) / sqrt((n0 - n1)(n0 - n2))` with ties in x and y counted
 /// apart. O(n^2), as R's own implementation is.
-fn kendall_tau_b(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn kendall_tau_b(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();
     let (mut s, mut tx, mut ty) = (0.0f64, 0.0f64, 0.0f64);
     for i in 0..n {
@@ -116,10 +98,7 @@ fn na_by_use(a: &[EvalArg], x: &[Real], y: &[Real]) -> Result<bool, R2Err> {
 }
 
 pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    // cor(X) on a matrix with no second arg → p×p correlation matrix.
-    if let RVal::Matrix(m) = first(a) {
-        if matches!(nth(a, 1), RVal::Null) { return Ok(cor_matrix(&m)); }
-    }
+    if let Some(r) = crate::covmat::pairwise(a, true) { return r; }
     if is_pearson(a) {
         if let Some(c) = dense_pair(a) { let r = c.cor(); return Ok(if r.is_nan() { rna() } else { rnum(r) }); }
     }
@@ -160,6 +139,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 pub fn bi_cov(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(r) = crate::covmat::pairwise(a, false) { return r; }
     if let Some(c) = dense_pair(a) { let v = c.cov(); return Ok(if v.is_nan() { rna() } else { rnum(v) }); }
     let x = first(a).as_reals()?;
     let y = nth(a, 1).as_reals()?;

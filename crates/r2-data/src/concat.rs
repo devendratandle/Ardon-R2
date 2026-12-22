@@ -77,6 +77,10 @@ pub fn bi_c(args: &[EvalArg]) -> Result<RVal, R2Err> {
 
     // Numeric path — RVal::as_reals handles Numeric/Integer/Logical/Matrix
     let mut nums: Vec<Real> = Vec::new();
+    // NULL adds nothing, as in R: `x <- NULL; x <- c(x, 1)`.
+    let args: Vec<EvalArg> = args.iter().filter(|a| !matches!(a.value, RVal::Null)).cloned().collect();
+    let args = &args[..];
+    if args.is_empty() { return Ok(RVal::Null); } // c(), c(NULL, NULL)
     for a in args {
         nums.extend(a.value.as_reals()?);
     }
@@ -240,11 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn c_empty_returns_empty_numeric() {
-        let r = bi_c(&[]).unwrap();
-        match r {
-            RVal::Numeric(v, _) => assert!(v.is_empty()),
-            _ => panic!("expected empty Numeric"),
-        }
+    fn c_empty_is_null() {
+        // R: c() and c(NULL, NULL) are NULL
+        assert!(matches!(bi_c(&[]).unwrap(), RVal::Null));
     }
 }

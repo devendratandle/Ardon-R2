@@ -676,20 +676,21 @@ pub(crate) fn bi_subset(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     if mask.len() != df.nrow() {
         return err!(Runtime, "subset: mask length ({}) != nrow ({})", mask.len(), df.nrow());
     }
-    fn pick<T: Clone>(v: &[T], m: &[bool]) -> Vec<T> {
-        v.iter().zip(m).filter_map(|(x, k)| if *k { Some(x.clone()) } else { None }).collect()
-    }
-    let cols: Vec<(Arc<str>, RVal)> = df.columns.iter().map(|(name, col)| {
-        let filtered = match col {
-            RVal::Numeric(v, _)   => RVal::Numeric(pick(v, &mask).into(), Attrs::default()),
-            RVal::Integer(v, _)   => RVal::Integer(pick(v, &mask).into(), Attrs::default()).into(),
-            RVal::Character(v, _) => RVal::Character(pick(v, &mask).into(), Attrs::default()).into(),
-            RVal::Logical(v, _)   => RVal::Logical(pick(v, &mask).into(), Attrs::default()).into(),
-            _ => col.clone().into(),
-        };
-        (name.clone(), filtered)
-    }).collect();
-    Ok(RVal::DataFrame(DataFrame { columns: cols, row_names: None }))
+    // Every column by the same rows (factors keep all their levels, as
+    // R's subset does), and the rows keep their names or numbers.
+    let keep: Vec<usize> = mask.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect();
+    // `take` keeps only names; a column keeps its class (Date, POSIXct, ...) too.
+    let keep_attrs = |c: &RVal| match (c, r2_types::take(c, &keep)) {
+        (RVal::Numeric(_, at), RVal::Numeric(x, t)) => RVal::Numeric(x, Attrs { names: t.names, ..at.clone() }),
+        (RVal::Integer(_, at), RVal::Integer(x, t)) => RVal::Integer(x, Attrs { names: t.names, ..at.clone() }),
+        (_, t) => t,
+    };
+    let columns = df.columns.iter().map(|(n, c)| (n.clone(), keep_attrs(c))).collect();
+    let row_names = Some(keep.iter().map(|&i| match &df.row_names {
+        Some(r) => r[i].clone(),
+        None => Arc::from((i + 1).to_string()),
+    }).collect());
+    Ok(RVal::DataFrame(DataFrame { columns, row_names }))
 }
 
 /// `transform(df, name = expr)` — append/overwrite named columns.

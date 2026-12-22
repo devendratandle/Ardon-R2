@@ -56,7 +56,7 @@ pub(crate) fn base_table() -> Vec<(&'static str, BuiltinFn)> {
         // Common base predicates/comparison.
         ("isTRUE",bi_is_true),("isFALSE",bi_is_false),("identical",bi_identical),("all.equal",bi_all_equal),("diag",bi_diag),("toString",bi_to_string),
         // Replacement functions: `names(x)<-`, `colnames(x)<-`, `rownames(x)<-`.
-        ("names<-",bi_names_set),("attr<-",bi_attr_set),("class<-",bi_class_set),("colnames<-",bi_colnames_set),("rownames<-",bi_rownames_set),
+        ("names<-",bi_names_set),("attr<-",bi_attr_set),("class<-",bi_class_set),("colnames<-",bi_colnames_set),("rownames<-",bi_rownames_set),("diag<-",bi_diag_set),
         ("gregexpr",bi_gregexpr),("regmatches",bi_regmatches),
         // Operators as functions (for Reduce/Map/do.call).
         ("+",bi_op_add),("-",bi_op_sub),("*",bi_op_mul),("/",bi_op_div),("^",bi_op_pow),("%%",bi_op_mod),

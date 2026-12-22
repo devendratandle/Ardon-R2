@@ -170,6 +170,23 @@ pub fn omit_incomplete(args: &[EvalArg]) -> Cow<'_, [EvalArg]> {
     Cow::Owned(out)
 }
 
+/// R's `complete.cases(...)`: true for a row with no NA or NaN in any
+/// argument (vectors, matrices, data frames, mixed). Err when the
+/// arguments have different numbers of rows.
+pub fn complete_rows(args: &[&RVal]) -> Result<Vec<bool>, String> {
+    let rows = |v: &RVal| match v { RVal::DataFrame(df) => df.nrow(), v => rows_of(v) };
+    let n = args.first().map_or(0, |v| rows(v));
+    let mut drop = vec![false; n];
+    for v in args {
+        if rows(v) != n { return Err("not all arguments have the same length".into()); }
+        match v {
+            RVal::DataFrame(df) => for (_, c) in &df.columns { mark_missing(c, &mut drop); },
+            v => mark_missing(v, &mut drop),
+        }
+    }
+    Ok(drop.into_iter().map(|d| !d).collect())
+}
+
 /// Rows of a formula's response: those of its first column.
 fn rows_of(v: &RVal) -> usize {
     match v {

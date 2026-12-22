@@ -9,6 +9,35 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 ## Unreleased
 
 
+### subset, cov and cor on matrices, growing from NULL — 2026-12-22
+
+Requests from Ardon Studio, checked against R 4.6.2 in
+`tests/differential/cases/studio_requests.R`.
+
+- `subset(d, cond)` filtered only numeric, integer, character and logical
+  columns: a factor kept every row, so the data frame came out broken
+  (14 rows, a 32-value `cyl`). Every column is now filtered, factors keep
+  their levels, Date columns stay Dates, and rows keep their names or
+  numbers, as in R.
+- `cov`, `cor` and `var` take matrices and data frames. They give every
+  pair of columns, with the names on both sides, R's `use =` rules
+  (`"everything"`, `"all.obs"`, `"complete.obs"`, `"na.or.complete"`,
+  `"pairwise.complete.obs"`) and `method = "spearman"` or `"kendall"`.
+  `var(m)` gave one number, the variance of every cell together, and
+  `cor(m, use = ...)` read `use` as a second variable.
+- `x <- NULL; x <- c(x, 1)` works. `c()` and `c(NULL, NULL)` are `NULL`.
+- `diag(m) <- value` is new.
+- `complete.cases()` takes vectors, matrices and several arguments
+  together. It also counts NaN, a missing factor level and a missing
+  logical as missing, which it ignored before.
+- `aov(y ~ g)` without `data =` stopped with "cannot coerce list". It
+  fits now, leaving out rows with a missing value.
+
+Still open from the same list: `m[] <- NA` stores NaN, because a matrix
+cannot hold NA yet (needs its own design), and `summary(aov(...))` is not
+R's table.
+
+
 ### A binomial glm reads its outcome as R does — 2026-12-22
 
 `glm(y ~ x, family = binomial)` fitted nonsense, without a word, for two
