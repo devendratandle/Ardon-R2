@@ -146,6 +146,6 @@ sudo rm -f /usr/local/share/applications/ardon-r2.desktop
 | GUI is black / won't render over SSH | The GUI needs a real display (X11/Wayland session). It won't run headless. |
 | A package name in the apt list "has no installation candidate" | Package names vary slightly across Mint releases. The one-shot script skips missing names automatically; by hand, drop the offending package and install the rest, or build from source. |
 
-> **Note:** prebuilt binaries are built on `ubuntu-latest`. If you're on an
+> **Note:** prebuilt binaries are built on Ubuntu 22.04 (glibc 2.35). If you're on an
 > older Linux Mint (20.x / Ubuntu 20.04 base) and hit a glibc error, Option 3
 > (build from source) is the reliable path.
