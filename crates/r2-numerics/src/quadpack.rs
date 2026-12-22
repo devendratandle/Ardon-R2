@@ -11,6 +11,7 @@
 //!
 //! Arrays keep QUADPACK's 1-based indices (slot 0 unused) so the code reads
 //! line for line against the Fortran and R's C translation.
+use r2_kernel::smath;
 
 const EPMACH: f64 = f64::EPSILON;
 const UFLOW: f64 = f64::MIN_POSITIVE;
@@ -46,7 +47,7 @@ type Rule = [f64; 4];
 /// The error estimate's last step, shared by both rules.
 fn finish_error(resk: f64, resg: f64, hlgth: f64, resabs: f64, resasc: f64) -> f64 {
     let mut abserr = ((resk - resg) * hlgth).abs();
-    if resasc != 0.0 && abserr != 0.0 { abserr = resasc * 1f64.min((abserr * 200.0 / resasc).powf(1.5)); }
+    if resasc != 0.0 && abserr != 0.0 { abserr = resasc * 1f64.min(smath::pow(abserr * 200.0 / resasc, 1.5)); }
     if resabs > UFLOW / (EPMACH * 50.0) { abserr = (EPMACH * 50.0 * resabs).max(abserr); }
     abserr
 }

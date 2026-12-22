@@ -11,38 +11,24 @@
 //   nth_smallest(k):       value of the kth smallest (quickselect)
 //   top_k(k) / bottom_k:   indices of the k largest / smallest
 //
-// NA handling: any None in the input propagates the appropriate
-// "no answer" (returns None for index-returning ops; skips None for
-// quickselect-style ops to match R's na.rm=TRUE default on these).
+// NA handling: which_max / which_min skip NA and NaN, as R does;
+// quickselect-style ops skip None too (R's na.rm=TRUE default on
+// these).
 
-/// Index of the first maximum. `None` if input has any NA or is empty.
-/// (R's `which.max(c(1, NA, 3))` returns `integer(0)`; we return None
-/// to match the broader NA-propagation pattern of the kernel layer.)
-pub fn which_max(data: &[Option<f64>]) -> Option<usize> {
-    if data.is_empty() { return None; }
-    let mut best_idx = 0usize;
-    let mut best_val = match data[0] { Some(v) => v, None => return None };
-    for (i, v) in data.iter().enumerate().skip(1) {
-        match v {
-            Some(x) => { if *x > best_val { best_val = *x; best_idx = i; } }
-            None => return None,
-        }
-    }
-    Some(best_idx)
-}
+/// Index of the first maximum, R's `which.max`: NA and NaN are skipped;
+/// `None` when no value is left (R's `integer(0)`).
+pub fn which_max(data: &[Option<f64>]) -> Option<usize> { which_best(data, |x, b| x > b) }
 
-/// Index of the first minimum. Same semantics as `which_max`.
-pub fn which_min(data: &[Option<f64>]) -> Option<usize> {
-    if data.is_empty() { return None; }
-    let mut best_idx = 0usize;
-    let mut best_val = match data[0] { Some(v) => v, None => return None };
-    for (i, v) in data.iter().enumerate().skip(1) {
-        match v {
-            Some(x) => { if *x < best_val { best_val = *x; best_idx = i; } }
-            None => return None,
-        }
+/// Index of the first minimum, R's `which.min`. Same rules as `which_max`.
+pub fn which_min(data: &[Option<f64>]) -> Option<usize> { which_best(data, |x, b| x < b) }
+
+fn which_best(data: &[Option<f64>], better: impl Fn(f64, f64) -> bool) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, v) in data.iter().enumerate() {
+        let Some(x) = v.filter(|x| !x.is_nan()) else { continue };
+        if best.is_none_or(|(_, b)| better(x, b)) { best = Some((i, x)); }
     }
-    Some(best_idx)
+    best.map(|(i, _)| i)
 }
 
 /// Quickselect: returns the value of the `k`-th smallest element (0-indexed).

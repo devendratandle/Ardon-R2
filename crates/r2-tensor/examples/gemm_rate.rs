@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! What rate does `r2_linalg::gemm::sgemm` reach on the shapes an LLM step
 //! actually runs — forward (NN) and both gradient cases (NT, TN)?
 //!

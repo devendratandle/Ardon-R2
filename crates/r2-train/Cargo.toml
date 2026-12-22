@@ -6,6 +6,7 @@ license = "AGPL-3.0"
 description = "Training loop foundation: optimizer traits + the verified-innovation (fuzzy) core."
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 r2-mesh = { path = "../r2-mesh" }
 r2-tensor = { path = "../r2-tensor" }
 r2-oracle = { path = "../r2-oracle" }

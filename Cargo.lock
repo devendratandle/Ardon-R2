@@ -3142,6 +3142,7 @@ dependencies = [
 name = "r2-autograd"
 version = "0.1.0"
 dependencies = [
+ "r2-kernel",
  "r2-linalg",
  "r2-oracle",
  "r2-tensor",
@@ -3152,6 +3153,7 @@ dependencies = [
 name = "r2-base"
 version = "0.1.1"
 dependencies = [
+ "r2-kernel",
  "r2-linalg",
  "r2-types",
 ]
@@ -3170,6 +3172,7 @@ dependencies = [
  "r2-arrow",
  "r2-kernel",
  "r2-oracle",
+ "r2-stats",
  "r2-types",
 ]
 
@@ -3209,6 +3212,7 @@ dependencies = [
  "bytemuck",
  "pollster",
  "r2-autograd",
+ "r2-kernel",
  "r2-linalg",
  "r2-tensor",
  "r2-train",
@@ -3221,6 +3225,7 @@ version = "0.1.1"
 dependencies = [
  "fontdb",
  "pdf-writer",
+ "r2-kernel",
  "r2-types",
  "resvg",
  "svg2pdf",
@@ -3267,6 +3272,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "r2-ir",
+ "r2-kernel",
  "r2-types",
 ]
 
@@ -3284,6 +3290,7 @@ dependencies = [
 name = "r2-linalg"
 version = "0.1.1"
 dependencies = [
+ "r2-kernel",
  "r2-oracle",
  "rayon",
 ]
@@ -3311,6 +3318,9 @@ dependencies = [
 [[package]]
 name = "r2-numerics"
 version = "0.1.1"
+dependencies = [
+ "r2-kernel",
+]
 
 [[package]]
 name = "r2-oracle"
@@ -3381,6 +3391,7 @@ version = "0.1.0"
 dependencies = [
  "memmap2",
  "r2-gpu",
+ "r2-kernel",
  "r2-linalg",
  "r2-oracle",
  "rayon",
@@ -3393,6 +3404,7 @@ dependencies = [
  "memmap2",
  "r2-autograd",
  "r2-gpu",
+ "r2-kernel",
  "r2-linalg",
  "r2-mesh",
  "r2-oracle",
@@ -3404,6 +3416,7 @@ name = "r2-types"
 version = "0.1.1"
 dependencies = [
  "r2-arrow",
+ "r2-kernel",
  "r2-linalg",
  "thiserror 1.0.69",
 ]
@@ -3418,6 +3431,7 @@ dependencies = [
  "image",
  "pollster",
  "r2-console",
+ "r2-kernel",
  "resvg",
  "tiny-skia",
  "usvg",

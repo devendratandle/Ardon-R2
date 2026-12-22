@@ -15,3 +15,8 @@ cat("t.nrow=", nrow(tm), "\n", sep = "")
 cat("t.e12=", tm[1, 2], "\n", sep = "")
 cat("nrow.direct=", nrow(m), "\n", sep = "")
 cat("ncol.direct=", ncol(m), "\n", sep = "")
+# diag(x, nrow, ncol) as R
+dd <- function(tag, d) cat(tag, "=", paste(c(dim(d), as.vector(d)), collapse = ","), "\n", sep = "")
+dd("diag.nrow", diag(2, nrow = 3)); dd("diag.pos", diag(2, 3)); dd("diag.id", diag(3))
+dd("diag.vec", diag(c(1, 2))); dd("diag.rect", diag(1:3, 4, 2)); dd("diag.only.nrow", diag(nrow = 2))
+cat("diag.extract=", paste(diag(matrix(1:6, 2)), collapse = ","), "\n", sep = "")

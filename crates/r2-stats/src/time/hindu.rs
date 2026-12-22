@@ -11,6 +11,7 @@
 //! `format_date`) are reached via `super::` — a child module sees its
 //! parent's items.
 
+use r2_kernel::smath;
 use std::sync::Arc;
 use r2_types::*;
 use super::{gv, civil_from_days};
@@ -121,9 +122,9 @@ fn sun_mean_long(jd: f64) -> f64 {
     let m  = 357.52911 + 35999.05029 * t - 0.0001537 * t * t;
     let m_rad = m.to_radians();
     // Equation of center (largest three terms).
-    let c = (1.914602 - 0.004817 * t - 0.000014 * t * t) * m_rad.sin()
-          + (0.019993 - 0.000101 * t)                    * (2.0 * m_rad).sin()
-          +  0.000289                                     * (3.0 * m_rad).sin();
+    let c = (1.914602 - 0.004817 * t - 0.000014 * t * t) * smath::sin(m_rad)
+          + (0.019993 - 0.000101 * t)                    * smath::sin(2.0 * m_rad)
+          +  0.000289                                     * smath::sin(3.0 * m_rad);
     (l0 + c).rem_euclid(360.0)
 }
 
@@ -150,12 +151,12 @@ fn moon_mean_long(jd: f64) -> f64 {
     let d_r  = d.to_radians();
     let m_r  = m.to_radians();
     let f_r  = f.to_radians();
-    let sum  = 6.288774 * (mp_r).sin()
-             - 1.274027 * (mp_r - 2.0 * d_r).sin()
-             + 0.658314 * (2.0 * d_r).sin()
-             + 0.213618 * (2.0 * mp_r).sin()
-             - 0.185116 * (m_r).sin()
-             - 0.114332 * (2.0 * f_r).sin();
+    let sum  = 6.288774 * smath::sin(mp_r)
+             - 1.274027 * smath::sin(mp_r - 2.0 * d_r)
+             + 0.658314 * smath::sin(2.0 * d_r)
+             + 0.213618 * smath::sin(2.0 * mp_r)
+             - 0.185116 * smath::sin(m_r)
+             - 0.114332 * smath::sin(2.0 * f_r);
     (l_prime + sum).rem_euclid(360.0)
 }
 

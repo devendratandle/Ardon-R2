@@ -24,6 +24,7 @@ impl Engine {
         if !self.jit_enabled
             || cl.params.len() != args.len()
             || !cl.params.iter().all(|p| !p.dots && p.default.is_none())
+            || args.iter().any(|a| matches!(a.value, RVal::TypeInstance(_)))
         {
             return None;
         }

@@ -19,6 +19,10 @@ pub enum ErrKind {
     /// prompt instead of exiting. Non-interactive (script) mode treats
     /// it as a normal error and exits with a non-zero status.
     Interrupt,
+    /// A warning raised while a `tryCatch(..., warning = )` is active: it
+    /// unwinds to that tryCatch, as R signals a warning condition there.
+    /// Error handlers and `try()` let it pass.
+    Warning,
 }
 
 impl PartialEq for ErrKind {
@@ -31,6 +35,7 @@ impl PartialEq for ErrKind {
             (ErrKind::CtrlNext, ErrKind::CtrlNext) => true,
             (ErrKind::CtrlReturn(_), ErrKind::CtrlReturn(_)) => true,
             (ErrKind::Interrupt, ErrKind::Interrupt) => true,
+            (ErrKind::Warning, ErrKind::Warning) => true,
             _ => false,
         }
     }

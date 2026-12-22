@@ -3,6 +3,7 @@ name = "r2-base"
 version = "0.1.1"
 edition = "2021"
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 r2-types = { path = "../r2-types" }
 r2-linalg = { path = "../r2-linalg" }
 

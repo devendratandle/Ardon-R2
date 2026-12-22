@@ -1,6 +1,7 @@
 //! The forward ops: each computes its value and records on the tape what
 //! its backward (`backward.rs`) will need.
 
+use r2_kernel::smath;
 use super::*;
 use crate::kernels::{attn_forward_head, head_pieces};
 
@@ -349,7 +350,7 @@ impl Tape {
             if t == IGNORE { *l = 0.0; *tm = 0.0; return; }
             debug_assert!(t < d, "softmax_ce: target {t} out of range for d={d}");
             let m = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-            *l = m + r2_tensor::ops::exp_shift_sum_only(row, m).ln();
+            *l = m + smath::ln(r2_tensor::ops::exp_shift_sum_only(row, m) as f64) as f32;
             *tm = *l - row[t];
         };
         if rows * d >= PAR_MIN {

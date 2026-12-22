@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! The three GEMM cases a training step runs, one shape, kernel to kernel.
 //!
 //! For a layer `C = A·B` with A `t x k` (activations) and B `k x n` (the

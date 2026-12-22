@@ -5,6 +5,7 @@
 //! `col_means`, `f_to_pvalue`, `gv`, `rnum`, `rstr`) are reached via
 //! `super::` — a child module sees its parent's items.
 
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
@@ -340,7 +341,7 @@ pub fn bi_manova(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let m_w = v_e - (pf - q + 1.0) / 2.0;
     let df1_wilks = pf * q;
     let df2_wilks = m_w * s_w - pf * q / 2.0 + 1.0;
-    let wilks_root = wilks.powf(1.0 / s_w);
+    let wilks_root = smath::pow(wilks, 1.0 / s_w);
     let f_wilks = ((1.0 - wilks_root) / wilks_root) * (df2_wilks / df1_wilks);
     let p_wilks = f_to_pvalue(f_wilks, df1_wilks, df2_wilks);
 

@@ -1,0 +1,13 @@
+# Rows with a missing value leave a model whole; vector products follow R.
+s <- function(tag, v) cat(tag, "=", paste(format(v, digits = 10), collapse = ","), "\n", sep = "")
+d <- data.frame(y = c(5, NA, 9, 7, 6), f = factor(c("a", "b", "c", "a", "c")))
+m <- lm(y ~ f, data = d); s("lm.levels", coef(m)); s("lm.names", names(coef(m)))
+e <- data.frame(y = c(1, 0, NA, 1, 0, 1, 1, 0), x = c(1, 2, 3, NA, 5, 6, 2, 4))
+s("glm", coef(glm(y ~ x, data = e, family = binomial)))
+s("inner", c(1:3 %*% 4:6)); s("inner.dim", dim(1:3 %*% 4:6)); s("inner.na", is.na(c(c(1, NA) %*% c(1, 2))))
+s("vec.one", tryCatch(dim(1:3 %*% 2), error = function(e) "error")); s("one.vec", dim(2 %*% 1:3))
+A <- matrix(1:6, 2)
+s("vm", c(1:2 %*% A)); s("mv", c(A %*% 1:3)); s("col.row", dim(1:4 %*% matrix(1:3, 1))); s("m1v", dim(matrix(1:3, 3) %*% 1:2))
+s("vv.bad", tryCatch({ 1:2 %*% 1:3; "no error" }, error = function(e) "error"))
+s("q.names", names(quantile(c(1, 2, 3, 9), c(0.025, 0.5, 1 / 3)))); s("q.plain", is.null(names(quantile(1:4, names = FALSE))))
+s("q.def", names(quantile(1:4))); s("q.empty", quantile(numeric(0)))

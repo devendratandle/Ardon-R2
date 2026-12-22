@@ -18,6 +18,7 @@ const LN2: f64 = 6.931_471_805_599_452_862_27e-01;
 const TWO28: f64 = 268_435_456.0;
 
 use crate::dd::{self, d, Dd};
+use crate::smath;
 
 /// ln(x) + ln 2 for large x, rounded once.
 fn ln_plus_ln2(x: f64) -> f64 {
@@ -73,7 +74,7 @@ pub fn cospi(x: f64) -> f64 {
     if x % 1.0 == 0.5 { return 0.0; }
     if x == 1.0 { return -1.0; }
     if x == 0.0 { return 1.0; }
-    (PI * x).cos()
+    smath::cos(PI * x)
 }
 
 /// sin(pi x), exact at multiples of 1/2.
@@ -85,7 +86,7 @@ pub fn sinpi(x: f64) -> f64 {
     if x == 0.0 || x == 1.0 { return 0.0; }
     if x == 0.5 { return 1.0; }
     if x == -0.5 { return -1.0; }
-    (PI * x).sin()
+    smath::sin(PI * x)
 }
 
 /// tan(pi x), exact at multiples of 1/4; NaN at odd multiples of 1/2.
@@ -95,7 +96,7 @@ pub fn tanpi(x: f64) -> f64 {
     let mut x = x % 1.0;
     if x <= -0.5 { x += 1.0; } else if x > 0.5 { x -= 1.0; }
     if x == 0.0 { 0.0 } else if x == 0.5 { f64::NAN } else if x == 0.25 { 1.0 }
-    else if x == -0.25 { -1.0 } else { (PI * x).tan() }
+    else if x == -0.25 { -1.0 } else { smath::tan(PI * x) }
 }
 
 /// psi(x) = d/dx log Gamma(x). NaN at the poles 0, -1, -2, ...
@@ -112,7 +113,7 @@ pub fn digamma(x: f64) -> f64 {
     let x2 = 1.0 / (x * x);
     let tail = x2 * (1.0 / 12.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 252.0 - x2 * (1.0 / 240.0
         - x2 * (1.0 / 132.0 - x2 * (691.0 / 32_760.0 - x2 / 12.0))))));
-    r + (x.ln() - 0.5 / x - tail)
+    r + (smath::ln(x) - 0.5 / x - tail)
 }
 
 /// psi'(x). +Inf at the poles 0, -1, -2, ...
@@ -149,7 +150,7 @@ pub fn fround(x: f64, digits: f64) -> f64 {
     let dig = (digits + 0.5).floor() as i32;
     let (sgn, x) = if x < 0.0 { (-1.0, -x) } else { (1.0, x) };
     // logb(x): the binary exponent; M_LOG10_2 = log10(2)
-    let logb = x.log2().floor();
+    let logb = smath::log2(x).floor();
     if dig as f64 + (logb + 0.5) * std::f64::consts::LOG10_2 > 15.0 { return sgn * x; }
     let (i10, xd, xu) = if dig as f64 <= MAX_DIGITS {
         let pow10 = powi10(dig);

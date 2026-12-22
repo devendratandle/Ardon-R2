@@ -9,6 +9,7 @@
 //! `r2_ml::tree::SEED_STATE` and currently live in r2-engine pending
 //! a separate decision on where the RNG primitive should live.
 
+use r2_kernel::smath;
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 #[inline]
@@ -60,7 +61,7 @@ fn calerf(x: f64, jint: i32) -> f64 {
         for i in 0..3 { xnum = (xnum + A[i]) * z; xden = (xden + B[i]) * z; }
         result = x * (xnum + A[3]) / (xden + B[3]);
         if jint != 0 { result = 1.0 - result; }
-        if jint == 2 { result *= (z).exp(); }
+        if jint == 2 { result *= smath::exp(z); }
         return result;
     } else if y <= 4.0 {
         // erfc on the mid interval.
@@ -69,7 +70,7 @@ fn calerf(x: f64, jint: i32) -> f64 {
         result = (xnum + C[7]) / (xden + D[7]);
         let ysq = (y * 16.0).trunc() / 16.0;
         let del = (y - ysq) * (y + ysq);
-        result *= (-ysq * ysq).exp() * (-del).exp();
+        result *= smath::exp(-ysq * ysq) * smath::exp(-del);
     } else {
         // erfc on the tail via asymptotic series in 1/y².
         result = 0.0;
@@ -81,7 +82,7 @@ fn calerf(x: f64, jint: i32) -> f64 {
             result = (SQRPI - result) / y;
             let ysq = (y * 16.0).trunc() / 16.0;
             let del = (y - ysq) * (y + ysq);
-            result *= (-ysq * ysq).exp() * (-del).exp();
+            result *= smath::exp(-ysq * ysq) * smath::exp(-del);
         }
     }
     // Assemble the requested function, honoring sign of x.
@@ -92,7 +93,7 @@ fn calerf(x: f64, jint: i32) -> f64 {
             if x < 0.0 {
                 let ysq = (x * 16.0).trunc() / 16.0;
                 let del = (x - ysq) * (x + ysq);
-                2.0 * (ysq * ysq).exp() * (del).exp() - result
+                2.0 * smath::exp(ysq * ysq) * smath::exp(del) - result
             } else { result }
         }
     }
@@ -153,7 +154,7 @@ fn pnorm_both(x: f64) -> (f64, f64) {  // (lower = Φ(x), upper = 1-Φ(x))
         let temp = (xnum + C[7]) / (xden + D[7]);
         xsq = (y * 16.0).trunc() / 16.0;
         del = (y - xsq) * (y + xsq);
-        cum = (-xsq * xsq * 0.5).exp() * (-del * 0.5).exp() * temp;
+        cum = smath::exp(-xsq * xsq * 0.5) * smath::exp(-del * 0.5) * temp;
     } else {
         // Extreme tail (|x| > √32): asymptotic series in 1/x².
         let z = 1.0 / (x * x);
@@ -163,7 +164,7 @@ fn pnorm_both(x: f64) -> (f64, f64) {  // (lower = Φ(x), upper = 1-Φ(x))
         temp = (M_1_SQRT_2PI - temp) / y;
         xsq = (y * 16.0).trunc() / 16.0;      // split-exp on the z-score →
         del = (y - xsq) * (y + xsq);          // exp(-32) exact at x=8, etc.
-        cum = (-xsq * xsq * 0.5).exp() * (-del * 0.5).exp() * temp;
+        cum = smath::exp(-xsq * xsq * 0.5) * smath::exp(-del * 0.5) * temp;
     }
     // `cum` is the SMALL tail (mass beyond |x|); assign by sign of x.
     if x > 0.0 { (1.0 - cum, cum) } else { (cum, 1.0 - cum) }
@@ -203,7 +204,7 @@ pub fn qnorm_approx(p: f64) -> f64 {
 
     // Tail regions.
     let mut r = if q < 0.0 { p } else { 1.0 - p };
-    r = (-r.ln()).sqrt();
+    r = (-smath::ln(r)).sqrt();
     let val = if r <= 5.0 {
         let r = r - 1.6;
         let num = ((((((7.7454501427834140764e-4_f64 * r + 0.0227238449892691845833) * r
@@ -237,8 +238,8 @@ pub fn qnorm_approx(p: f64) -> f64 {
 /// `(ln P(Z <= z), ln P(Z > z))`: the Mills-ratio series where a tail itself
 /// underflows, `ln(1 - small)` for the large one.
 pub(crate) fn pnorm_log_tails(z: f64) -> (f64, f64) {
-    if z > 0.0 { ((-phi_upper(z)).ln_1p(), ln_phi_upper(z)) }
-    else { (ln_phi_upper(-z), (-phi_upper(-z)).ln_1p()) }
+    if z > 0.0 { (smath::log1p(-phi_upper(z)), ln_phi_upper(z)) }
+    else { (ln_phi_upper(-z), smath::log1p(-phi_upper(-z))) }
 }
 
 /// A parameter that can only be given by name.
@@ -259,11 +260,11 @@ pub use crate::classics::{bi_dbinom, bi_dexp, bi_dnorm, bi_dpois, bi_dt, bi_pbin
 /// + 3/x^4 - 15/x^6 ...)`. From x = 30 on, eleven terms leave an error
 /// below 1e-24; under 30 the tail is representable and its log is exact.
 pub(crate) fn ln_phi_upper(x: f64) -> f64 {
-    if x < 30.0 { return phi_upper(x).ln(); }
+    if x < 30.0 { return smath::ln(phi_upper(x)); }
     let x2 = x * x;
     let (mut term, mut s) = (1.0f64, 1.0f64);
     for k in 1..12 { term *= -((2 * k - 1) as f64) / x2; s += term; }
-    -0.5 * x2 - x.ln() - 0.918_938_533_204_672_741_78 + s.ln()
+    -0.5 * x2 - smath::ln(x) - 0.918_938_533_204_672_741_78 + smath::ln(s)
 }
 
 /// A logical argument — `lower.tail`, `log.p`, `log` — by name or at its
@@ -342,7 +343,7 @@ pub fn bi_pchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
             else if df == 0.0 { (0.0, f64::NEG_INFINITY) }
             else { crate::htest::pgamma_log_tails(df / 2.0, x / 2.0) };
         let l = if lower { lp } else { lq };
-        if logp { l } else { l.exp() }
+        if logp { l } else { smath::exp(l) }
     })
 }
 
@@ -352,7 +353,7 @@ pub fn bi_qchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let df = chisq_df(a, "qchisq")?;
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
     map_x_p(a, df, move |p, df| {
-        let lp = if logp { p } else if p < 0.0 || p > 1.0 { return f64::NAN } else { p.ln() };
+        let lp = if logp { p } else if p < 0.0 || p > 1.0 { return f64::NAN } else { smath::ln(p) };
         crate::htest::chi_sq_quantile(lp, df, lower)
     })
 }
@@ -361,7 +362,10 @@ pub fn bi_qchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// Returns a list with `$x` and `$y` (R's density object, simplified).
 pub fn bi_density(a: &[EvalArg]) -> Result<RVal, R2Err> {
     use std::sync::Arc;
-    let x: Vec<f64> = first(a).as_reals()?.into_iter().flatten().collect();
+    let x = match r2_types::na::clean_reals(&first(a).as_reals()?, r2_types::na::na_rm(a)?) {
+        r2_types::na::Clean::Values(v) => v.into_owned(),
+        r2_types::na::Clean::Missing(_) => return Err(R2Err { msg: "'x' contains missing values".into(), kind: ErrKind::Runtime }),
+    };
     if x.is_empty() {
         return Err(R2Err { msg: "density: need a non-empty numeric vector".into(), kind: ErrKind::Runtime });
     }
@@ -378,7 +382,7 @@ pub fn bi_density(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let q = |p: f64| { let h = (s.len() - 1) as f64 * p; let (i, f) = (h.floor() as usize, h - h.floor()); s[i] + f * (s[(i + 1).min(s.len() - 1)] - s[i]) };
             let mut lo = sd.min((q(0.75) - q(0.25)) / 1.34);
             if !(lo > 0.0) { lo = if sd > 0.0 { sd } else if s[0] != 0.0 { s[0].abs() } else { 1.0 }; }
-            0.9 * lo * n.powf(-0.2)
+            0.9 * lo * smath::pow(n, -0.2)
         }
     };
     let xmin = x.iter().cloned().fold(f64::INFINITY, f64::min);
@@ -390,7 +394,7 @@ pub fn bi_density(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut gy = Vec::with_capacity(ng);
     for i in 0..ng {
         let xi = lo + (hi - lo) * (i as f64) / ((ng - 1) as f64);
-        let dens: f64 = x.iter().map(|&xj| { let z = (xi - xj) / h; (-0.5 * z * z).exp() }).sum::<f64>() * norm;
+        let dens: f64 = x.iter().map(|&xj| { let z = (xi - xj) / h; smath::exp(-0.5 * z * z) }).sum::<f64>() * norm;
         gx.push(Some(xi));
         gy.push(Some(dens));
     }

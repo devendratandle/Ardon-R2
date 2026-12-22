@@ -89,21 +89,9 @@ pub fn bi_na_omit(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 pub fn bi_complete_cases(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    match &first_arg(a) {
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let result: Vec<Logical> = (0..nrow).map(|r| {
-                Some(df.columns.iter().all(|(_, col)| match col {
-                    RVal::Numeric(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    RVal::Integer(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    RVal::Character(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    _ => true,
-                }))
-            }).collect();
-            Ok(RVal::Logical(result.into(), Attrs::default()))
-        }
-        _ => Err(R2Err { msg: "complete.cases needs data.frame".into(), kind: ErrKind::Runtime }),
-    }
+    let args: Vec<&RVal> = a.iter().map(|x| &x.value).collect();
+    let ok = r2_types::na::complete_rows(&args).map_err(|msg| R2Err { msg, kind: ErrKind::Runtime })?;
+    Ok(RVal::Logical(ok.into_iter().map(Some).collect::<Vec<Logical>>().into(), Attrs::default()))
 }
 
 // ── merge ────────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@
 //!   §4.7 Backwards-compatible — engine adapters delegate
 //!   §4.9 Parallelism via `r2_kernel::par_for`, not `par_iter`
 
+use r2_kernel::smath;
 use r2_oracle::Op;
 use r2_types::*;
 use std::sync::Arc;
@@ -43,30 +44,17 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
         }
     };
     match name {
-        "sum"  => { let v = coerce_reals(arg)?; let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|n| acc + n));
-                    Some(Ok(RVal::Numeric(vec![s].into(), Attrs::default()))) }
-        "mean" => { let v = coerce_reals(arg)?; let n = v.len() as f64;
-                    let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|val| acc + val));
-                    Some(Ok(RVal::Numeric(vec![s.map(|t| t / n)].into(), Attrs::default()))) }
-        "sd"   => { let v = coerce_reals(arg)?; let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-                    let n = nums.len(); if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-                    let mean = nums.iter().sum::<f64>() / n as f64;
-                    let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-                    Some(Ok(RVal::Numeric(vec![Some(var.sqrt())].into(), Attrs::default()))) }
-        "var"  => { let v = coerce_reals(arg)?; let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-                    let n = nums.len(); if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-                    let mean = nums.iter().sum::<f64>() / n as f64;
-                    let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-                    Some(Ok(RVal::Numeric(vec![Some(var)].into(), Attrs::default()))) }
-        "min"  => { let v = coerce_reals(arg)?;
-                    let m = v.iter().filter_map(|x| *x).fold(f64::INFINITY, f64::min);
-                    Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default()))) }
-        "max"  => { let v = coerce_reals(arg)?;
-                    let m = v.iter().filter_map(|x| *x).fold(f64::NEG_INFINITY, f64::max);
-                    Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default()))) }
-        "prod" => { let v = coerce_reals(arg)?;
-                    let p: Real = v.iter().try_fold(1.0f64, |acc, x| x.map(|n| acc * n));
-                    Some(Ok(RVal::Numeric(vec![p].into(), Attrs::default()))) }
+        // The same reductions as the builtins: r2_types::na rules.
+        "sum" | "mean" | "sd" | "var" | "min" | "max" | "prod" => {
+            coerce_reals(arg)?;
+            let a = [EvalArg { name: None, value: arg.clone() }];
+            Some(match name {
+                "sum" => r2_stats::bi_sum(&a), "mean" => r2_stats::bi_mean(&a),
+                "sd" => r2_stats::bi_sd(&a), "var" => r2_stats::bi_var(&a),
+                "min" => r2_stats::bi_min(&a), "max" => r2_stats::bi_max(&a),
+                _ => r2_stats::bi_prod(&a),
+            })
+        }
         "length" => {
             let n = match arg {
                 RVal::Numeric(v, _) => v.len(), RVal::Integer(v, _) => v.len(),
@@ -79,8 +67,8 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
         "sqrt" | "abs" | "exp" | "log" | "log2" | "log10" => {
             let v = coerce_reals(arg)?;
             let f: fn(f64) -> f64 = match name {
-                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => f64::exp,
-                "log" => f64::ln, "log2" => f64::log2, "log10" => f64::log10,
+                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => smath::exp,
+                "log" => smath::ln, "log2" => smath::log2, "log10" => smath::log10,
                 _ => unreachable!(),
             };
             Some(Ok(RVal::Numeric(v.iter().map(|x| x.map(f)).collect(), Attrs::default())))
@@ -193,7 +181,9 @@ pub fn bi_lapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let func = nth_arg(a, 1);
     let items = x.to_items()?;
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN"]), env)?;
-    Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect()))
+    // R: the result keeps names(X)
+    let names = result_names(&x, true, false, results.len());
+    Ok(RVal::list(results.into_iter().enumerate().map(|(i, v)| (names.as_ref().map(|n| n[i].clone()), v)).collect()))
 }
 
 // ── sapply ──────────────────────────────────────────────────────────
@@ -205,19 +195,7 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 2, &["X", "FUN", "simplify", "USE.NAMES"]), env)?;
     // R's simplification: length-1 atomic results combine as c() would
     // (logical < integer < double < character), named by a character X.
-    let use_names = !matches!(arg_named(a, "USE.NAMES"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)));
-    // the result is named by X's names: a data frame's columns, a list's or a
-    // vector's names, or a character X's own values
-    let x_names: Option<Vec<Arc<str>>> = if !use_names { None } else {
-        match &x {
-            RVal::DataFrame(df) => Some(df.columns.iter().map(|(n, _)| n.clone()).collect()),
-            RVal::List(items, _) if items.iter().any(|(n, _)| n.is_some()) =>
-                Some(items.iter().map(|(n, _)| n.clone().unwrap_or_else(|| Arc::from(""))).collect()),
-            RVal::Character(xs, at) => at.names.clone().or_else(|| Some(xs.iter().map(|s| s.clone().unwrap_or_else(|| Arc::from("NA"))).collect())),
-            RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => at.names.clone(),
-            _ => None,
-        }
-    }.filter(|n| n.len() == results.len());
+    let x_names = result_names(&x, use_names(a), true, results.len());
     match simplify_scalars(&results)? {
         Some(mut v) => {
             if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at)) = (&x_names, &mut v) {
@@ -228,6 +206,27 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
         None => Ok(RVal::list(results.into_iter().enumerate()
             .map(|(i, v)| (x_names.as_ref().map(|n| n[i].clone()), v)).collect())),
     }
+}
+
+/// `USE.NAMES` (TRUE unless given FALSE).
+fn use_names(a: &[EvalArg]) -> bool {
+    !matches!(arg_named(a, "USE.NAMES"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)))
+}
+
+/// The names an apply result carries, as R: X's names (a data frame's
+/// columns, a list's or a vector's names) and, for sapply/vapply
+/// (`char_values`), a character X's own values when it has no names.
+fn result_names(x: &RVal, use_names: bool, char_values: bool, n: usize) -> Option<Vec<Arc<str>>> {
+    if !use_names { return None; }
+    match x {
+        RVal::DataFrame(df) => Some(df.columns.iter().map(|(n, _)| n.clone()).collect()),
+        RVal::List(items, _) if items.iter().any(|(n, _)| n.is_some()) =>
+            Some(items.iter().map(|(n, _)| n.clone().unwrap_or_else(|| Arc::from(""))).collect()),
+        RVal::Character(xs, at) => at.names.clone().or_else(|| char_values.then(||
+            xs.iter().map(|s| s.clone().unwrap_or_else(|| Arc::from("NA"))).collect())),
+        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => at.names.clone(),
+        _ => None,
+    }.filter(|v| v.len() == n)
 }
 
 /// `c(results...)` when every result is a length-1 atomic vector, else None.
@@ -248,8 +247,13 @@ pub fn bi_vapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let items = x.to_items()?;
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 3, &["X", "FUN", "FUN.VALUE", "USE.NAMES"]), env)?;
     if results.is_empty() { return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default())); }
-    simplify_scalars(&results)?.ok_or_else(|| R2Err {
-        msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })
+    let mut v = simplify_scalars(&results)?.ok_or_else(|| R2Err {
+        msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })?;
+    if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at))
+        = (result_names(&x, use_names(a), true, results.len()), &mut v) {
+        if at.names.is_none() { at.names = Some(ns); }
+    }
+    Ok(v)
 }
 
 // ── mapply (multivariate apply) ─────────────────────────────────────

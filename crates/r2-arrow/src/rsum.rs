@@ -216,8 +216,8 @@ impl ProdAcc {
     fn value(&self) -> f64 {
         let mut v = self.hi + self.lo;
         let mut k = self.k;
-        while k > 0 { let s = k.min(1000); v *= 2f64.powi(s as i32); k -= s; if !v.is_finite() { break; } }
-        while k < 0 { let s = (-k).min(1000); v *= 2f64.powi(-(s as i32)); k += s; if v == 0.0 { break; } }
+        while k > 0 { let s = k.min(1000); v *= f64::from_bits(((s + 1023) as u64) << 52); k -= s; if !v.is_finite() { break; } }
+        while k < 0 { let s = (-k).min(1000); v *= f64::from_bits(((1023 - s) as u64) << 52); k += s; if v == 0.0 { break; } }
         v
     }
 }

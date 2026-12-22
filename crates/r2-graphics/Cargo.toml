@@ -5,6 +5,7 @@ edition = "2021"
 
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 r2-types = { path = "../r2-types" }
 # resvg = pure-Rust SVG → PNG rasterizer. Used by save_plot() when the
 # user requests a .png extension. ~600 KB added to the release binary

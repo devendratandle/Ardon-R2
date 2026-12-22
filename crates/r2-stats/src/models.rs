@@ -12,6 +12,7 @@
 //! engine NSE preprocessor flows through as a named arg `_call` and is
 //! stored on the returned TypeInstance.
 
+use r2_kernel::smath;
 use crate::{fmt_pval, phi_upper, signif_stars};
 use r2_types::{
     factor_labels, fmt_num, Attrs, ErrKind, EvalArg, Factor, Matrix, R2Err, RVal, TypeInstance,
@@ -148,6 +149,7 @@ fn is_formula(v: &RVal) -> bool {
 // ─────────────────────────────────────────────────────────────────────
 
 pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
     // Which term each column of the design comes from (0 is the intercept),
     // the terms' labels, and the response's name: what anova() needs.
@@ -293,6 +295,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 // ─────────────────────────────────────────────────────────────────────
 
 pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
     let family = gn(a, "family")
         .map(|v| match &v {
@@ -314,11 +317,19 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let lhs_raw = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~lhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
     let rhs_raw = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~rhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
     let lhs = match &lhs_raw { RVal::List(items, _) if !items.is_empty() => items[0].1.clone(), other => other.clone() };
-    let y_raw = lhs.as_reals()?;
+    // A binomial factor is "not the first level" (R's binomial()$initialize):
+    // its codes 1, 2, ... would fit nonsense without a word.
+    let y_raw = match (&lhs, family.as_str()) {
+        (RVal::Factor(f), "binomial") => f.codes.iter().map(|c| c.map(|k| if k == 0 { 0.0 } else { 1.0 })).collect(),
+        _ => lhs.as_reals()?,
+    };
 
     // The shared model matrix (terms.rs): interactions, `- 1`, contrasts.
     let (predictor_cols, col_names, intercept) = crate::terms::model_columns(&rhs_raw)?;
     let (y, predictor_cols) = complete_cases(&y_raw, &predictor_cols)?;
+    let refuse = |msg: &str| Err::<RVal, R2Err>(R2Err { msg: msg.into(), kind: ErrKind::Runtime });
+    if family == "binomial" && y.iter().any(|&v| !(0.0..=1.0).contains(&v)) { return refuse("y values must be 0 <= y <= 1"); }
+    if family == "poisson" && y.iter().any(|&v| v < 0.0) { return refuse("negative values not allowed for the 'Poisson' family"); }
     let n = y.len();
     let p = predictor_cols.len() + intercept as usize;
     let mut x_data = if intercept { vec![1.0f64; n] } else { Vec::with_capacity(n * p) };
@@ -409,13 +420,13 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         //         = deviance - 2 Σ(y ln y - y) + 2 Σ ln y!   (0 ln 0 = 0)
         // The middle term was missing: 300.19 for a fit R puts at 46.50.
         "poisson"  => {
-            let ylny: f64 = y.iter().map(|&yi| if yi > 0.0 { yi * yi.ln() - yi } else { 0.0 }).sum();
+            let ylny: f64 = y.iter().map(|&yi| if yi > 0.0 { yi * smath::ln(yi) - yi } else { 0.0 }).sum();
             deviance - 2.0 * ylny + 2.0 * rank as f64 + 2.0 * log_factorial_sum(&y)
         }
         _          => {
             // Gaussian MLE: log L = -n/2 [log(2π·σ²) + 1], σ² = SS_res/n
             let sigma2 = residuals.iter().map(|r| r * r).sum::<f64>() / n as f64;
-            n as f64 * ((2.0 * std::f64::consts::PI * sigma2).ln() + 1.0) + 2.0 * (rank as f64 + 1.0)
+            n as f64 * (smath::ln(2.0 * std::f64::consts::PI * sigma2) + 1.0) + 2.0 * (rank as f64 + 1.0)
         }
     };
 
@@ -466,11 +477,11 @@ fn family_deviance(family: &str, y: &[f64], fitted: &[f64], resid: &[f64]) -> f6
         // R's binomial()$dev.resids: 2 [y log(y/mu) + (1-y) log((1-y)/(1-mu))],
         // y log y = 0 at y = 0, and no clamp on mu (one cost 4x at separation).
         "binomial" => 2.0 * y.iter().zip(fitted.iter()).map(|(&yi, &m)| {
-            let ylogy = |a: f64, b: f64| if a != 0.0 { a * (a / b).ln() } else { 0.0 };
+            let ylogy = |a: f64, b: f64| if a != 0.0 { a * smath::ln(a / b) } else { 0.0 };
             ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m)
         }).sum::<f64>(),
         "poisson" => 2.0 * y.iter().zip(fitted.iter()).map(|(yi, mi)| {
-            if *yi > 0.0 { yi * (yi / mi).ln() - (yi - mi) } else { *mi }
+            if *yi > 0.0 { yi * smath::ln(yi / mi) - (yi - mi) } else { *mi }
         }).sum::<f64>(),
         _ => resid.iter().map(|r| r * r).sum(),
     }
@@ -483,7 +494,7 @@ fn log_factorial_sum(y: &[f64]) -> f64 {
         if n <= 1 { 0.0 }
         else if n <= 50 {
             // Exact for small integers.
-            (2..=n).map(|k| (k as f64).ln()).sum()
+            (2..=n).map(|k| smath::ln(k as f64)).sum()
         } else {
             // lgamma(n + 1), as R's dpois uses. (This was the three-term
             // Stirling formula, short by ~1/(12n) per count: 1.6e-3 at
@@ -506,20 +517,20 @@ fn irls_poisson(x_mat: &Matrix, y: &[f64], n: usize, p: usize) -> Result<(Vec<f6
 /// R's `C_logit_linkinv` (family.c): exp(eta) is replaced by DBL_EPSILON
 /// below -30 and 1/DBL_EPSILON above 30, then x/(1+x). Nothing else clamps.
 fn logit_linkinv(eta: f64) -> f64 {
-    let t = if eta < -30.0 { f64::EPSILON } else if eta > 30.0 { 1.0 / f64::EPSILON } else { eta.exp() };
+    let t = if eta < -30.0 { f64::EPSILON } else if eta > 30.0 { 1.0 / f64::EPSILON } else { smath::exp(eta) };
     t / (1.0 + t)
 }
 
 /// R's `C_logit_mu_eta`: DBL_EPSILON outside [-30, 30].
 fn logit_mu_eta(eta: f64) -> f64 {
     if !(-30.0..=30.0).contains(&eta) { return f64::EPSILON; }
-    let opexp = 1.0 + eta.exp();
-    eta.exp() / (opexp * opexp)
+    let opexp = 1.0 + smath::exp(eta);
+    smath::exp(eta) / (opexp * opexp)
 }
 
 /// The inverse link: logit for binomial, log for poisson (pmax(exp, eps)).
 fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
-    if binomial { logit_linkinv(eta) } else { eta.exp().max(f64::EPSILON) }
+    if binomial { logit_linkinv(eta) } else { smath::exp(eta).max(f64::EPSILON) }
 }
 
 /// R's glm.fit for the canonical binomial (logit) and Poisson (log) links:
@@ -530,14 +541,14 @@ fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
 /// estimates are R's to its own stopping point.
 fn irls_r(x_mat: &Matrix, y: &[f64], n: usize, p: usize, binomial: bool) -> Result<(Vec<f64>, usize, bool), R2Err> {
     let linkinv = |e: f64| glm_linkinv(binomial, e);
-    let mu_eta = |e: f64| if binomial { logit_mu_eta(e) } else { e.exp().max(f64::EPSILON) };
+    let mu_eta = |e: f64| if binomial { logit_mu_eta(e) } else { smath::exp(e).max(f64::EPSILON) };
     let variance = |m: f64| if binomial { m * (1.0 - m) } else { m };
-    let ylogy = |a: f64, b: f64| if a > 0.0 { a * (a / b).ln() } else { 0.0 };
+    let ylogy = |a: f64, b: f64| if a > 0.0 { a * smath::ln(a / b) } else { 0.0 };
     let dev = |mu: &[f64]| -> f64 { y.iter().zip(mu).map(|(&yi, &m)| if binomial {
         2.0 * (ylogy(yi, m) + ylogy(1.0 - yi, 1.0 - m))
     } else { 2.0 * (ylogy(yi, m) - (yi - m)) }).sum() };
     let mut mu: Vec<f64> = y.iter().map(|&yi| if binomial { (yi + 0.5) / 2.0 } else { yi + 0.1 }).collect();
-    let mut eta: Vec<f64> = mu.iter().map(|&m| if binomial { (m / (1.0 - m)).ln() } else { m.ln() }).collect();
+    let mut eta: Vec<f64> = mu.iter().map(|&m| if binomial { smath::ln(m / (1.0 - m)) } else { smath::ln(m) }).collect();
     let mut dev_old = dev(&mu);
     let mut beta = vec![0.0; p];
     let mut iter_used = 0;
@@ -609,6 +620,7 @@ fn extract_labels(v: &RVal) -> Result<Vec<String>, R2Err> {
 }
 
 pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
     let data = gn(a, "data");
 
@@ -630,7 +642,8 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
 
-    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = if let Some(RVal::DataFrame(_)) = &data {
+    // A formula reads its variables the same way with or without `data =`.
+    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = if matches!(&data, Some(RVal::DataFrame(_))) || is_formula(&first) {
         let items: Vec<(Option<Arc<str>>, RVal)> = match &first { RVal::List(v, _) => v.clone(), _ => vec![] };
         let lhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~lhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
         let rhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~rhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
@@ -663,8 +676,13 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
         };
         (y, groups)
     } else {
-        let y: Vec<f64> = first.as_reals()?.into_iter().filter_map(|x| x).collect();
-        let groups: Vec<String> = match &gv(a, 1) {
+        let (y, g) = (first.as_reals()?, gv(a, 1));
+        if r2_types::rval_length(&g) != y.len() {
+            return Err(R2Err { msg: "aov: y and group must have same length".into(), kind: ErrKind::Runtime });
+        }
+        let keep: Vec<usize> = (0..y.len()).filter(|&i| y[i].is_some_and(|v| !v.is_nan()) && !r2_types::na::is_na_at(&g, i)).collect();
+        let y: Vec<f64> = keep.iter().filter_map(|&i| y[i]).collect();
+        let groups: Vec<String> = match &r2_types::take(&g, &keep) {
             RVal::Character(v, _) => v.iter().map(|x| x.as_ref().map(|s| s.to_string()).unwrap_or("NA".into())).collect(),
             v => v.as_reals()?.iter().map(|x| x.map(fmt_num).unwrap_or("NA".into())).collect(),
         };
@@ -869,6 +887,12 @@ fn aov_repeated_measures(
 
     let subj_idx = |s: &String| unique_subjects.iter().position(|u| u == s).unwrap_or(0);
     let treat_idx = |t: &String| unique_treatments.iter().position(|u| u == t).unwrap_or(0);
+
+    // The sums below split the total exactly only when every subject has
+    // every treatment equally often; otherwise it is the multi-stratum fit.
+    let mut cells = vec![0_usize; n_subj * k_treat];
+    for (s, t) in subjects.iter().zip(&treatments) { cells[subj_idx(s) * k_treat + treat_idx(t)] += 1; }
+    if cells.iter().any(|&c| c != cells[0]) { return crate::strata::aov_strata(items, a); }
 
     let mut subj_sum = vec![0.0_f64; n_subj];
     let mut subj_count = vec![0_usize; n_subj];

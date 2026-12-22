@@ -4,6 +4,7 @@
 
 #![allow(clippy::all)]
 
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,20 +34,20 @@ pub(crate) fn bi_internal(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
         }
         "crossprod_vec" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal crossprod_vec: need matrix") };
-            let v: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().filter_map(|x| x).collect();
+            let v: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             let result = m.crossprod_vec(&v);
             Ok(rnums(&result))
         }
         // Linear algebra
         "solve" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal solve: need matrix") };
-            let b: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().filter_map(|x| x).collect();
+            let b: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             let result = m.solve(&b).map_err(|e| R2Err{msg:format!("{}", e),kind:ErrKind::Runtime})?;
             Ok(rnums(&result))
         }
         "solve_lstsq" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal solve_lstsq: need matrix") };
-            let y: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().filter_map(|x| x).collect();
+            let y: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             let result = r2_linalg::dlsq_fused(m.nrow, m.ncol, &m.data, &y)
                 .map_err(|e| R2Err{msg:format!("{}", e),kind:ErrKind::Runtime})?;
             Ok(rnums(&result))
@@ -93,7 +94,7 @@ pub(crate) fn bi_internal(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
             let vals: Vec<Real> = (0..n).map(|_| {
                 let u1 = r2_next_random().max(1e-15);
                 let u2 = r2_next_random();
-                Some(mu + sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos())
+                Some(mu + sigma * (-2.0 * smath::ln(u1)).sqrt() * smath::cos(2.0 * std::f64::consts::PI * u2))
             }).collect();
             Ok(RVal::Numeric(vals.into(), Attrs::default()))
         }

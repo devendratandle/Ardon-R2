@@ -9,6 +9,7 @@ edition = "2021"
 # docs/BLAS_DISPATCH.md.
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 # Multi-core dispatch for the Level-3 kernels. The Oracle decides the
 # serial/parallel crossover (hardware-scaled); Rayon executes. r2-oracle
 # has no deps of its own, so this adds no cycle.

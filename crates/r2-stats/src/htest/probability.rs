@@ -1,5 +1,6 @@
 //! Statistical primitives — p-value formatting, log-gamma, incomplete
 //! beta, and the t / F / chi-squared CDFs used by the hypothesis tests.
+use r2_kernel::smath;
 
 
 // ─────────────────────────────────────────────────────────────────────
@@ -32,7 +33,7 @@ pub fn fmt_pval(p: f64) -> String {
 pub fn ln_gamma(x: f64) -> f64 {
     if x <= 0.0 { return f64::INFINITY; }
     if x < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln() - ln_gamma(1.0 - x);
+        return smath::ln(std::f64::consts::PI / smath::sin(std::f64::consts::PI * x)) - ln_gamma(1.0 - x);
     }
     let coeffs = [
         0.99999999999980993,
@@ -49,17 +50,17 @@ pub fn ln_gamma(x: f64) -> f64 {
     let mut ag = coeffs[0];
     for i in 1..9 { ag += coeffs[i] / (xx + i as f64); }
     let t = xx + 7.5;
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (xx + 0.5) * t.ln() - t + ag.ln()
+    0.5 * smath::ln(2.0 * std::f64::consts::PI) + (xx + 0.5) * smath::ln(t) - t + smath::ln(ag)
 }
 
 /// Stirling approximation to gamma. Used by the simple incomplete-beta
 /// integrator in `t_cdf` for df ≤ 30.
 pub fn gamma_approx(x: f64) -> f64 {
     if x < 0.5 {
-        return std::f64::consts::PI / ((std::f64::consts::PI * x).sin() * gamma_approx(1.0 - x));
+        return std::f64::consts::PI / (smath::sin(std::f64::consts::PI * x) * gamma_approx(1.0 - x));
     }
     let x = x - 1.0;
-    (2.0 * std::f64::consts::PI / (x + 1.0)).sqrt() * ((x + 1.0) / std::f64::consts::E).powf(x + 1.0)
+    (2.0 * std::f64::consts::PI / (x + 1.0)).sqrt() * smath::pow((x + 1.0) / std::f64::consts::E, x + 1.0)
 }
 
 /// Regularised incomplete beta `I_x(a, b)` via the Lentz continued
@@ -75,7 +76,7 @@ pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 { return 0.0; }
     if x >= 1.0 { return 1.0; }
     if a <= 0.0 || b <= 0.0 { return f64::NAN; }
-    crate::betagamma::pbeta_log_tails(x, 1.0 - x, a, b).0.exp()
+    smath::exp(crate::betagamma::pbeta_log_tails(x, 1.0 - x, a, b).0)
 }
 
 /// Upper-tail probability of the F distribution: `P(F > f)` for
@@ -130,8 +131,8 @@ pub fn qt(p: f64, df: f64) -> f64 {
 /// The Student-t density, in log form so large `df` and far tails do not
 /// overflow before they cancel.
 pub fn t_density(t: f64, df: f64) -> f64 {
-    let lc = ln_gamma((df + 1.0) / 2.0) - ln_gamma(df / 2.0) - 0.5 * (df * std::f64::consts::PI).ln();
-    (lc - (df + 1.0) / 2.0 * (t * t / df).ln_1p()).exp()
+    let lc = ln_gamma((df + 1.0) / 2.0) - ln_gamma(df / 2.0) - 0.5 * smath::ln(df * std::f64::consts::PI);
+    smath::exp(lc - (df + 1.0) / 2.0 * smath::log1p(t * t / df))
 }
 
 /// Student-t CDF from the regularised incomplete beta, choosing the
@@ -200,7 +201,7 @@ pub(crate) fn stirlerr(n: f64) -> f64 {
     if n <= 15.0 {
         let nn = n + n;
         if nn == nn.trunc() { return HALVES[nn as usize]; }
-        return ln_gamma(n + 1.0) - (n + 0.5) * n.ln() + n - 0.918_938_533_204_672_741_78;   // ln sqrt(2 pi)
+        return ln_gamma(n + 1.0) - (n + 0.5) * smath::ln(n) + n - 0.918_938_533_204_672_741_78;   // ln sqrt(2 pi)
     }
     let nn = n * n;
     if n > 500.0 { return (S0 - S1 / nn) / n; }
@@ -225,7 +226,7 @@ pub(crate) fn bd0(x: f64, np: f64) -> f64 {
             s = s1;
         }
     }
-    x * (x / np).ln() + np - x
+    x * smath::ln(x / np) + np - x
 }
 
 /// ln of the Poisson density at a real "count" `x` with mean `lambda`:
@@ -236,14 +237,14 @@ pub(crate) fn ln_dpois_raw(x: f64, lambda: f64) -> f64 {
     if lambda == 0.0 { return if x == 0.0 { 0.0 } else { f64::NEG_INFINITY }; }
     if !lambda.is_finite() || x < 0.0 { return f64::NEG_INFINITY; }
     if x <= lambda * f64::MIN_POSITIVE { return -lambda; }
-    if lambda < x * f64::MIN_POSITIVE { return -lambda + x * lambda.ln() - ln_gamma(x + 1.0); }
-    -stirlerr(x) - bd0(x, lambda) - 0.5 * (2.0 * std::f64::consts::PI * x).ln()
+    if lambda < x * f64::MIN_POSITIVE { return -lambda + x * smath::ln(lambda) - ln_gamma(x + 1.0); }
+    -stirlerr(x) - bd0(x, lambda) - 0.5 * smath::ln(2.0 * std::f64::consts::PI * x)
 }
 
 /// Density of `Gamma(shape, scale)` at `x`, as R's `dgamma`, on the log
 /// scale when `log` is set.
 pub fn dgamma(x: f64, shape: f64, scale: f64, log: bool) -> f64 {
-    let out = |v: f64| if log { v } else { v.exp() };
+    let out = |v: f64| if log { v } else { smath::exp(v) };
     if x.is_nan() || shape.is_nan() || scale.is_nan() { return f64::NAN; }
     if shape < 0.0 || scale <= 0.0 { return f64::NAN; }
     if x < 0.0 { return out(f64::NEG_INFINITY); }
@@ -251,12 +252,12 @@ pub fn dgamma(x: f64, shape: f64, scale: f64, log: bool) -> f64 {
     if x == 0.0 {
         if shape < 1.0 { return f64::INFINITY; }
         if shape > 1.0 { return out(f64::NEG_INFINITY); }
-        return out(-scale.ln());
+        return out(-smath::ln(scale));
     }
     if shape < 1.0 {
-        out(ln_dpois_raw(shape, x / scale) + (shape / x).ln())
+        out(ln_dpois_raw(shape, x / scale) + smath::ln(shape / x))
     } else {
-        out(ln_dpois_raw(shape - 1.0, x / scale) - scale.ln())
+        out(ln_dpois_raw(shape - 1.0, x / scale) - smath::ln(scale))
     }
 }
 
@@ -275,7 +276,7 @@ pub fn dgamma(x: f64, shape: f64, scale: f64, log: bool) -> f64 {
 pub fn pgamma_log_tails(a: f64, x: f64) -> (f64, f64) {
     if x <= 0.0 { return (f64::NEG_INFINITY, 0.0); }
     if x.is_infinite() { return (0.0, f64::NEG_INFINITY); }
-    let ln1m = |l: f64| if l > -std::f64::consts::LN_2 { (-l.exp_m1()).ln() } else { (-l.exp()).ln_1p() };
+    let ln1m = |l: f64| if l > -std::f64::consts::LN_2 { smath::ln(-smath::expm1(l)) } else { smath::log1p(-smath::exp(l)) };
     let lpre = ln_dpois_raw(a, x);                       // ln(x^a e^-x / Gamma(a+1))
     if x < a + 1.0 {
         // P = pre * sum_{n>=0} x^n / ((a+1)...(a+n))
@@ -285,7 +286,7 @@ pub fn pgamma_log_tails(a: f64, x: f64) -> (f64, f64) {
             sum += term;
             if term < sum * 1e-17 { break; }
         }
-        let lp = lpre + sum.ln();
+        let lp = lpre + smath::ln(sum);
         (lp, ln1m(lp))
     } else {
         // Q = pre * a/x * CF,  CF = 1/(x+1-a- 1(1-a)/(x+3-a- 2(2-a)/(x+5-a-...)))
@@ -307,7 +308,7 @@ pub fn pgamma_log_tails(a: f64, x: f64) -> (f64, f64) {
             if (del - 1.0).abs() < 1e-17 { break; }
         }
         // x^a e^-x / Gamma(a) = a * pre
-        let lq = lpre + a.ln() + h.ln();
+        let lq = lpre + smath::ln(a) + smath::ln(h);
         (ln1m(lq), lq)
     }
 }
@@ -318,7 +319,7 @@ pub fn chi_sq_cdf(x: f64, df: f64) -> f64 {
     if df < 0.0 { return f64::NAN; }
     if x <= 0.0 { return 0.0; }
     if df == 0.0 { return 1.0; }
-    pgamma_log_tails(df / 2.0, x / 2.0).0.exp()
+    smath::exp(pgamma_log_tails(df / 2.0, x / 2.0).0)
 }
 
 /// χ² upper tail `P(X > x)` — computed directly, so small p-values keep
@@ -328,7 +329,7 @@ pub fn chi_sq_sf(x: f64, df: f64) -> f64 {
     if df < 0.0 { return f64::NAN; }
     if x <= 0.0 { return 1.0; }
     if df == 0.0 { return 0.0; }
-    pgamma_log_tails(df / 2.0, x / 2.0).1.exp()
+    smath::exp(pgamma_log_tails(df / 2.0, x / 2.0).1)
 }
 
 /// χ² quantile: the `x` with the requested tail equal to `p` (`lp` is ln p).
@@ -342,7 +343,7 @@ pub fn chi_sq_quantile(lp: f64, df: f64, lower: bool) -> f64 {
     if df == 0.0 { return 0.0; }
     // work with the tail that is <= 1/2
     let (use_lower, lt) = if lp < -std::f64::consts::LN_2 { (lower, lp) }
-        else if lower { (false, (-lp.exp_m1()).ln()) } else { (true, (-lp.exp_m1()).ln()) };
+        else if lower { (false, smath::ln(-smath::expm1(lp))) } else { (true, smath::ln(-smath::expm1(lp))) };
     if lt == f64::NEG_INFINITY { return if use_lower { 0.0 } else { f64::INFINITY }; }
     let a = df / 2.0;
     let ltail = |x: f64| { let (lp_, lq_) = pgamma_log_tails(a, x / 2.0); if use_lower { lp_ } else { lq_ } };
@@ -357,11 +358,11 @@ pub fn chi_sq_quantile(lp: f64, df: f64, lower: bool) -> f64 {
     // wrong nonzero value. Otherwise it is the starting point.
     // An upper-tail target reaches the same place from the other side: at
     // df = 0.002 the median is below 1e-300.
-    let lower_tail = if use_lower { lt } else if lt > -std::f64::consts::LN_2 { (-lt.exp_m1()).ln() } else { (-lt.exp()).ln_1p() };
-    let small = 2.0 * ((lower_tail + ln_gamma(a + 1.0)) / a).exp();
+    let lower_tail = if use_lower { lt } else if lt > -std::f64::consts::LN_2 { smath::ln(-smath::expm1(lt)) } else { smath::log1p(-smath::exp(lt)) };
+    let small = 2.0 * smath::exp((lower_tail + ln_gamma(a + 1.0)) / a);
     if small == 0.0 { return 0.0; }
     // else start from Wilson–Hilferty, clamped into the bracket
-    let z = crate::dist::qnorm_approx(if use_lower { lt.exp() } else { -lt.exp_m1() });
+    let z = crate::dist::qnorm_approx(if use_lower { smath::exp(lt) } else { -smath::expm1(lt) });
     let wh = df * (1.0 - 2.0 / (9.0 * df) + z * (2.0 / (9.0 * df)).sqrt()).powi(3);
     let mut x = if small < 0.1 * df.min(1.0) && small > lo && small < hi { small }
         else if wh > lo && wh < hi { wh } else { 0.5 * (lo + hi) };
@@ -371,7 +372,7 @@ pub fn chi_sq_quantile(lp: f64, df: f64, lower: bool) -> f64 {
         if (f < 0.0) == use_lower { lo = x; } else { hi = x; }
         // d ln(tail)/dx = +-density/tail
         let ld = dgamma(x, a, 2.0, true) - ltail(x);
-        let step = if use_lower { f / ld.exp() } else { -f / ld.exp() };
+        let step = if use_lower { f / smath::exp(ld) } else { -f / smath::exp(ld) };
         let mut xn = x - step;
         if !(xn > lo && xn < hi) || !xn.is_finite() {
             // bisect — geometrically when the bracket spans decades, and by
@@ -416,16 +417,16 @@ mod chisq_properties {
     #[test]
     fn the_quantile_inverts_the_cdf_in_both_tails() {
         for df in DFS { for p in [1e-300f64, 1e-100, 1e-10, 1e-3, 0.1, 0.5, 0.9] {
-            let x = chi_sq_quantile(p.ln(), df, true);
+            let x = chi_sq_quantile(smath::ln(p), df, true);
             // where the true quantile is below the smallest double
             // (P(x) ~ (x/2)^a / Gamma(a+1) near 0), the answer is exactly 0
             let a = df / 2.0;
-            if 2.0 * ((p.ln() + ln_gamma(a + 1.0)) / a).exp() < 1e-300 {
+            if 2.0 * smath::exp((smath::ln(p) + ln_gamma(a + 1.0)) / a) < 1e-300 {
                 assert_eq!(x, 0.0, "df {df}, p {p}: the quantile underflows, so it is 0");
                 continue;
             }
             assert!(rel(chi_sq_cdf(x, df), p) < 1e-11, "lower: df {df}, p {p}: P(q) = {}", chi_sq_cdf(x, df));
-            let x = chi_sq_quantile(p.ln(), df, false);
+            let x = chi_sq_quantile(smath::ln(p), df, false);
             assert!(rel(chi_sq_sf(x, df), p) < 1e-11, "upper: df {df}, p {p}: Q(q) = {}", chi_sq_sf(x, df));
         } }
     }
@@ -455,9 +456,9 @@ mod chisq_properties {
     #[test]
     fn df_one_and_two_equal_their_closed_forms() {
         for i in 0..200 {
-            let x = 10f64.powf(-10.0 + i as f64 * 0.06);        // 1e-10 .. 1e2
-            assert!(rel(chi_sq_cdf(x, 2.0), -(-x / 2.0).exp_m1()) < 1e-14, "df 2 lower at {x}");
-            assert!(rel(chi_sq_sf(x, 2.0), (-x / 2.0).exp()) < 1e-14, "df 2 upper at {x}");
+            let x = smath::pow(10f64, -10.0 + i as f64 * 0.06);        // 1e-10 .. 1e2
+            assert!(rel(chi_sq_cdf(x, 2.0), -smath::expm1(-x / 2.0)) < 1e-14, "df 2 lower at {x}");
+            assert!(rel(chi_sq_sf(x, 2.0), smath::exp(-x / 2.0)) < 1e-14, "df 2 upper at {x}");
             let z = (x / 2.0).sqrt();
             assert!(rel(chi_sq_cdf(x, 1.0), erf(z)) < 1e-13, "df 1 lower at {x}");
             assert!(rel(chi_sq_sf(x, 1.0), erfc(z)) < 1e-13, "df 1 upper at {x}");

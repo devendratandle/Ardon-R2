@@ -51,6 +51,7 @@ impl Parser {
     }
 
     fn peek(&self) -> &Token { self.tokens.get(self.pos).map(|t| &t.token).unwrap_or(&Token::Eof) }
+    fn peek_next(&self) -> &Token { self.tokens.get(self.pos + 1).map(|t| &t.token).unwrap_or(&Token::Eof) }
     fn loc(&self) -> (usize, usize) { self.tokens.get(self.pos).map(|t| (t.line, t.col)).unwrap_or((0,0)) }
     fn advance(&mut self) -> Token { let t = self.tokens[self.pos].token.clone(); self.pos += 1; t }
     fn expect(&mut self, expected: &Token) -> Result<(), ParseErr> {
@@ -73,8 +74,10 @@ impl Parser {
 
     fn parse_expr(&mut self) -> Result<Expr, ParseErr> {
         match self.peek() {
-            Token::Type => return self.parse_type_def(),
-            Token::Method => return self.parse_method_def(),
+            // `type Name {...}` / `method name(...)`; otherwise `type` and
+            // `method` are ordinary R names (`type <- "l"`, `function(type)`).
+            Token::Type if matches!(self.peek_next(), Token::Ident(_)) => return self.parse_type_def(),
+            Token::Method if matches!(self.peek_next(), Token::Ident(_)) => return self.parse_method_def(),
             _ => {}
         }
         self.parse_assign()
@@ -259,6 +262,7 @@ impl Parser {
             Token::Inf => { self.advance(); Ok(Expr::NumLit(f64::INFINITY)) }
             Token::NaN => { self.advance(); Ok(Expr::NumLit(f64::NAN)) }
             Token::Ident(s) => { self.advance(); Ok(Expr::Symbol(Arc::from(s.as_str()))) }
+            t if soft_keyword_name(&t).is_some() => { let n = soft_keyword_name(&t).unwrap(); self.advance(); Ok(Expr::Symbol(Arc::from(n))) }
             Token::DotDotDot => { self.advance(); Ok(Expr::Dots) }
             Token::LParen => {
                 self.advance(); self.skip_nl(); let e = self.parse_expr()?; self.skip_nl(); self.expect(&Token::RParen)?;
@@ -361,14 +365,26 @@ impl Parser {
         let mut params = Vec::new(); self.skip_nl();
         while !matches!(self.peek(), Token::RParen) {
             if matches!(self.peek(), Token::DotDotDot) { self.advance(); params.push(Param { name: Arc::from("..."), default: None, dots: true }); }
-            else if let Token::Ident(name) = self.peek().clone() {
+            else if let Some(name) = self.name_token() {
                 self.advance();
                 let default = if matches!(self.peek(), Token::Equals) { self.advance(); self.skip_nl(); Some(Box::new(self.parse_expr()?)) } else { None };
-                params.push(Param { name: Arc::from(name.as_str()), default, dots: false });
+                params.push(Param { name, default, dots: false });
+            } else {
+                // anything else would loop here forever
+                let (l, c) = self.loc();
+                return Err(ParseErr { msg: format!("unexpected {:?} in the argument list", self.peek()), line: l, col: c });
             }
             self.skip_nl(); if matches!(self.peek(), Token::Comma) { self.advance(); self.skip_nl(); }
         }
         Ok(params)
+    }
+    /// The token at the cursor as a name: an identifier, or an R2 soft
+    /// keyword (`type`, `method`, ...) used as an ordinary R name.
+    fn name_token(&self) -> Option<Arc<str>> {
+        match self.peek() {
+            Token::Ident(s) => Some(Arc::from(s.as_str())),
+            t => soft_keyword_name(t).map(Arc::from),
+        }
     }
     fn parse_try_catch(&mut self) -> Result<Expr, ParseErr> {
         self.advance(); self.skip_nl(); let body = self.parse_block()?; self.skip_nl();

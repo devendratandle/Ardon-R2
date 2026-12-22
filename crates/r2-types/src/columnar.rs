@@ -178,6 +178,10 @@ impl Reals {
 
     /// Empty check that doesn't materialise.
     pub fn is_empty_fast(&self) -> bool { self.len_fast() == 0 }
+    /// Length without materialising the boxed form (shadows the slice `len`
+    /// that `Deref` would reach, which builds a `Vec<Option<_>>` to count).
+    pub fn len(&self) -> usize { self.len_fast() }
+    pub fn is_empty(&self) -> bool { self.len_fast() == 0 }
 
     /// True when the Arrow form is already cached — `.columnar()` is then
     /// O(1), so columnar kernels are profitable at ANY length (no repack).
@@ -317,6 +321,10 @@ impl Singles {
     }
 
     pub fn is_empty_fast(&self) -> bool { self.len_fast() == 0 }
+    /// Length without materialising the boxed form (shadows the slice `len`
+    /// that `Deref` would reach, which builds a `Vec<Option<_>>` to count).
+    pub fn len(&self) -> usize { self.len_fast() }
+    pub fn is_empty(&self) -> bool { self.len_fast() == 0 }
 }
 
 impl Clone for Singles {
@@ -398,6 +406,10 @@ impl Ints {
         else if let Some(c) = self.c.columnar.get() { c.len() }
         else { 0 }
     }
+    /// Length without materialising the boxed form (shadows the slice `len`
+    /// that `Deref` would reach, which builds a `Vec<Option<i32>>` to count).
+    pub fn len(&self) -> usize { self.len_fast() }
+    pub fn is_empty(&self) -> bool { self.len_fast() == 0 }
 }
 impl PartialEq for Ints {
     fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.c, &other.c) || self.as_vec() == other.as_vec() }

@@ -17,6 +17,7 @@
 //!
 //! Random-slope and crossed/nested random effects are R.S.4 work.
 
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -202,9 +203,9 @@ fn reml_profile(
     //   log|X'V⁻¹X / σ²_ε^?| handled via Cholesky diagonal
     // -2·log L_REML(θ) = (n-p) log(σ²_ε) + Σ log(1+n_i θ) + 2 Σ log L_ii + const
     let log_det_v_over_s = groups.iter()
-        .map(|g| (1.0 + g.n_i as f64 * theta).ln())
+        .map(|g| smath::ln(1.0 + g.n_i as f64 * theta))
         .sum::<f64>();
-    let log_det_xvx = 2.0 * (0..p).map(|i| chol[i * p + i].ln()).sum::<f64>();
+    let log_det_xvx = 2.0 * (0..p).map(|i| smath::ln(chol[i * p + i])).sum::<f64>();
 
     // REML log-likelihood — matches lme4's `REML criterion at convergence`.
     // Derivation: at the σ²_ε MLE we have (y-Xβ̂)'V⁻¹(y-Xβ̂)/σ²_ε = (n-p).
@@ -212,8 +213,8 @@ fn reml_profile(
     //                 + log|V/σ²_ε| + log|X'V⁻¹X|
     // The `+1·(n-p)` term is what was missing earlier; lme4's
     // `getME(model, "REML")` uses exactly this convention.
-    let log2pi = (2.0 * std::f64::consts::PI).ln();
-    let m2_loglik = dfe * (log2pi + sigma2.ln() + 1.0)
+    let log2pi = smath::ln(2.0 * std::f64::consts::PI);
+    let m2_loglik = dfe * (log2pi + smath::ln(sigma2) + 1.0)
         + log_det_v_over_s
         + log_det_xvx;
     let loglik = -0.5 * m2_loglik;
@@ -227,7 +228,7 @@ fn optimize_reml(
 ) -> Result<(f64, f64, Vec<f64>, f64, Vec<f64>), R2Err> {
     // 1-D golden-section search over log10(θ) ∈ [-6, 6]
     let f = |log_theta: f64| -> f64 {
-        let theta = 10f64.powf(log_theta);
+        let theta = smath::pow(10f64, log_theta);
         match reml_profile(y, x, n, p, groups, theta) {
             Some((ll, _, _, _)) => -ll, // minimize -loglik
             None => 1e18,
@@ -254,7 +255,7 @@ fn optimize_reml(
         if (b - a).abs() < 1e-8 { break; }
     }
     let log_theta = 0.5 * (a + b);
-    let theta = 10f64.powf(log_theta);
+    let theta = smath::pow(10f64, log_theta);
 
     let (loglik, beta, sigma2, xtvix) = reml_profile(y, x, n, p, groups, theta)
         .ok_or_else(|| R2Err {
@@ -290,6 +291,7 @@ fn compute_blups(
 // ── `bi_lmer` — public builtin ───────────────────────────────────────
 
 pub fn bi_lmer(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
     let items: Vec<(Option<Arc<str>>, RVal)> = match &first {
         RVal::List(v, _) => v.clone(),
@@ -393,7 +395,7 @@ pub fn bi_lmer(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // AIC / BIC. Parameters: p fixed + 2 variance components.
     let k_params = (p + 2) as f64;
     let aic = -2.0 * loglik + 2.0 * k_params;
-    let bic = -2.0 * loglik + k_params * (n as f64).ln();
+    let bic = -2.0 * loglik + k_params * smath::ln(n as f64);
     let reml_criterion = -2.0 * loglik;
 
     // Compute fitted values, raw residuals, and scaled residuals for the
@@ -431,16 +433,18 @@ pub fn bi_lmer(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => "group".into(),
     };
 
-    // Compact print (matches R's default `print(m)`). The verbose summary
-    // — scaled residuals, variance column, t-values, correlation matrix
-    // — is produced by summary() via r2-engine's split-handler dispatch.
-    print_lmer_compact(
+    // Compact print (R's default `print(m)`), kept on the result as its
+    // report: shown when the fit is printed or auto-printed, never while
+    // fitting (`m <- lmer(...)` is silent, as in R). The verbose summary is
+    // summary()'s.
+    let report = print_lmer_compact(
         &group_col_name, sigma_u, sigma_e, n, n_groups,
         &x_names, &beta, reml_criterion,
     );
 
     // ── Build TypeInstance ─────────────────────────────────────────
     let mut fields = HashMap::new();
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
     fields.insert(Arc::from("method"), rstr("lmer (random-intercept REML)"));
 
     // Fixed effects as named numeric vector.
@@ -527,23 +531,25 @@ fn print_lmer_compact(
     n: usize, n_groups: usize,
     x_names: &[String], beta: &[f64],
     reml_criterion: f64,
-) {
-    soutln!();
-    soutln!("Linear mixed model fit by REML");
-    soutln!("REML criterion at convergence: {}", fmt_num(reml_criterion));
-    soutln!();
-    soutln!("Random effects:");
-    soutln!(" Groups   Name        Std.Dev.");
-    soutln!(" {:<8} (Intercept) {:>8}", group_col_name, fmt_num(sigma_u));
-    soutln!(" Residual             {:>8}", fmt_num(sigma_e));
-    soutln!("Number of obs: {}, groups: {}, {}", n, group_col_name, n_groups);
-    soutln!();
-    soutln!("Fixed Effects:");
+) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    let _ = writeln!(s, "Linear mixed model fit by REML");
+    let _ = writeln!(s, "REML criterion at convergence: {}", fmt_num(reml_criterion));
+    let _ = writeln!(s);
+    let _ = writeln!(s, "Random effects:");
+    let _ = writeln!(s, " Groups   Name        Std.Dev.");
+    let _ = writeln!(s, " {:<8} (Intercept) {:>8}", group_col_name, fmt_num(sigma_u));
+    let _ = writeln!(s, " Residual             {:>8}", fmt_num(sigma_e));
+    let _ = writeln!(s, "Number of obs: {}, groups: {}, {}", n, group_col_name, n_groups);
+    let _ = writeln!(s);
+    let _ = writeln!(s, "Fixed Effects:");
     // Print names on one line, values on the next, R-style.
-    for nm in x_names { sout!("{:>12} ", nm); }
-    soutln!();
-    for b in beta { sout!("{:>12} ", fmt_num(*b)); }
-    soutln!();
+    for nm in x_names { let _ = write!(s, "{:>12} ", nm); }
+    let _ = writeln!(s);
+    for b in beta { let _ = write!(s, "{:>12} ", fmt_num(*b)); }
+    let _ = writeln!(s);
+    s
 }
 
 /// Verbose summary matching R's `summary(lmerMod)`: adds scaled residuals

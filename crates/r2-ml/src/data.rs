@@ -25,6 +25,34 @@ fn gn(args: &[EvalArg], name: &str) -> Option<RVal> {
         .map(|a| a.value.clone())
 }
 
+/// Values with every element in its place, a missing one as NaN.
+pub(crate) fn aligned(v: &RVal) -> Result<Vec<f64>, R2Err> {
+    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+}
+
+/// `na.action = na.omit`: the rows where the response and every predictor
+/// are present. A response of another length is left for the caller's error.
+pub(crate) fn complete_rows(y: Vec<f64>, x: Matrix) -> (Vec<f64>, Matrix) {
+    if y.len() != x.nrow { return (y, x); }
+    let keep: Vec<usize> = (0..x.nrow).filter(|&i| !y[i].is_nan() && (0..x.ncol).all(|j| !x.data[j * x.nrow + i].is_nan())).collect();
+    if keep.len() == x.nrow { return (y, x); }
+    (keep.iter().map(|&i| y[i]).collect(), na::matrix_rows(&x, &keep))
+}
+
+/// The numeric columns of a data frame as a matrix, missing values as NaN.
+pub(crate) fn frame_matrix(df: &DataFrame) -> Matrix {
+    let nrow = df.nrow();
+    let (mut data, mut names) = (Vec::new(), Vec::new());
+    for (name, col) in &df.columns {
+        if let Ok(v) = aligned(col) {
+            if v.len() == nrow { data.extend(v); names.push(name.clone()); }
+        }
+    }
+    let mut m = Matrix::new(data, nrow, names.len());
+    m.col_names = Some(names);
+    m
+}
+
 pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>), R2Err> {
     let first = gv(a, 0);
 
@@ -64,7 +92,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
             RVal::Character(v, _) => {
                 let mut levels: Vec<String> = Vec::new();
                 v.iter().map(|x| {
-                    let s = x.as_ref().map(|s| s.to_string()).unwrap_or("NA".into());
+                    let Some(s) = x.as_ref().map(|s| s.to_string()) else { return f64::NAN };
                     if let Some(pos) = levels.iter().position(|l| l == &s) { (pos + 1) as f64 }
                     else { levels.push(s); levels.len() as f64 }
                 }).collect()
@@ -72,7 +100,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
             RVal::Factor(f) => {
                 f.codes.iter().map(|c| c.map(|i| (i + 1) as f64).unwrap_or(f64::NAN)).collect()
             }
-            _ => y_col.as_reals()?.into_iter().filter_map(|x| x).collect(),
+            _ => aligned(&y_col)?,
         };
 
         // RHS — explicit columns or `.` (all-other-numeric)
@@ -98,7 +126,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
             for (name, col) in &df.columns {
                 if y_name.as_ref().map(|yn| yn == name.as_ref()).unwrap_or(false) { continue; }
                 if let Ok(vals) = col.as_reals() {
-                    let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
+                    let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                     if nums.len() == nrow { x_data.extend(&nums); col_names.push(name.to_string()); }
                 }
             }
@@ -109,7 +137,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
                         if name.as_ref().map(|s| s.starts_with("~")).unwrap_or(false) { continue; }
                         let actual = match val { RVal::List(inner, _) if !inner.is_empty() => &inner[0].1, v => v };
                         if let Ok(vals) = actual.as_reals() {
-                            let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
+                            let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                             if nums.len() == nrow {
                                 x_data.extend(&nums);
                                 let cname = match val {
@@ -123,7 +151,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
                 }
                 _ => {
                     if let Ok(vals) = rhs_raw.as_reals() {
-                        let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
+                        let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                         x_data.extend(&nums);
                         col_names.push("X1".into());
                     }
@@ -135,7 +163,8 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
         if ncol == 0 {
             return Err(R2Err { msg: "no numeric predictor columns found".into(), kind: ErrKind::Runtime });
         }
-        Ok((y, Matrix::new(x_data, nrow, ncol), col_names))
+        let (y, x) = complete_rows(y, Matrix::new(x_data, nrow, ncol));
+        Ok((y, x, col_names))
     } else {
         // Matrix + vector path
         let mat = match &first {
@@ -145,11 +174,12 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
                 kind: ErrKind::Runtime,
             }),
         };
-        let y: Vec<f64> = gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect();
+        let y = aligned(&gv(a, 1))?;
         let col_names: Vec<String> = match &mat.col_names {
             Some(names) if names.len() == mat.ncol => names.iter().map(|s| s.to_string()).collect(),
             _ => (0..mat.ncol).map(|i| format!("X{}", i + 1)).collect(),
         };
+        let (y, mat) = complete_rows(y, mat);
         Ok((y, mat, col_names))
     }
 }

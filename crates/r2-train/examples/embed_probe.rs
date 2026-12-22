@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Where does the embedding BACKWARD spend 2.7 ms when the scatter-add is
 //! ~0.5 ms? Splits `backward_from` on an embed node into its pieces at the
 //! shipping shape (2,048 tokens, dim 256, vocab 8,000):

@@ -19,6 +19,7 @@
 //! No allocator tricks, no unsafe, no dependencies: capacity is reserved
 //! up front so a generation loop performs no reallocation, which is what
 //! keeps latency flat as the context grows.
+use r2_kernel::smath;
 
 /// Per-layer cache of past keys and values for one sequence.
 ///
@@ -143,7 +144,7 @@ pub fn attend_step_grouped(q: &[f32], cache: &KvCache, n_q_heads: usize) -> Vec<
         // Max-shifted softmax.
         let m = scores.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let mut sum = 0.0f32;
-        for s in scores.iter_mut() { *s = (*s - m).exp(); sum += *s; }
+        for s in scores.iter_mut() { *s = smath::exp((*s - m) as f64) as f32; sum += *s; }
         let inv = 1.0 / sum;
         // Weighted sum of values.
         let o = &mut out[head * d..head * d + d];
@@ -218,7 +219,7 @@ impl Sampler {
         let inv_t = 1.0 / self.cfg.temperature;
         let m = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let mut probs: Vec<(usize, f32)> = logits.iter().enumerate()
-            .map(|(i, &l)| (i, ((l - m) * inv_t).exp()))
+            .map(|(i, &l)| (i, smath::exp(((l - m) * inv_t) as f64) as f32))
             .collect();
         let sum: f32 = probs.iter().map(|(_, p)| *p).sum();
         for (_, p) in probs.iter_mut() { *p /= sum; }

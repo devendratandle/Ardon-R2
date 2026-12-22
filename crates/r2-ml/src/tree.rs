@@ -68,7 +68,7 @@ pub fn build_tree(
     let prediction = if is_classification {
         let mut votes: HashMap<i64, usize> = HashMap::new();
         for &i in &active { *votes.entry(y[i] as i64).or_insert(0) += 1; }
-        votes.into_iter().max_by_key(|(_, c)| *c).map(|(k, _)| k as f64).unwrap_or(0.0)
+        votes.into_iter().max_by_key(|(l, c)| (*c, std::cmp::Reverse(*l))).map(|(k, _)| k as f64).unwrap_or(0.0)
     } else {
         active.iter().map(|&i| y[i]).sum::<f64>() / count.max(1) as f64
     };

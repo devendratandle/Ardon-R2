@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! r2-tensor — the LLM tensor substrate (Layer 0 of the trillion-scale
 //! architecture; see docs/LLM_TRILLION_ARCHITECTURE.md).
 //!

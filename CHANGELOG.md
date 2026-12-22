@@ -6,6 +6,360 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ---
 
+## Unreleased
+
+
+### R2 computes its own maths: no system maths library — 2026-12-22
+
+- `exp`, `log`, `log2`, `log10`, `log1p`, `expm1`, `sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `atan2`, the hyperbolics, `x^y` and `hypot` are
+  now R2's own code everywhere: one value at a time, whole vectors, the
+  distributions, the models, the optimisers and the JIT. Before, single
+  values went to the operating system's maths library, so the last digit
+  of a result could differ between Windows, Linux and macOS, and between
+  versions of the same system. Now it does not.
+- Every function is within 1 unit in the last place; `exp`, `log`,
+  `log1p`, `x^y` and `hypot` within 0.51 (`exp` below 1e-308, where the
+  result loses digits, within 0.67), which is correctly rounded nearly
+  always. `exp` was within 0.93 before. A machine with fused multiply-add
+  uses it; an older one runs a plain form of the same method, also under
+  1 unit.
+- A single value and the same value inside a vector give the same bits.
+- Faster on vectors than the system library called element by element:
+  `x^y` about 3 times, `exp` about 3 times, `log` about 2.5 times (`exp`
+  on a vector is also a quarter faster than R2 0.4.2). One value at a
+  time, `exp` is faster than the Windows library, `x^y`, `log`, `log1p`,
+  `tan` and `hypot` within 10 %, `sin` and `atan` 1.2-1.25 times slower
+  (about 2 ns).
+- R2's own code no longer calls glibc's maths on Linux. Some libraries R2
+  uses for graphics output and Parquet still do.
+
+### subset, cov and cor on matrices, growing from NULL — 2026-12-22
+
+Requests from Ardon Studio, checked against R 4.6.2 in
+`tests/differential/cases/studio_requests.R`.
+
+- `subset(d, cond)` filtered only numeric, integer, character and logical
+  columns: a factor kept every row, so the data frame came out broken
+  (14 rows, a 32-value `cyl`). Every column is now filtered, factors keep
+  their levels, Date columns stay Dates, and rows keep their names or
+  numbers, as in R.
+- `cov`, `cor` and `var` take matrices and data frames. They give every
+  pair of columns, with the names on both sides, R's `use =` rules
+  (`"everything"`, `"all.obs"`, `"complete.obs"`, `"na.or.complete"`,
+  `"pairwise.complete.obs"`) and `method = "spearman"` or `"kendall"`.
+  `var(m)` gave one number, the variance of every cell together, and
+  `cor(m, use = ...)` read `use` as a second variable.
+- `x <- NULL; x <- c(x, 1)` works. `c()` and `c(NULL, NULL)` are `NULL`.
+- `diag(m) <- value` is new.
+- `complete.cases()` takes vectors, matrices and several arguments
+  together. It also counts NaN, a missing factor level and a missing
+  logical as missing, which it ignored before.
+- `aov(y ~ g)` without `data =` stopped with "cannot coerce list". It
+  fits now, leaving out rows with a missing value.
+
+Still open from the same list: `m[] <- NA` stores NaN, because a matrix
+cannot hold NA yet (needs its own design), and `summary(aov(...))` is not
+R's table.
+
+
+### A binomial glm reads its outcome as R does — 2026-12-22
+
+`glm(y ~ x, family = binomial)` fitted nonsense, without a word, for two
+kinds of outcome: coefficients near 1e16 and a NaN deviance.
+
+- A factor outcome is "not the first level", as in R: `glm(sex ~ weight,
+  family = binomial)` models the second level and above. R2 fitted the
+  level codes 1, 2, ...
+- An outcome outside [0, 1] is an error, "y values must be 0 <= y <= 1",
+  and a negative count in a poisson glm is one too. R2 fitted them.
+
+Checked against R 4.6.2 in `tests/differential/cases/glm_outcomes.R`.
+
+### Missing values no longer shift, shrink or crash a result — 2026-12-15
+
+Third step of the NA work: the functions that dropped missing values
+without a word. Checked against R 4.6.2 in
+`tests/differential/cases/na_rules_stats.R` and `na_rules_models.R`; what
+R prints differently is in `crates/r2-engine/tests/na_rows.rs`.
+
+**Wrong without any missing value, too:**
+
+- `IQR` is the difference of `quantile`'s quartiles, with `type =`.
+  `IQR(c(1, 2, 3, 9))` gave 7; it is 2.75. `summary()` of a data frame and
+  of a plain numeric report had the same quartile error.
+- Two vectors in `%*%` give the inner product: `1:3 %*% 4:6` is 32. It
+  gave the 3 x 3 outer product. Lengths that do not fit are an error.
+- `aov(y ~ t + Error(s))` on unbalanced data uses the multi-stratum fit.
+  The balanced formula it used is wrong there.
+- `ave` takes every grouping variable, and a FUN that returns one value
+  per element (`cumsum`). `union`, `intersect` and `setdiff` keep integer
+  and logical types, and hash instead of scanning.
+- `mad(center =)`, `mean(trim =)`, `acf(x, k)` and `crossprod(x, y)` read
+  arguments they ignored; `crossprod` takes vectors. `quantile` names its
+  result (`names = FALSE` to leave them off).
+- `wilcox.test` applies no continuity correction to a statistic at its
+  mean. A tied vote in `rpart`, `rf` and `knn` goes to the smallest label;
+  it was random from run to run.
+
+**Missing values:**
+
+- `mad`, `IQR`, `fivenum`, `weighted.mean` and the trimmed mean follow
+  R's `na.rm` (new `r2-stats/src/robust.rs`).
+- NA is an ordinary member of a set, and keeps its position in `outer`,
+  `combn`, `substring`, `ave`, `%*%`, `solve`, `backsolve` and `par.sapply`
+  (new `builtins/vectors.rs`).
+- A paired `wilcox.test` and `confusion.matrix` drop whole pairs. They
+  dropped each side alone, which paired every later value with another case.
+- `aov`, `lmer`, `rpart`, `rf`, `gbm`, `cv` and `naive.bayes` leave out
+  incomplete rows, as `lm` does; a factor then loses the levels no row
+  uses, in `lm` and `glm` as well. `y ~ .` and the tree models no longer
+  leave a whole predictor out of the model because it holds one NA.
+- `acf`, `pacf`, `density`, `kmeans`, `prcomp`, `eigen`, `svd` and `knn`
+  refuse missing values, as in R.
+- `plot`, `lines`, `points`, `text`, `rect`, `pairs` and `matplot` skip a
+  missing point and break the line there; `barplot` leaves the bar's place.
+- NaN no longer crashes `mad`, `fivenum`, `IQR`, `density`, `cut`,
+  `boxplot`, `eigen` or `summary(data.frame)`, which now counts `NA's`.
+
+Not as R: `rpart` and `rf` drop incomplete rows, where R's `rpart` uses
+surrogate splits and `randomForest` stops.
+
+### One NA module: NA and NaN alike in every reduction — 2026-12-14
+
+`r2_types::na` holds R's missing-value rules once. It has one reader for
+`na.rm`: TRUE/FALSE or a number; NA or a vector of another length is an
+error. It also holds the clean/reduce step for the columnar and boxed
+forms, and a warning queue for crates with no engine access. The
+reductions now built on it are sum, prod, mean, min, max, var, sd,
+median, range, and the sapply/apply fast paths. Those fast paths had
+their own copies of these reductions, in r2-engine and r2-data, and the
+copies disagreed with the builtins.
+
+Fixed, compared with R 4.6.2 (`tests/differential/cases/na_rules.R`):
+
+- `na.rm = TRUE` now drops NaN as well as NA (R's `is.na`). Before,
+  `sum(c(1, NA, NaN, 3), na.rm = TRUE)` gave NaN instead of 4.
+- min, max and range no longer skip NA and NaN: `max(c(1, NaN))` is NaN
+  and `range(c(1, NA))` is `NA NA`.
+- `min`/`max` of nothing is ±Inf with R's warning (was NA).
+- `mean(numeric(0))` is NaN (was NA).
+- var and sd of data holding NaN are NA, as in R (were NaN).
+- `median(c(1, NaN))` is NA (it panicked).
+- In the sapply fast path, sd and var now propagate NA instead of
+  dropping it.
+
+Where R does not fix the answer, R2 does: NA wins over NaN, so
+`sum(c(NaN, NA))` is NA (R documents that this can be either).
+
+Speed: the NA rules cost nothing on the common path. The values are
+reduced first and searched for NaN only when the result is NaN. min and
+max now run in eight SIMD lanes. At 1e7 against R 4.6.2: sum 6 vs 15 ms,
+mean 14 vs 36, max 6 vs 13 (was 12), var 34 vs 61, median 70 vs 296.
+
+Second step, the other NA sites
+(`tests/differential/cases/na_rules_more.R`):
+
+- Data-frame `colSums`/`colMeans`/`rowSums`/`rowMeans`, and
+  tapply/aggregate per group, now drop NaN under `na.rm = TRUE`. Before,
+  `tapply(x, g, sum, na.rm = TRUE)` gave NaN for a group holding a NaN.
+- Per-group var/sd/median of a missing value are NA, as in R.
+- `cummax`/`cummin` carry NaN forward; they skipped it before.
+- `which.max`/`which.min` skip NA and NaN. Before, they returned nothing
+  whenever an NA was present, and a code comment wrongly said R did the
+  same.
+- `quantile`: `na.rm = TRUE` drops NaN (NaN used to panic). Without
+  `na.rm`, a missing value is R's error. `quantile(x, na.rm = TRUE)` no
+  longer reads `na.rm` as `probs`.
+- `scale()` centres and scales over the present values only, as R does.
+  One NaN used to turn its whole column into NaN.
+- `aggregate(y ~ g, df, FUN)` with `df` given by position took `df` as
+  FUN and failed with "not callable".
+- `r2_types::na::is_na_at` is R's `is.na(v)[i]` for any atomic vector,
+  now shared with the formula interface's na.omit.
+
+Matrices still store NA as NaN. So matrix `rowSums`/`colSums` without
+`na.rm`, and `rowsum`, print NaN or NA where R tells the two apart; that
+is a data-model change for later.
+
+### Lazy evaluation where it changes results; functions print as code — 2026-12-14
+
+Checked against R 4.6.2 in `tests/differential/cases/lazy_args.R`.
+
+- **Default arguments are evaluated at first use**, in the function's own
+  environment, as in R. `f <- function(x, n = length(y)) { y <- x*2; n }`
+  gives 5. It used to return NULL without a word, because the default
+  failed on entry and its error was swallowed. `function(x = x)` reports
+  R's "promise already under evaluation". `deparse(substitute(x))` in a
+  default works, and `match.arg(type)` takes its choices from the
+  caller's formals. Literal defaults (`k = 10`) are still bound at once.
+- **Expression arguments of wrappers run inside the wrapped call.** If a
+  function hands a parameter by name to `system.time`, `tryCatch`, `try`,
+  `suppressWarnings`, `suppressMessages`, `capture.output`, `with`,
+  `invisible` or `local`, the caller's expression is kept unevaluated and
+  runs there, in the caller's environment. So `timeit <- function(e)
+  system.time(e)` times `e`, `quiet(expr)` hides its warnings and
+  `safe(stop("x"), -1)` returns -1. This holds through wrappers of wrappers.
+  Every other argument is still evaluated at the call, so ordinary calls
+  and the JIT are unchanged.
+- **`capture.output(...)`** is new.
+- **A function prints as its code**, in R's deparse layout (four-space
+  indents, `else` after a closing brace, `function (x) ` header). Before,
+  it printed `<default>` and `<user-defined>`. `deparse()` and quoted
+  expressions now cover the whole language: blocks, `if`, loops,
+  assignments, function definitions, `[[`, `::`, `%op%`, and escaped strings.
+- **`type` and `method` are ordinary names** unless a name follows
+  (`type Point {...}`). `function(type = "a")` used to hang the parser,
+  and `type <- "l"` was a parse error.
+- **Cost:** a call that supplies its arguments, or uses a literal default,
+  is unchanged (1.9 µs and 3.0 µs, against the last commit built the same
+  way). A call that leaves out a computed default is about 0.5 µs slower
+  (3.8 → 4.3 µs), and a default that is never read now costs nothing.
+
+### Gaps found during the NA work: warnings as conditions, text extremes, formula values, argument errors — 2026-12-14
+
+Checked against R 4.6.2 in `tests/differential/cases/conditions_gaps.R`.
+
+- `tryCatch(expr, warning = function(w) ...)` works. The first warning a
+  function raises stops `expr` and calls the handler with a
+  simpleWarning condition, as R does. Error handlers and `try()` let
+  the warning pass, and `suppressWarnings` inside the tryCatch muffles
+  it. Underneath is a new `ErrKind::Warning`, raised only while a
+  warning handler is active.
+- `as.numeric`/`as.integer` warn "NAs introduced by coercion", as R does
+  (the text "NA" too), and read hex (`"0x1A"`). Before, they returned NA
+  without a word.
+- `min`, `max` and `range` of character vectors compare in the collation
+  `sort` uses, with `na.rm`. Numbers among the arguments become text,
+  as in R. These calls used to fail with "cannot reduce non-numeric".
+- A formula is a value: `f <- y ~ g` works even when `y` and `g` are
+  data-frame columns, `class(f)` is "formula", and `aggregate(f, df,
+  sum)` or `lm(f, data = df)` read the columns of `df`.
+- An argument whose evaluation fails no longer stops the call. Its error
+  is raised where the function first uses the argument, inside that
+  function's `tryCatch`, and never if the function does not use it, as
+  with R's lazy arguments. Side effects still happen at the call
+  (docs/KNOWN_LIMITATIONS.md).
+- No cost on the hot path: a closure call is 1.76 µs, as before.
+
+Still open, in docs/KNOWN_LIMITATIONS.md: `withCallingHandlers` (not
+available), warnings raised by operators, and R's
+top-level layout of a warning.
+
+### Building block: nlminb — 2026-12-04
+
+- **New: `nlminb()`**, R's PORT minimiser (David Gay's routines, ported line
+  by line): unconstrained, with `gradient=`, with `hessian=`, and with box
+  bounds `lower=`/`upper=` in all three forms. `scale=`, `...` passed on, and
+  `control=list(eval.max, iter.max, trace, abs.tol, rel.tol, x.tol, xf.tol,
+  step.min, step.max, sing.tol, scale.init, diff.g)` with R's partial names,
+  its warning for unknown names, its out-of-range messages and its `trace`
+  lines. Returns `$par` (names kept), `$objective`, `$convergence`,
+  `$iterations`, `$evaluations`, `$message`.
+- Par, objective, iterations and evaluation counts equal R 4.6.2's to the
+  last bit on 20 fits, R's own `?nlminb` examples among them (the
+  25-parameter bounded `flb`), in `tests/differential/cases/nlminb.R`. An
+  objective built on `sum()` can still part from R when its terms span more
+  than ~11 binary orders: R's 80-bit running sum then rounds where R2's
+  double-double does not.
+- R up to 4.5 gives different answers for a bounded fit with a gradient:
+  its compiled code turned one in-place product into zeros, a bug R 4.6
+  fixed (PR#19086). R2 gives R 4.6's answers.
+- **Fixed: `diag(x, nrow, ncol)` ignored `nrow` and `ncol`**:
+  `diag(2, nrow = 5)` was 2×2. It now follows R: one number alone is the
+  size of an identity, otherwise x is recycled down the diagonal of an
+  nrow × ncol matrix (`tests/differential/cases/matrix_meta.R`).
+
+### R 4.6 is the reference; typeof, class, sprintf("%a"), cat — 2026-12-04
+
+- **R2 is now compared with R 4.6.2** (the differential harness and CI's R).
+  It follows two R 4.6 changes: `summary()` labels missing values `NAs`
+  (R 4.5: `NA's`), and `nlminb`'s bounded fits (above).
+- **Fixed: `typeof()` returned the class** (`"numeric"`, `"matrix"`,
+  `"data.frame"`). It is R's storage type now: `"double"` for numbers and
+  numeric matrices, `"integer"` for factors, `"list"` for data frames,
+  `"closure"`, `"symbol"`, `"language"`.
+- **Fixed: `class()` of a matrix is `c("matrix", "array")`**, as R's, so
+  `inherits(m, "array")` is TRUE; a vector with dims is a matrix or array;
+  a builtin's class is `"function"`.
+- **New: `sprintf("%a")` and `"%A"`**, C's hexadecimal floating point, as R
+  on Windows prints it (precision, `#`, width, subnormals normalised).
+- **Fixed: `cat()` and empty arguments.** A zero-length argument still takes
+  a separator, as in R (`cat("a", character(0), "b")` is `a  b`); `NULL`
+  adds nothing.
+- **Fixed: `cat()` printed large whole numbers wrongly**: `cat(1e12)` wrote
+  `1` and `cat(1.000001e12)` wrote `1000001` (trailing zeros of the integer
+  part were trimmed as if they were decimals). One number alone is now
+  written by R's own rule (7 significant digits, scientific when it is
+  narrower): `1e+12`, `1.000001e+12`, `1e+05`, `123456789012`.
+- **Writing into a vector in a loop is linear, not quadratic.**
+  `for (i in 1:n) x[i] <- v` (also `x[[i]]`, in `while` loops, at top level)
+  copied the whole vector on every write: 64,000 writes took 2.7 s, 1e6 did
+  not finish. A plain vector local to the frame is now written in place:
+  64,000 writes 0.06 s, 1e6 under 1 s. Copy-on-write still protects every
+  other holder (a caller's argument, an alias, an enclosing variable).
+- **Linux downloads run on Ubuntu 24.04 again.** The release binaries were
+  built on a glibc 2.43 image (their graphics libraries call `acosf` and
+  `atan2f`, which glibc 2.43 re-versioned), so they refused older systems.
+  The Linux release jobs now build on `ubuntu-24.04` (glibc 2.39).
+- Checked in `tests/differential/cases/types_and_format.R`.
+- Left as found: R 4.6 on Windows computes `x^3`, `x^4` one ulp away from
+  R 4.5 (its maths library's `pow()` changed); R2 keeps its own fast `pow`.
+
+### Find, Position, rapply, Vectorize, sweep, array; unlist as R — 2026-12-04
+
+- **New: `Find`, `Position`, `rapply`, `Vectorize`, `sweep`, `array`, `lengths`**
+  (573 builtins). `Vectorize` returns a function that loops over the chosen
+  arguments as `mapply` does (recycled, simplified, named); `sweep` works on
+  matrices; `array` with two dims is a matrix, other ranks a vector carrying
+  `dim`.
+- **Fixed: `unlist()` lost names and types and failed on `NULL`.** It is now
+  R's: the highest leaf type (`unlist(list(1L, TRUE))` stays integer),
+  factors combine into one factor, `NULL`s drop out, `recursive` and
+  `use.names` work, and names follow R's rules exactly (`a.b`, `a1 a2`, a
+  lone `b`, data-frame columns `a1 a2 b1 b2`). Factor results carry no
+  names yet (R2 factors have no names attribute).
+- **Fixed: `lapply()` dropped names**, and `vapply()` too when it
+  simplified; both name their results as R does (a character input names
+  itself under `sapply`/`vapply`).
+- **Fixed: `x[] <- v`** errored; it fills every element, as in R.
+- **Fixed: `lmer()` printed itself when assigned.** The fit prints only when
+  shown, like every other model.
+- **Fixed: `format()` of a matrix** returned `"<matrix>"`; it formats every
+  cell in one format and keeps the dims.
+- **Fixed: `seq()` ignored a positional `by`.** `seq(1, 100, 10)` returned
+  `1:100`, so `x[seq(1, n, 100)] <- NA` set every element to NA. `seq` is
+  now R's `seq.default`: `seq(5)` is `1:5` (it counted down from 5),
+  `to =`, `along.with =`, `length =` (partial names), R's errors, the
+  integer/double result type, and elements `from + i*by` (it summed `by`
+  repeatedly, drifting).
+- **Fixed: `is.list()` of a data frame** is TRUE, as in R; `seq_along()`
+  counts what `length()` counts.
+- **Fixed: `sum()` of integers or logicals is an integer**, as in R (it was
+  a double); past the integer range it is the exact double, as R 4.6 gives.
+- **New: `.Machine`** (`double.eps`, `double.xmin`, `double.xmax`,
+  `integer.max`, `double.digits` and the other common fields).
+- **Faster: reading a vector's length no longer copies it.** `length()`,
+  recycling and the attribute rules of every operator went through the
+  slice `len`, which rebuilt the whole vector as boxed `Option`s (160 MB
+  for 1e7 doubles) to count it. `x + y` at 1e7: 67 → 20 ms (R: ~25);
+  `x^2.5` at 1e6: 19.5 → 4.3 ms.
+- **Faster: NA-free arithmetic runs on the parallel dense kernel**
+  (`r2_kernel::binary_dense`, Oracle-dispatched like the maths functions).
+- **Faster: `match()` and `%in%` on numbers** read the columns in place,
+  with a direct index for whole-number tables of compact range: 1e6
+  lookups 80 → 6.5 ms (`match`, R: 5) and 39 → 6.5 ms (`%in%`, R: 13).
+  Checked in `tests/differential/cases/seq_match.R` (with `seq`, `sum`,
+  `.Machine`).
+- Known gaps found on the way, not fixed here: a `by()` result is a
+  printable record, not R's classed array (`r[[i]]` works, `unlist(r)` and
+  `as.numeric(r)` do not); an `aov` fit is a one-way summary record (no
+  `coef`, not R's `lm` object), and `summary(aov)` a record with `f.statistic`
+  and friends, not R's list of ANOVA tables (`[[1]][["F value"]]`).
+- Checked in `tests/differential/cases/functional.R`.
+
+---
+
 ## v0.4.2 (December 2026)
 
 Everything since v0.4.1: building blocks ported from R (least-squares QR,

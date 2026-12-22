@@ -30,6 +30,28 @@ fn argf(a: &[EvalArg], name: &str) -> Option<f64> {
 fn argi(a: &[EvalArg], name: &str) -> Option<i32> {
     argf(a, name).map(|x| x as i32)
 }
+/// Plot coordinates with every element in its place: a missing one is NaN,
+/// and whatever stands on it is not drawn. Dropping it instead would pair
+/// each later x with another y.
+pub(crate) fn positions(v: &RVal) -> Result<Vec<f64>, R2Err> {
+    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+}
+
+/// The path through `pts`, broken where a point is missing, as R draws it.
+pub(crate) fn path_data(pts: &[(f64, f64)]) -> String {
+    let mut path = String::new();
+    let mut pen_down = false;
+    for &(px, py) in pts {
+        let here = px.is_finite() && py.is_finite();
+        if here {
+            let step = if pen_down { " L" } else if path.is_empty() { "M" } else { " M" };
+            path.push_str(&format!("{step}{px:.1},{py:.1}"));
+        }
+        pen_down = here;
+    }
+    path
+}
+
 /// Default colour for an overlay: explicit `col=` else the device `par(col)`.
 fn overlay_col(a: &[EvalArg]) -> String {
     gn(a, "col").map(|v| val_to_str(&v))
@@ -41,8 +63,8 @@ fn overlay_col(a: &[EvalArg]) -> String {
 pub fn bi_lines(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // lines(density(x)): a list's x and y
     if let Some(args) = crate::plots::xy_args(a) { return bi_lines(&args); }
-    let x: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let y: Vec<f64> = gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let x = positions(&gv(a, 0))?;
+    let y = positions(&gv(a, 1))?;
     let col = overlay_col(a);
     let lwd = argf(a, "lwd").unwrap_or(1.0);
     let dash = if argi(a, "lty") == Some(2) { r#" stroke-dasharray="5,5""# } else { "" };
@@ -67,8 +89,8 @@ pub fn bi_lines(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `points(x, y, col=, pch=, cex=)` — markers in the base plot's data
 /// coordinates. `col` recycles over the points; `pch` selects the symbol.
 pub fn bi_points(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let y: Vec<f64> = gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let x = positions(&gv(a, 0))?;
+    let y = positions(&gv(a, 1))?;
     let dev_col = with_device(|d| d.params.col.clone());
     let cols = color_vec(gn(a, "col"), &dev_col);
     let pch = argi(a, "pch").unwrap_or_else(|| with_device(|d| d.params.pch));
@@ -137,8 +159,8 @@ pub fn bi_abline(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `text(x, y, labels, col=, cex=, pos=)` — data-coordinate text. `pos`
 /// 1/2/3/4 nudges below/left/above/right of the point (else centred).
 pub fn bi_text(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let y: Vec<f64> = gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let x = positions(&gv(a, 0))?;
+    let y = positions(&gv(a, 1))?;
     let labels: Vec<String> = match gn(a, "labels").unwrap_or_else(|| gv(a, 2)) {
         RVal::Character(v, _) => v.iter().map(|s| s.as_ref().map(|x| x.to_string()).unwrap_or_default()).collect(),
         other => other.as_reals().map(|r| r.into_iter().map(|o| o.map(|n| fmt_num(n)).unwrap_or_default()).collect()).unwrap_or_default(),
@@ -225,10 +247,10 @@ pub fn bi_title(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `rect(xleft, ybottom, xright, ytop, col=, border=)` — data-coordinate
 /// rectangle(s); coordinate vectors recycle.
 pub fn bi_rect(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let xl: Vec<f64> = gv(a, 0).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let yb: Vec<f64> = gv(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let xr: Vec<f64> = gv(a, 2).as_reals()?.into_iter().filter_map(|x| x).collect();
-    let yt: Vec<f64> = gv(a, 3).as_reals()?.into_iter().filter_map(|x| x).collect();
+    let xl = positions(&gv(a, 0))?;
+    let yb = positions(&gv(a, 1))?;
+    let xr = positions(&gv(a, 2))?;
+    let yt = positions(&gv(a, 3))?;
     if xl.is_empty() || yb.is_empty() || xr.is_empty() || yt.is_empty() {
         return Err(R2Err { msg: "rect(): need xleft, ybottom, xright, ytop".into(),
                            kind: r2_types::ErrKind::Runtime });
@@ -369,5 +391,17 @@ mod tests {
         let r = bi_lines(&a);
         assert!(r.is_err(), "lines() must error when no plot is open");
         dev_off();
+    }
+}
+
+#[cfg(test)]
+mod missing_points {
+    use super::path_data;
+
+    #[test]
+    fn a_missing_point_breaks_the_line() {
+        let nan = f64::NAN;
+        assert_eq!(path_data(&[(0.0, 1.0), (2.0, 3.0), (nan, 4.0), (5.0, 6.0)]), "M0.0,1.0 L2.0,3.0 M5.0,6.0");
+        assert_eq!(path_data(&[(nan, 1.0), (2.0, 3.0)]), "M2.0,3.0");
     }
 }

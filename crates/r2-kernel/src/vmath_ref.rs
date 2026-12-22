@@ -67,7 +67,10 @@ pub(super) fn pio2() -> Dd { PIO2_PARTS.iter().fold(d(0.0), |a, &p| add(a, d(p))
 pub(super) fn pi() -> Dd { scale(pio2(), 1) }
 
 /// exp of a double-double: x = k ln2 + r, r / 1024 through Taylor, squared 10 times.
-pub(super) fn exp_dd(x: Dd) -> Dd {
+pub(super) fn exp_dd(x: Dd) -> Dd { exp_dd_shift(x, 0) }
+
+/// exp(x) 2^extra: lets a subnormal result be measured without rounding it.
+pub(super) fn exp_dd_shift(x: Dd, extra: i32) -> Dd {
     let k = (x.hi / LN2.hi).round();
     let r = sub(x, add(two_prod(LN2.hi, k), d(LN2.lo * k)));
     let r = scale(r, -10);
@@ -77,7 +80,8 @@ pub(super) fn exp_dd(x: Dd) -> Dd {
         sum = add(sum, term);
     }
     for _ in 0..10 { sum = mul(sum, sum); }
-    scale(sum, k as i32)
+    let e = k as i32 + extra; // in two halves: 2^e alone may not be a double
+    scale(scale(sum, e / 2), e - e / 2)
 }
 
 /// ln by Newton on exp: y <- y + (x exp(-y) - 1), twice from libm's value.
@@ -96,6 +100,12 @@ pub(super) fn log1p_series(u: Dd) -> Dd {
 }
 
 pub(super) fn ln_dd(x: f64) -> Dd {
+    // Near the ends of the range the Newton step's exp(-y) is subnormal and
+    // loses its digits (the reference came out ln 2 off at f64::MAX):
+    // ln x = ln(x / 2^512) + 512 ln 2, both scalings exact.
+    let s = 2f64.powi(512);
+    if x > s { return add(ln_dd(x / s), mul(d(512.0), ln_dd(2.0))); }
+    if x < 1.0 / s { return sub(ln_dd(x * s), mul(d(512.0), ln_dd(2.0))); }
     if (x - 1.0).abs() < 0.01 { return log1p_series(d(x - 1.0)); } // x - 1 exact here
     // Near f64::MAX, exp(-y) needs 2^-1024, which `powi` gives as 0: take
     // out 2^64 (exact) and add 64 ln 2 back.

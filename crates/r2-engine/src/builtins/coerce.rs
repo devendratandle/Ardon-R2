@@ -2,9 +2,9 @@
 //! (gamma/choose/beta/…), and attribute/format. Split from core.rs; shares
 //! core's helpers via `use super::core::*`.
 #![allow(clippy::all)]
+use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
-use rayon::prelude::*;
 use r2_stats::htest::{fmt_pval, signif_stars, ln_gamma};
 use r2_types::*;
 use super::core::*;
@@ -134,30 +134,43 @@ pub(crate) fn bi_rownames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 /// `diag(x)` — matrix → its diagonal vector; vector → a diagonal matrix;
 /// a single integer k → the k×k identity matrix (R's overloaded `diag`).
+/// `diag(x = 1, nrow, ncol)`, as R: a matrix gives its diagonal; one number
+/// alone is the size of an identity; otherwise x recycled down the diagonal
+/// of an nrow x ncol matrix (nrow defaults to length(x), ncol to nrow).
 pub(crate) fn bi_diag(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Matrix(m) => {
-            let n = m.nrow.min(m.ncol);
-            let d: Vec<Real> = (0..n).map(|i| Some(m.get(i, i))).collect();
-            Ok(RVal::Numeric(d.into(), Attrs::default()))
-        }
-        v => {
-            let r = v.as_reals()?;
-            if r.len() == 1 {
-                // diag(k) → k×k identity.
-                let k = r[0].unwrap_or(0.0) as usize;
-                let mut data = vec![0.0; k * k];
-                for i in 0..k { data[i * k + i] = 1.0; }
-                Ok(RVal::Matrix(Matrix::new(data, k, k)))
-            } else {
-                // diag(v) → diagonal matrix with v on the diagonal.
-                let n = r.len();
-                let mut data = vec![0.0; n * n];
-                for i in 0..n { data[i * n + i] = r[i].unwrap_or(0.0); }
-                Ok(RVal::Matrix(Matrix::new(data, n, n)))
-            }
-        }
+    let m = super::args::match_args("diag", a, &["x", "nrow", "ncol", "names"])?;
+    if let Some(RVal::Matrix(mx)) = m.get("x") {
+        let n = mx.nrow.min(mx.ncol);
+        let d: Vec<Real> = (0..n).map(|i| Some(mx.get(i, i))).collect();
+        return Ok(RVal::Numeric(d.into(), Attrs::default()));
     }
+    let size = |k: &str| -> Result<Option<usize>, R2Err> {
+        match m.get(k) {
+            None => Ok(None),
+            Some(v) => match v.scalar_f64()? {
+                Some(x) if x >= 0.0 => Ok(Some(x as usize)),
+                _ => Err(R2Err { msg: format!("invalid '{k}' value (< 0)"), kind: ErrKind::Runtime }),
+            },
+        }
+    };
+    let (nrow, ncol) = (size("nrow")?, size("ncol")?);
+    let x: Vec<f64> = match m.get("x") {
+        Some(v) => v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect(),
+        None => vec![1.0],
+    };
+    let (n, x) = match nrow {
+        Some(n) => (n, x),
+        // diag(k): the k x k identity
+        None if m.get("x").is_some() && x.len() == 1 && ncol.is_none() => (x[0].max(0.0) as usize, vec![1.0]),
+        None if m.get("x").is_none() => (1, x),
+        None => (x.len(), x),
+    };
+    let p = ncol.unwrap_or(n);
+    let mut data = vec![0.0; n * p];
+    if !x.is_empty() {
+        for i in 0..n.min(p) { data[i * n + i] = x[i % x.len()]; }
+    }
+    Ok(RVal::Matrix(Matrix::new(data, n, p)))
 }
 
 /// `isTRUE(x)` / `isFALSE(x)` — TRUE only for a length-1, non-NA logical of
@@ -211,7 +224,7 @@ pub(crate) fn bi_all_equal(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     }
     Ok(if rval_identical(&x, &y) { rbool(true) } else { rstr("objects differ") })
 }
-pub(crate) fn bi_is_list(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { if let RVal::TypeInstance(i) = &gv(a,0) { return Ok(rbool(super::attrs::is_result_object(e, i))); } Ok(rbool(matches!(gv(a,0), RVal::List(_, _)))) }
+pub(crate) fn bi_is_list(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { if let RVal::TypeInstance(i) = &gv(a,0) { return Ok(rbool(super::attrs::is_result_object(e, i))); } Ok(rbool(matches!(gv(a,0), RVal::List(_, _) | RVal::DataFrame(_)))) }
 pub(crate) fn bi_is_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     Ok(rbool(matches!(gv(a,0), RVal::Numeric(..) | RVal::Integer(..) | RVal::Character(..) | RVal::Logical(..))))
 }
@@ -220,28 +233,22 @@ pub(crate) fn bi_is_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
 
 /// Γ(x) via lgamma, with Euler reflection for x ≤ 0.
 pub(crate) fn gamma_fn(x: f64) -> f64 {
-    if x > 0.0 { ln_gamma(x).exp() }
+    if x > 0.0 { smath::exp(ln_gamma(x)) }
     else {
-        let s = (std::f64::consts::PI * x).sin();
-        if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * ln_gamma(1.0 - x).exp()) }
+        let s = smath::sin(std::f64::consts::PI * x);
+        if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * smath::exp(ln_gamma(1.0 - x))) }
     }
 }
 pub(crate) fn choose_fn(n: f64, k: f64) -> f64 {
     let k = k.round();
     if k < 0.0 { return 0.0; }
     if n >= 0.0 && (n - n.round()).abs() < 1e-9 && k <= n {
-        (ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)).exp().round()
+        smath::exp(ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)).round()
     } else {
         let mut r = 1.0;
         for i in 0..(k as i64) { r *= (n - i as f64) / ((i + 1) as f64); }
         r
     }
-}
-pub(crate) fn median_sorted(mut v: Vec<f64>) -> f64 {
-    if v.is_empty() { return f64::NAN; }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = v.len();
-    if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
 }
 pub(crate) fn map1(e: &mut Engine, a: &[EvalArg], f: impl Fn(f64) -> f64) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
@@ -256,7 +263,7 @@ pub(crate) fn bi_beta(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     let m = aa.len().max(bb.len());
     if aa.is_empty() || bb.is_empty() { return Ok(RVal::Numeric(vec![].into(), Attrs::default())); }
     let out: Vec<Option<f64>> = (0..m).map(|i| match (aa[i % aa.len()], bb[i % bb.len()]) {
-        (Some(x), Some(y)) => Some((ln_gamma(x) + ln_gamma(y) - ln_gamma(x + y)).exp()),
+        (Some(x), Some(y)) => Some(smath::exp(ln_gamma(x) + ln_gamma(y) - ln_gamma(x + y))),
         _ => None,
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
@@ -268,48 +275,6 @@ pub(crate) fn bi_choose(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     let out: Vec<Option<f64>> = (0..m).map(|i| match (ns[i % ns.len()], ks[i % ks.len()]) {
         (Some(n), Some(k)) => Some(choose_fn(n, k)),
         _ => None,
-    }).collect();
-    Ok(RVal::Numeric(out.into(), Attrs::default()))
-}
-pub(crate) fn bi_combn(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let xr: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let x: Vec<f64> = if xr.len() == 1 { (1..=xr[0] as i64).map(|i| i as f64).collect() } else { xr };
-    let m = e.scalar_f64(&gv(a,1))?.unwrap_or(2.0) as usize;
-    let n = x.len();
-    if m == 0 || m > n { return err!(Runtime, "combn(): need 1 <= m <= length(x)"); }
-    let mut cols: Vec<Vec<f64>> = Vec::new();
-    let mut idx: Vec<usize> = (0..m).collect();
-    loop {
-        cols.push(idx.iter().map(|&i| x[i]).collect());
-        let mut i = m as isize - 1;
-        while i >= 0 && idx[i as usize] == n - m + i as usize { i -= 1; }
-        if i < 0 { break; }
-        idx[i as usize] += 1;
-        for j in (i as usize + 1)..m { idx[j] = idx[j - 1] + 1; }
-    }
-    let ncol = cols.len();
-    let mut data = vec![0.0; m * ncol];
-    for (c, col) in cols.iter().enumerate() { for r in 0..m { data[c * m + r] = col[r]; } }
-    Ok(RVal::Matrix(Matrix::new(data, m, ncol)))
-}
-pub(crate) fn bi_mad(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let xs: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    let constant = gn(a,"constant").and_then(|v| e.scalar_f64(&v).ok().flatten()).unwrap_or(1.4826);
-    let med = median_sorted(xs.clone());
-    let dev: Vec<f64> = xs.iter().map(|v| (v - med).abs()).collect();
-    Ok(rnum(median_sorted(dev) * constant))
-}
-pub(crate) fn bi_fivenum(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let mut x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().flatten().collect();
-    if x.is_empty() { return Ok(RVal::Numeric(vec![None; 5].into(), Attrs::default())); }
-    x.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = x.len() as f64;
-    let n4 = ((n + 3.0) / 2.0).floor() / 2.0;
-    let d = [1.0, n4, (n + 1.0) / 2.0, n + 1.0 - n4, n];
-    let out: Vec<Option<f64>> = d.iter().map(|&di| {
-        let lo = (di.floor() as usize).saturating_sub(1).min(x.len() - 1);
-        let hi = (di.ceil() as usize).saturating_sub(1).min(x.len() - 1);
-        Some(0.5 * (x[lo] + x[hi]))
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
@@ -427,6 +392,13 @@ pub(crate) fn bi_format(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     // becomes the string "NA".
     let strs: Vec<String> = match &v {
         RVal::Numeric(nv, _) => r2_types::format_reals(nv, digits, nsmall),
+        // a matrix formats all its cells in one format and keeps its dim
+        RVal::Matrix(mx) => {
+            let cells: Vec<Real> = mx.data.iter().map(|&x| Some(x)).collect();
+            let strs = r2_types::format_reals(&cells, digits, nsmall);
+            return Ok(RVal::Character(strs.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(),
+                Attrs { dim: Some(vec![mx.nrow, mx.ncol]), ..Default::default() }));
+        }
         other => {
             let raw: Vec<String> = str_vec(other).into_iter().map(|s| s.map_or("NA".into(), |s| s.to_string())).collect();
             let w = raw.iter().map(|s| s.chars().count()).max().unwrap_or(0);
@@ -455,10 +427,32 @@ pub(crate) fn bi_is_num(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 pub(crate) fn bi_is_chr(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(rbool(matches!(gv(a,0), RVal::Character(..)))) }
 pub(crate) fn bi_is_lgl(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(rbool(matches!(gv(a,0), RVal::Logical(..)))) }
+/// R's text-to-number for as.numeric/as.integer: decimal, exponent, Inf,
+/// NaN, hex (`0x1A`). Anything else, the text "NA" too, is NA and counted, for R's
+/// "NAs introduced by coercion" warning.
+fn parse_r_numbers(v: &Strs, bad: &mut usize) -> Vec<Real> {
+    v.iter().map(|x| {
+        let s = x.as_ref()?.trim();
+        let (neg, body) = match s.strip_prefix('-') { Some(b) => (true, b), None => (false, s.strip_prefix('+').unwrap_or(s)) };
+        let hex = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X"))
+            .and_then(|h| u64::from_str_radix(h, 16).ok()).map(|n| n as f64);
+        match hex.or_else(|| s.parse::<f64>().ok()) {
+            Some(n) => Some(if neg && hex.is_some() { -n } else { n }),
+            None => { *bad += 1; None }
+        }
+    }).collect()
+}
+
+fn coercion_warning(e: &mut Engine, bad: usize) {
+    if bad > 0 { e.warnings.push("Warning: NAs introduced by coercion".into()); }
+}
+
 pub(crate) fn bi_as_num(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // as.numeric("153") parses the string (NA if not a number), like R.
     if let RVal::Character(v, _) = &gv(a,0) {
-        let nums: Vec<Real> = v.iter().map(|x| x.as_ref().and_then(|s| s.trim().parse::<f64>().ok())).collect();
+        let mut bad = 0;
+        let nums = parse_r_numbers(v, &mut bad);
+        coercion_warning(e, bad);
         return Ok(RVal::Numeric(nums.into(), Attrs::default()));
     }
     // Columnar fast path: as.numeric(1:n)-style dense integer input
@@ -501,7 +495,9 @@ pub(crate) fn bi_as_chr(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 pub(crate) fn bi_as_int(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let RVal::Character(cv, _) = &gv(a,0) {
-        let ints: Vec<Integer> = cv.iter().map(|x| x.as_ref().and_then(|s| s.trim().parse::<f64>().ok()).map(|n| n as i32)).collect();
+        let mut bad = 0;
+        let ints: Vec<Integer> = parse_r_numbers(cv, &mut bad).into_iter().map(|x| x.map(|n| n as i32)).collect();
+        coercion_warning(e, bad);
         return Ok(RVal::Integer(ints.into(), Attrs::default()));
     }
     let v = e.as_reals(&gv(a,0))?; Ok(RVal::Integer(v.into_iter().map(|x| x.map(|n| n as i32)).collect(), Attrs::default()))
@@ -681,20 +677,21 @@ pub(crate) fn bi_subset(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     if mask.len() != df.nrow() {
         return err!(Runtime, "subset: mask length ({}) != nrow ({})", mask.len(), df.nrow());
     }
-    fn pick<T: Clone>(v: &[T], m: &[bool]) -> Vec<T> {
-        v.iter().zip(m).filter_map(|(x, k)| if *k { Some(x.clone()) } else { None }).collect()
-    }
-    let cols: Vec<(Arc<str>, RVal)> = df.columns.iter().map(|(name, col)| {
-        let filtered = match col {
-            RVal::Numeric(v, _)   => RVal::Numeric(pick(v, &mask).into(), Attrs::default()),
-            RVal::Integer(v, _)   => RVal::Integer(pick(v, &mask).into(), Attrs::default()).into(),
-            RVal::Character(v, _) => RVal::Character(pick(v, &mask).into(), Attrs::default()).into(),
-            RVal::Logical(v, _)   => RVal::Logical(pick(v, &mask).into(), Attrs::default()).into(),
-            _ => col.clone().into(),
-        };
-        (name.clone(), filtered)
-    }).collect();
-    Ok(RVal::DataFrame(DataFrame { columns: cols, row_names: None }))
+    // Every column by the same rows (factors keep all their levels, as
+    // R's subset does), and the rows keep their names or numbers.
+    let keep: Vec<usize> = mask.iter().enumerate().filter(|(_, k)| **k).map(|(i, _)| i).collect();
+    // `take` keeps only names; a column keeps its class (Date, POSIXct, ...) too.
+    let keep_attrs = |c: &RVal| match (c, r2_types::take(c, &keep)) {
+        (RVal::Numeric(_, at), RVal::Numeric(x, t)) => RVal::Numeric(x, Attrs { names: t.names, ..at.clone() }),
+        (RVal::Integer(_, at), RVal::Integer(x, t)) => RVal::Integer(x, Attrs { names: t.names, ..at.clone() }),
+        (_, t) => t,
+    };
+    let columns = df.columns.iter().map(|(n, c)| (n.clone(), keep_attrs(c))).collect();
+    let row_names = Some(keep.iter().map(|&i| match &df.row_names {
+        Some(r) => r[i].clone(),
+        None => Arc::from((i + 1).to_string()),
+    }).collect());
+    Ok(RVal::DataFrame(DataFrame { columns, row_names }))
 }
 
 /// `transform(df, name = expr)` — append/overwrite named columns.
@@ -858,105 +855,6 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
         return Ok(RVal::Null);
     }
     match &v {
-        RVal::DataFrame(df) => {
-            // [DEAD: handled by r2-data::summary::try_summary above. Kept
-            // for #[allow(unreachable_code)] body-balance.]
-            let mut headers: Vec<String> = Vec::new();
-            // Pre-extracted per-column work item.
-            enum ColData {
-                Numeric(Vec<f64>),                      // pre-filtered, NA-stripped
-                Char(Vec<Option<Arc<str>>>),            // raw values for counting
-                AllNA,
-                Other(&'static str),                    // type name to display
-            }
-            let mut prepped: Vec<ColData> = Vec::with_capacity(df.columns.len());
-            for (name, col) in &df.columns {
-                headers.push(format!("{:^18}", name));
-                let item = match col {
-                    RVal::Numeric(_, _) | RVal::Integer(_, _) => {
-                        let n: Vec<f64> = e.as_reals(col).unwrap_or_default().into_iter().filter_map(|x| x).collect();
-                        if n.is_empty() { ColData::AllNA } else { ColData::Numeric(n) }
-                    }
-                    RVal::Character(vals, _) => ColData::Char(vals.to_vec()),
-                    other => ColData::Other(other.type_name()),
-                };
-                prepped.push(item);
-            }
-
-            // Stage 2: parallel per-column compute (no engine borrow needed).
-            let go_par = r2_oracle::should_parallelize(
-                r2_oracle::Op::PerElementMap,
-                r2_oracle::Shape::n(prepped.len() * 100), // weight columns; threshold avoids parallelizing tiny frames
-            );
-            let compute_one = |item: &ColData| -> Vec<String> {
-                let fs = |v: f64| -> String {
-                    if (v - v.round()).abs() < 1e-10 { format!("{}", v as i64) }
-                    else { let s = format!("{:.4}", v); s.trim_end_matches('0').trim_end_matches('.').to_string() }
-                };
-                match item {
-                    ColData::Numeric(data) => {
-                        let mut n = data.clone();
-                        n.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                        let len = n.len();
-                        let mean = n.iter().sum::<f64>() / len as f64;
-                        let median = if len % 2 == 0 { (n[len/2-1] + n[len/2]) / 2.0 } else { n[len/2] };
-                        vec![
-                            format!(" Min.   :{:>8}", fs(n[0])),
-                            format!(" 1st Qu.:{:>8}", fs(n[len/4])),
-                            format!(" Median :{:>8}", fs(median)),
-                            format!(" Mean   :{:>8}", fs(mean)),
-                            format!(" 3rd Qu.:{:>8}", fs(n[3*len/4])),
-                            format!(" Max.   :{:>8}", fs(n[len-1])),
-                        ]
-                    }
-                    ColData::Char(vals) => {
-                        let mut counts: Vec<(String, usize)> = Vec::new();
-                        for x in vals {
-                            if let Some(s) = x {
-                                if let Some(entry) = counts.iter_mut().find(|(k, _)| k == s.as_ref()) { entry.1 += 1; }
-                                else { counts.push((s.to_string(), 1)); }
-                            }
-                        }
-                        counts.sort_by(|a, b| b.1.cmp(&a.1));
-                        let mut lines: Vec<String> = counts.iter().take(6).map(|(k, v)| format!(" {}:{}", k, v)).collect();
-                        while lines.len() < 6 { lines.push(String::new()); }
-                        lines
-                    }
-                    ColData::AllNA => vec!["all NA".into(); 6],
-                    ColData::Other(t) => vec![format!(" {}", t); 6],
-                }
-            };
-            let col_summaries: Vec<Vec<String>> = if go_par {
-                prepped.par_iter().map(|item| compute_one(item)).collect()
-            } else {
-                prepped.iter().map(|item| compute_one(item)).collect()
-            };
-
-            // Print columns side by side
-            for h in &headers { sout!("{}", h); }
-            soutln!();
-            for row in 0..6 {
-                for (ci, _) in headers.iter().enumerate() {
-                    let s = col_summaries.get(ci).and_then(|c| c.get(row)).map(|s| s.as_str()).unwrap_or("");
-                    sout!("{:<18}", s);
-                }
-                soutln!();
-            }
-            Ok(RVal::Null)
-        }
-        RVal::Numeric(v,_) => {
-            let mut n: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-            if n.is_empty() { soutln!("No data"); return Ok(RVal::Null); }
-            n.sort_by(|a,b| a.partial_cmp(b).unwrap());
-            let len = n.len();
-            let mean = n.iter().sum::<f64>() / len as f64;
-            let median = if len % 2 == 0 { (n[len/2-1] + n[len/2]) / 2.0 } else { n[len/2] };
-            soutln!("   Min. 1st Qu.  Median    Mean 3rd Qu.    Max.");
-            soutln!("{:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
-                fmt_num(n[0]), fmt_num(n[len/4]), fmt_num(median),
-                fmt_num(mean), fmt_num(n[3*len/4]), fmt_num(n[len-1]));
-            Ok(RVal::Null)
-        }
         RVal::TypeInstance(inst) => {
             // Phase R.S.3 — `summary(lmer)` dispatches to the verbose
             // R-style formatter (scaled residuals + variance/Std.Dev. columns
@@ -979,7 +877,7 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                         let r: Vec<f64> = e.as_reals(res).unwrap_or_default().into_iter().filter_map(|x| x).collect();
                         if !r.is_empty() {
                             let mut sorted = r.clone();
-                            sorted.sort_by(|a,b| a.partial_cmp(b).unwrap());
+                            sorted.sort_by(f64::total_cmp);
                             let n = sorted.len();
                             soutln!("\nResiduals:");
                             soutln!("      Min        1Q    Median        3Q       Max");

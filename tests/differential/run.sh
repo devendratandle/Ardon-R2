@@ -18,7 +18,7 @@ set -u
 cd "$(dirname "$0")"
 
 R2_BIN="${R2_BIN:-../../target/release/r2.exe}"
-RSCRIPT="${RSCRIPT:-C:/R/R-4.5.3/bin/x64/Rscript.exe}"
+RSCRIPT="${RSCRIPT:-C:/R/R-4.6.2/bin/x64/Rscript.exe}"
 FILTER="${1:-}"
 
 [ -x "$R2_BIN" ] || { echo "r2 binary not found: $R2_BIN (set R2_BIN)"; exit 1; }

@@ -96,7 +96,7 @@ fn exact_p(stat: f64, centre: f64, alternative: &str, lower: &dyn Fn(f64) -> f64
 /// The normal approximation: `z` the centred statistic, `sigma` its sd.
 fn normal_p(z: f64, sigma: f64, alternative: &str, correct: bool) -> f64 {
     let correction = if !correct { 0.0 } else {
-        match alternative { "less" => -0.5, "greater" => 0.5, _ => z.signum() * 0.5 }
+        match alternative { "less" => -0.5, "greater" => 0.5, _ if z == 0.0 => 0.0, _ => z.signum() * 0.5 }
     };
     let z = (z - correction) / sigma;
     match alternative {
@@ -121,10 +121,10 @@ fn result(stat_name: &str, stat: f64, p: f64, null_name: &str, mu: f64, alternat
 }
 
 pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let finite = |v: RVal| -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().flatten().filter(|x| x.is_finite()).collect()) };
-    let x = finite(first(a))?;
+    let present = |v: &[r2_types::Real]| -> Vec<f64> { v.iter().filter_map(|x| x.filter(|x| !x.is_nan())).collect() };
+    let x = first(a).as_reals()?;
     let y = match arg_named(a, "y").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| e.value.clone())) {
-        Some(v) if !matches!(v, RVal::Null) => Some(finite(v)?),
+        Some(v) if !matches!(v, RVal::Null) => Some(v.as_reals()?),
         _ => None,
     };
     let alternative = text(a, "alternative", "two.sided");
@@ -137,6 +137,7 @@ pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     match (y, paired) {
         (Some(y), false) => {
+            let (x, y) = (present(&x), present(&y));
             let (n, m) = (x.len(), y.len());
             if n == 0 { return Err(runtime_err("not enough (non-missing) 'x' observations".into())); }
             if m == 0 { return Err(runtime_err("not enough 'y' observations".into())); }
@@ -160,9 +161,10 @@ pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let d: Vec<f64> = match y {
                 Some(y) => {
                     if y.len() != x.len() { return Err(runtime_err("'x' and 'y' must have the same length".into())); }
-                    x.iter().zip(&y).map(|(a, b)| a - b - mu).collect()
+                    // a pair with either value missing leaves together
+                    x.iter().zip(&y).filter_map(|(a, b)| Some((*a)? - (*b)? - mu)).filter(|d| !d.is_nan()).collect()
                 }
-                None => x.iter().map(|v| v - mu).collect(),
+                None => present(&x).iter().map(|v| v - mu).collect(),
             };
             let zeroes = d.iter().any(|v| *v == 0.0);
             let d: Vec<f64> = d.into_iter().filter(|v| *v != 0.0).collect();

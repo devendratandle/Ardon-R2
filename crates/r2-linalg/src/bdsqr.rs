@@ -9,6 +9,7 @@
 //! The rotations go through the same blocked, batched application as the symmetric
 //! QR iteration (`symeig::Rotations`).
 
+use r2_kernel::smath;
 use crate::symeig::Rotations;
 use crate::LinalgError;
 
@@ -27,7 +28,7 @@ fn lartg(f: f64, g: f64) -> (f64, f64, f64) {
     // inside this range the squares neither overflow nor lose their digits
     const LO: f64 = 1.5e-154;
     const HI: f64 = 4.7e153;
-    let d = if fa > LO && fa < HI && ga > LO && ga < HI { (f * f + g * g).sqrt() } else { f.hypot(g) };
+    let d = if fa > LO && fa < HI && ga > LO && ga < HI { (f * f + g * g).sqrt() } else { smath::hypot(f, g) };
     let r = d.copysign(f);
     (fa / d, g / r, r)
 }
@@ -120,7 +121,7 @@ struct Sides { u: Rotations, v: Rotations }
 fn iterate(d: &mut [f64], e: &mut [f64], mut sides: Option<&mut Sides>) -> Result<(), LinalgError> {
     let n = d.len();
     if n < 2 { return Ok(()); }
-    let tolmul = (EPS.powf(-0.125)).clamp(10.0, 100.0);
+    let tolmul = (smath::pow(EPS, -0.125)).clamp(10.0, 100.0);
     let tol = tolmul * EPS;
 
     // A lower bound on the smallest singular value, and from it the absolute

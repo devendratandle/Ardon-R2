@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Where does a training step go NOW, after sgemm and the fused attention?
 //!
 //! The three GEMM cases account for ~500 ms of a ~1,095 ms step and

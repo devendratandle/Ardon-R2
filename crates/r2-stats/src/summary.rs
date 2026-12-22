@@ -3,25 +3,7 @@
 //! `cov`, `quantile`, `range`, `which.min`, `which.max`, `cumsum`,
 //! `cumprod`, `cummax`, `cummin`, `diff`. Pure builtins.
 
-use r2_types::{Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal, Real};
-
-/// `cor(X)` for a matrix — the p×p Pearson correlation matrix (column-major).
-fn cor_matrix(m: &Matrix) -> RVal {
-    // Column-pair Pearson via the shared centred-moment primitive — the
-    // same numerics as cor(x, y) and cor.test, by construction.
-    let (n, p) = (m.nrow, m.ncol);
-    let mut out = vec![0.0f64; p * p];
-    for i in 0..p {
-        for j in i..p {
-            let ci = &m.data[i * n..i * n + n];
-            let cj = &m.data[j * n..j * n + n];
-            // R sets the diagonal to exactly 1
-            let r = if i == j { 1.0 } else { crate::moments::centred2_dense(ci, cj).cor() };
-            out[j * p + i] = r; out[i * p + j] = r;
-        }
-    }
-    RVal::Matrix(Matrix::new(out, p, p))
-}
+use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 #[inline]
 fn first(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
@@ -35,7 +17,7 @@ fn named(a: &[EvalArg], name: &str) -> Option<RVal> {
 }
 
 /// Ranks with ties averaged — R's `rank(x, ties.method = "average")`.
-fn avg_ranks(x: &[f64]) -> Vec<f64> {
+pub(crate) fn avg_ranks(x: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..x.len()).collect();
     idx.sort_by(|&i, &j| x[i].total_cmp(&x[j]));
     let mut r = vec![0.0; x.len()];
@@ -53,7 +35,7 @@ fn avg_ranks(x: &[f64]) -> Vec<f64> {
 /// Kendall's tau-b, what R's `cor(method = "kendall")` returns:
 /// `(C - D) / sqrt((n0 - n1)(n0 - n2))` with ties in x and y counted
 /// apart. O(n^2), as R's own implementation is.
-fn kendall_tau_b(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn kendall_tau_b(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len();
     let (mut s, mut tx, mut ty) = (0.0f64, 0.0f64, 0.0f64);
     for i in 0..n {
@@ -116,10 +98,7 @@ fn na_by_use(a: &[EvalArg], x: &[Real], y: &[Real]) -> Result<bool, R2Err> {
 }
 
 pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    // cor(X) on a matrix with no second arg → p×p correlation matrix.
-    if let RVal::Matrix(m) = first(a) {
-        if matches!(nth(a, 1), RVal::Null) { return Ok(cor_matrix(&m)); }
-    }
+    if let Some(r) = crate::covmat::pairwise(a, true) { return r; }
     if is_pearson(a) {
         if let Some(c) = dense_pair(a) { let r = c.cor(); return Ok(if r.is_nan() { rna() } else { rnum(r) }); }
     }
@@ -160,6 +139,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 pub fn bi_cov(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(r) = crate::covmat::pairwise(a, false) { return r; }
     if let Some(c) = dense_pair(a) { let v = c.cov(); return Ok(if v.is_nan() { rna() } else { rnum(v) }); }
     let x = first(a).as_reals()?;
     let y = nth(a, 1).as_reals()?;
@@ -282,20 +262,37 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Phase memory.scratch: use the per-thread pool for the sorted
     // workspace. Quantile is a sort-then-index pattern, classic
     // "materialise and discard" use case.
+    // r2_types::na rules: na.rm drops NA and NaN; without it R refuses.
+    let na_mode = r2_types::na::na_rm(a)?;
     let input = first(a).as_reals()?;
     let needed = input.len();
     let mut v = r2_memory::scratch_acquire(needed);
-    for x in input.iter() { if let Some(n) = x { v.push(*n); } }
-    if v.is_empty() {
-        r2_memory::scratch_release(v);
-        return Ok(rna());
+    for x in input.iter() {
+        match x {
+            Some(n) if !n.is_nan() => v.push(*n),
+            _ if na_mode == r2_types::na::Na::Remove => {}
+            _ => {
+                r2_memory::scratch_release(v);
+                return Err(R2Err { msg: "missing values and NaN's not allowed if 'na.rm' is FALSE".into(), kind: ErrKind::Runtime });
+            }
+        }
     }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let probs: Vec<f64> = if a.len() > 1 {
-        nth(a, 1).as_reals()?.into_iter().filter_map(|x| x).collect()
+    v.sort_by(f64::total_cmp);
+    // probs: by name, else the second unnamed argument.
+    let probs_arg = named(a, "probs").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
+    let probs: Vec<f64> = if let Some(p) = probs_arg {
+        p.as_reals()?.into_iter().filter_map(|x| x).collect()
     } else {
         vec![0.0, 0.25, 0.5, 0.75, 1.0]
     };
+    let mut attrs = Attrs::default();
+    if named(a, "names").and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()) != Some(false) {
+        attrs.names = Some(probs.iter().map(|p| std::sync::Arc::from(format!("{}%", r2_types::format_reals(&[Some(100.0 * p)], 7, 0)[0].trim_start()))).collect());
+    }
+    if v.is_empty() {
+        r2_memory::scratch_release(v);
+        return Ok(RVal::Numeric(vec![None; probs.len()].into(), attrs));
+    }
     let n = v.len();
     // `type =` 1..9, R's `quantile.default` line for line (Hyndman & Fan
     // 1996). It used to be ignored: every type returned type 7.
@@ -348,14 +345,14 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
         Some(q)
     }).collect();
     r2_memory::scratch_release(v);
-    Ok(RVal::Numeric(result.into(), Attrs::default()))
+    Ok(RVal::Numeric(result.into(), attrs))
 }
 
 pub fn bi_range(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let v = first(a).as_reals()?;
-    let min = v.iter().filter_map(|x| *x).fold(f64::INFINITY, f64::min);
-    let max = v.iter().filter_map(|x| *x).fold(f64::NEG_INFINITY, f64::max);
-    Ok(RVal::Numeric(vec![Some(min), Some(max)].into(), Attrs::default()))
+    // R's range: c(min, max) under the shared NA rules (r2_types::na).
+    let r = crate::on_clean(a, true, |x| (crate::extreme(x, false), crate::extreme(x, true)), |t| t.0.is_nan())?;
+    let (lo, hi) = match r { Ok((lo, hi)) => (Some(lo), Some(hi)), Err(m) => (m, m) };
+    Ok(RVal::Numeric(vec![lo, hi].into(), Attrs::default()))
 }
 
 // Phase K.8: which.min / which.max now route through r2-kernel's

@@ -509,9 +509,11 @@
 
     #[test]
     fn select_which_with_na() {
-        let d: Vec<Option<f64>> = vec![Some(3.0), None, Some(4.0)];
-        assert_eq!(which_max(&d), None);
-        assert_eq!(which_min(&d), None);
+        // R skips NA and NaN: which.max(c(3, NA, 4, NaN)) is 3.
+        let d: Vec<Option<f64>> = vec![Some(3.0), None, Some(4.0), Some(f64::NAN)];
+        assert_eq!(which_max(&d), Some(2));
+        assert_eq!(which_min(&d), Some(0));
+        assert_eq!(which_max(&[None, Some(f64::NAN)]), None);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! r2-train — training-loop foundation + the VERIFIED-INNOVATION core.
 //!
 //! Two things live here (docs/LLM_TRILLION_ARCHITECTURE.md layers 5–6):

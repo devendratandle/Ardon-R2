@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! One line per operation of a training step, the kernel the step really calls on
 //! the shapes it really calls it with, for `benchmarks/llm/scoreboard.py` to hold
 //! against the same lines from `benchmarks/llm/op_scoreboard.py`:

@@ -3,7 +3,7 @@
 //! s_log1p. Same contract as the parent: a group
 //! with any lane outside the fast range goes to libm.
 
-use super::avx2::{drive, f64_to_i64, u52_to_f64};
+use super::avx2::{drive, f64_to_i64};
 use super::trig::{abs4, acos_r, all_abs_in, atan_pos, c, reduce, PIO2_HI, PIO2_LO};
 use std::arch::x86_64::*;
 
@@ -158,52 +158,15 @@ unsafe fn expm1_4(x: __m256d) -> Option<__m256d> {
     Some(expm1_core(x))
 }
 
-// ── log1p (s_log1p.c) ────────────────────────────────────────────────
-
-#[target_feature(enable = "avx2,fma")]
-unsafe fn log1p4(x: __m256d) -> Option<__m256d> {
-    let ok = _mm256_and_pd(_mm256_cmp_pd(x, c(-1.0), _CMP_GT_OQ), _mm256_cmp_pd(x, c(9.0e15), _CMP_LT_OQ));
-    if _mm256_movemask_pd(ok) != 0xF || !all_abs_in(x, 1e-12, 1e16) { return None; }
-    let small = _mm256_and_pd(
-        _mm256_cmp_pd(x, c(f64::from_bits(0x3FDA_827A_0000_0000)), _CMP_LT_OQ),
-        _mm256_cmp_pd(x, c(-f64::from_bits(0x3FD2_BEC4_0000_0000)), _CMP_GT_OQ));
-    // Large lanes: u = 1 + x, its rounding c/u, u = 2^k m with m in [sqrt(1/2), sqrt 2).
-    let u = _mm256_add_pd(c(1.0), x);
-    let bits = _mm256_castpd_si256(u);
-    let e = u52_to_f64(_mm256_srli_epi64(bits, 52));
-    let k0 = _mm256_sub_pd(e, c(1023.0));
-    let cpos = _mm256_sub_pd(c(1.0), _mm256_sub_pd(u, x));
-    let cneg = _mm256_sub_pd(x, _mm256_sub_pd(u, c(1.0)));
-    let cc = _mm256_div_pd(_mm256_blendv_pd(cneg, cpos, _mm256_cmp_pd(k0, c(0.0), _CMP_GT_OQ)), u);
-    let m = _mm256_castsi256_pd(_mm256_or_si256(
-        _mm256_and_si256(bits, _mm256_set1_epi64x(0x000F_FFFF_FFFF_FFFF)),
-        _mm256_set1_epi64x(0x3FF0_0000_0000_0000)));
-    let up = _mm256_cmp_pd(m, c(std::f64::consts::SQRT_2), _CMP_GT_OQ);
-    let m = _mm256_blendv_pd(m, _mm256_mul_pd(m, c(0.5)), up);
-    let k0 = _mm256_add_pd(k0, _mm256_and_pd(up, c(1.0)));
-    let f = _mm256_blendv_pd(_mm256_sub_pd(m, c(1.0)), x, small);
-    let k = _mm256_blendv_pd(k0, c(0.0), small);
-    let cc = _mm256_blendv_pd(cc, c(0.0), small);
-    let hfsq = _mm256_mul_pd(_mm256_mul_pd(c(0.5), f), f);
-    let s = _mm256_div_pd(f, _mm256_add_pd(c(2.0), f));
-    let z = _mm256_mul_pd(s, s);
-    let r = _mm256_mul_pd(z, _mm256_fmadd_pd(z, _mm256_fmadd_pd(z, _mm256_fmadd_pd(z, _mm256_fmadd_pd(z,
-        _mm256_fmadd_pd(z, _mm256_fmadd_pd(z, c(1.479_819_860_511_658_591e-01), c(1.531_383_769_920_937_332e-01)),
-        c(1.818_357_216_161_805_012e-01)), c(2.222_219_843_214_978_396e-01)),
-        c(2.857_142_874_366_239_149e-01)), c(3.999_999_999_940_941_908e-01)), c(6.666_666_666_666_735_130e-01)));
-    let inner = _mm256_add_pd(_mm256_mul_pd(s, _mm256_add_pd(hfsq, r)), _mm256_fmadd_pd(k, c(LN2_LO), cc));
-    let v = _mm256_sub_pd(_mm256_sub_pd(hfsq, inner), f);
-    Some(_mm256_fmsub_pd(k, c(LN2_HI), v))
-}
-
 macro_rules! slice_fn {
     ($name:ident, $k:ident, $f:expr) => {
         #[target_feature(enable = "avx2,fma")]
         pub(super) unsafe fn $name(x: &[f64], out: &mut [f64]) { drive(x, out, $k, $f) }
     };
 }
-slice_fn!(atan_slice, atan4, f64::atan);
-slice_fn!(asin_slice, asin4, f64::asin);
-slice_fn!(tan_slice, tan4, f64::tan);
-slice_fn!(expm1_slice, expm1_4, f64::exp_m1);
-slice_fn!(log1p_slice, log1p4, f64::ln_1p);
+slice_fn!(atan_slice, atan4, crate::smath::atan);
+slice_fn!(asin_slice, asin4, crate::smath::asin);
+slice_fn!(tan_slice, tan4, crate::smath::tan);
+slice_fn!(expm1_slice, expm1_4, crate::smath::expm1);
+slice_fn!(log1p_slice, log1p4_tab, crate::smath::log1p);
+use crate::smath::log1p4_avx2 as log1p4_tab;

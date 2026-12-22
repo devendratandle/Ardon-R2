@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! `level3::dgemm` at one column-major shape, for `benchmarks/dgemm_cases.py`.
 //!
 //! Prints microseconds per call for `C = A·B` (m x k times k x n, f64,

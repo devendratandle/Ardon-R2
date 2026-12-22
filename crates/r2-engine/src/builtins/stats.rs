@@ -7,14 +7,45 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
-use crate::{gv, gn, err};
+use crate::{gv, err};
 
 use crate::Engine;
 
 // ─── summary stats ──────────────────────────────────────────────────
 pub(crate) fn bi_sum(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "sum") { return r; } }
+    if let Some(r) = sum_integer(a) { return Ok(r); }
     r2_stats::bi_sum(a)
+}
+
+/// R's `sum` of integers and logicals only: exact (64-bit), an integer
+/// result, or (R 4.6) the exact double when it leaves the integer range.
+fn sum_integer(a: &[EvalArg]) -> Option<RVal> {
+    let vals: Vec<&RVal> = a.iter().filter(|x| x.name.is_none()).map(|x| &x.value).collect();
+    let int_like = |v: &RVal| match v {
+        RVal::Integer(_, at) | RVal::Logical(_, at) => at.class.is_none(),
+        _ => false,
+    };
+    if vals.is_empty() || !vals.iter().all(|v| int_like(v)) { return None; }
+    let na_rm = r2_types::na::na_rm(a).ok()? == r2_types::na::Na::Remove;
+    let mut s: i64 = 0;
+    for v in vals {
+        match v {
+            RVal::Integer(x, _) => {
+                let c = x.columnar();
+                if c.is_dense() { s += c.values().iter().map(|&i| i as i64).sum::<i64>(); continue; }
+                for z in x.iter() {
+                    match z { Some(i) => s += *i as i64, None if na_rm => {}, None => return Some(RVal::Integer(vec![None].into(), Attrs::default())) }
+                }
+            }
+            RVal::Logical(x, _) => for z in x.iter() {
+                match z { Some(b) => s += *b as i64, None if na_rm => {}, None => return Some(RVal::Integer(vec![None].into(), Attrs::default())) }
+            },
+            _ => unreachable!(),
+        }
+    }
+    if s.abs() > i32::MAX as i64 { return Some(RVal::Numeric(vec![Some(s as f64)].into(), Attrs::default())); }
+    Some(RVal::Integer(vec![Some(s as i32)].into(), Attrs::default()))
 }
 pub(crate) fn bi_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "mean") { return r; } }
@@ -30,11 +61,13 @@ pub(crate) fn bi_var(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
 }
 pub(crate) fn bi_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "max") { return r; } }
-    r2_stats::bi_max(a)
+    if let Some(r) = char_max(a) { return r; }
+    let r = r2_stats::bi_max(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_min(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "min") { return r; } }
-    r2_stats::bi_min(a)
+    if let Some(r) = char_min(a) { return r; }
+    let r = r2_stats::bi_min(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_prod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "prod") { return r; } }
@@ -246,7 +279,7 @@ fn numeric_columns(e: &mut Engine, v: &RVal) -> Result<(usize, Vec<Vec<Option<f6
 }
 
 fn na_rm_arg(a: &[EvalArg]) -> bool {
-    gn(a, "na.rm").and_then(|v| v.scalar_f64().ok().flatten()).is_some_and(|x| x != 0.0)
+    r2_types::na::na_rm(a).is_ok_and(|m| m == r2_types::na::Na::Remove)
 }
 
 /// R's sum (mean = true: the mean) of one run of values.
@@ -256,6 +289,8 @@ fn r_total(vals: impl Iterator<Item = Option<f64>>, na_rm: bool, mean: bool) -> 
     let mut count = 0usize;
     for v in vals {
         match v {
+            // r2_types::na rules: na.rm drops NaN too; NA wins over NaN.
+            Some(x) if na_rm && x.is_nan() => {}
             Some(x) => { acc.add(x); count += 1; }
             None if na_rm => {}
             None => return None,
@@ -295,10 +330,11 @@ pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
 
 pub(crate) fn bi_confusion_matrix(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // confusion.matrix(predicted, actual) or confusion.matrix(model)
-    let pred: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|x| x).collect();
-    let actual: Vec<f64> = e.as_reals(&gv(a,1))?.into_iter().filter_map(|x| x).collect();
-
+    let (pred, actual) = (e.as_reals(&gv(a,0))?, e.as_reals(&gv(a,1))?);
     if pred.len() != actual.len() { return err!(Runtime, "confusion.matrix: lengths must match"); }
+    // a case with either label missing leaves whole
+    let (pred, actual): (Vec<f64>, Vec<f64>) = pred.into_iter().zip(actual)
+        .filter_map(|(p, a)| Some((p?, a?))).filter(|(p, a)| !p.is_nan() && !a.is_nan()).unzip();
 
     // Find unique classes
     let mut classes: Vec<i64> = Vec::new();
@@ -385,28 +421,47 @@ pub(crate) fn bi_wilcox_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 pub(crate) fn bi_fisher_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::bi_fisher_test(a) }
 
-// ── weighted.mean() ──────────────────────────────────────────────────
+// ── weighted.mean(), IQR(), mad(), fivenum() ─────────────────────────
 
-pub(crate) fn bi_weighted_mean(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|v| v).collect();
-    let w: Vec<f64> = gn(a, "w").or(Some(gv(a, 1)))
-        .and_then(|v| e.as_reals(&v).ok())
-        .unwrap_or(vec![Some(1.0); x.len()])
-        .into_iter().filter_map(|v| v).collect();
-    let n = x.len().min(w.len());
-    let sum_w: f64 = w[..n].iter().sum();
-    let wm: f64 = x[..n].iter().zip(w[..n].iter()).map(|(x, w)| x * w).sum::<f64>() / sum_w;
-    Ok(rnum(wm))
+pub(crate) fn bi_weighted_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_weighted_mean(a) }
+pub(crate) fn bi_iqr(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_iqr(a) }
+pub(crate) fn bi_mad(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_mad(a) }
+pub(crate) fn bi_fivenum(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_fivenum(a) }
+
+
+/// Move warnings the shared NA module queued (r2_types::na::warn) into the
+/// engine's list, right after the builtin that raised them.
+pub(crate) fn flush_na_warnings(e: &mut Engine) {
+    for w in r2_types::na::take_warnings() { e.warnings.push(format!("Warning: {w}")); }
 }
 
-// ── IQR() — interquartile range ──────────────────────────────────────
-
-pub(crate) fn bi_iqr(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let mut x: Vec<f64> = e.as_reals(&gv(a,0))?.into_iter().filter_map(|v| v).collect();
-    x.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = x.len();
-    if n < 2 { return err!(Runtime, "IQR needs at least 2 values"); }
-    let q1 = x[n / 4];
-    let q3 = x[3 * n / 4];
-    Ok(rnum(q3 - q1))
+/// `min`/`max`/`range` when an argument is text: R compares as strings in
+/// the collation `sort` uses, after turning every argument into text.
+/// `None` when no argument is character (the numeric path applies).
+pub(crate) fn char_extremes(a: &[EvalArg], name: &str) -> Option<Result<(Option<Arc<str>>, Option<Arc<str>>), R2Err>> {
+    let data = r2_types::na::data_args(a);
+    if !data.iter().any(|x| matches!(x.value, RVal::Character(..))) { return None; }
+    let na_mode = match r2_types::na::na_rm(a) { Ok(m) => m, Err(e) => return Some(Err(e)) };
+    let mut vals: Vec<Arc<str>> = Vec::new();
+    for x in &data {
+        for s in super::core::str_vec(&x.value) {
+            match s {
+                Some(s) => vals.push(s),
+                None if na_mode == r2_types::na::Na::Remove => {}
+                None => return Some(Ok((None, None))),
+            }
+        }
+    }
+    if vals.is_empty() {
+        let inf = if name == "min" { "Inf" } else { "-Inf" };
+        return Some(Err(R2Err { msg: format!("no non-missing arguments to {name}; returning {inf}"), kind: ErrKind::Runtime }));
+    }
+    let lo = vals.iter().min_by(|x, y| r2_types::str_collate(x, y)).cloned();
+    let hi = vals.iter().max_by(|x, y| r2_types::str_collate(x, y)).cloned();
+    Some(Ok((lo, hi)))
 }
+
+fn chr(v: Vec<Option<Arc<str>>>) -> RVal { RVal::Character(v.into(), Attrs::default()) }
+pub(crate) fn char_min(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "min").map(|r| r.map(|(lo, _)| chr(vec![lo]))) }
+pub(crate) fn char_max(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "max").map(|r| r.map(|(_, hi)| chr(vec![hi]))) }
+pub(crate) fn char_range(a: &[EvalArg]) -> Option<Result<RVal, R2Err>> { char_extremes(a, "min").map(|r| r.map(|(lo, hi)| chr(vec![lo, hi]))) }

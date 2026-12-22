@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests measure against std's maths
 //! r2-autograd — reverse-mode automatic differentiation over the
 //! r2-tensor op set (Layer 4 of the trillion-scale architecture;
 //! docs/LLM_TRILLION_ARCHITECTURE.md).

@@ -6,6 +6,7 @@
 //! unless scientific is narrower (`1e+05`, `1e-04`). `cat`, `paste` and
 //! `as.character` format each element on its own and do not use this.
 
+use r2_kernel::smath;
 use crate::Real;
 
 /// R's `scientific()`: for a finite `x` rounded to `digits` significant
@@ -26,10 +27,10 @@ fn scientific(x: f64, digits: i32) -> (bool, i32, i32, bool) {
         let nsig = ds.iter().rposition(|&b| b != b'0').map_or(1, |j| j as i32 + 1);
         return (neg, kpower, nsig, false);
     }
-    let mut kp = r.log10().floor() as i32 - digits + 1;
+    let mut kp = smath::log10(r).floor() as i32 - digits + 1;
     // r scaled to exactly `digits` digits before the decimal point
-    let mut r_prec = r / 10f64.powi(kp);
-    if r_prec < 10f64.powi(digits - 1) { r_prec *= 10.0; kp -= 1; }
+    let mut r_prec = r / smath::powi(10.0, kp);
+    if r_prec < smath::powi(10.0, digits - 1) { r_prec *= 10.0; kp -= 1; }
     let mut alpha = r_prec.round_ties_even();
     let mut nsig = digits;
     for _ in 0..digits {
@@ -39,8 +40,8 @@ fn scientific(x: f64, digits: i32) -> (bool, i32, i32, bool) {
     if nsig == 0 { nsig = 1; kp += 1; }
     let kpower = kp + digits - 1;
     let rgt = (digits - kpower).clamp(0, 22);
-    let fuzz = 0.5 / 10f64.powi(rgt);
-    let widens = kpower > 0 && kpower <= 22 && r < 10f64.powi(kpower) - fuzz;
+    let fuzz = 0.5 / smath::powi(10.0, rgt);
+    let widens = kpower > 0 && kpower <= 22 && r < smath::powi(10.0, kpower) - fuzz;
     (neg, kpower, nsig, widens)
 }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! How exact is a weight update? R2's f32 Adam/AdamW step against the same
 //! recurrence in f64 with the exact constants (β₁ = 0.9 and β₂ = 0.999 as
 //! real numbers, bias corrections in f64), both fed the SAME f32 gradients,

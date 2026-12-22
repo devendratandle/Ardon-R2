@@ -2,7 +2,7 @@
 //! value is printed or auto-printed — `s <- summary(fit)` is silent and
 //! `summary(fit)$coefficients` shows just the table.
 //!
-//! A numeric vector gives R's six-number `summaryDefault` (plus `NA's`);
+//! A numeric vector gives R's six-number `summaryDefault` (plus `NAs`);
 //! a fitted `lm`/`glm` gives `summary.lm`/`summary.glm` carrying the fit's
 //! fields and R's four-column `coefficients` matrix; a data frame gives a
 //! `table`. The report text is still produced by `coerce::summary_report`
@@ -85,7 +85,8 @@ fn summary_default(v: &[Real]) -> RVal {
     let mean = if x.is_empty() { None } else { Some(x.iter().sum::<f64>() / x.len() as f64) };
     let mut vals = vec![quantile(0.0), quantile(0.25), quantile(0.5), mean, quantile(0.75), quantile(1.0)];
     let mut names = vec!["Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max."];
-    if nas > 0 { vals.push(Some(nas as f64)); names.push("NA's"); }
+    // R >= 4.6 labels missing values "NAs" (R 4.5: "NA's", PR#16348)
+    if nas > 0 { vals.push(Some(nas as f64)); names.push("NAs"); }
     RVal::Numeric(vals.into(), Attrs {
         names: Some(names.into_iter().map(Arc::from).collect()),
         class: Some(Arc::from("summaryDefault")),

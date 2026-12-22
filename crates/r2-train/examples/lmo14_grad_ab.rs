@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! LMO-13 and LMO-14 — `grad_A = g·Bᵀ` and `grad_B = Aᵀ·g`, against
 //! PyTorch and JAX, on the matmul shapes the model actually runs.
 //!

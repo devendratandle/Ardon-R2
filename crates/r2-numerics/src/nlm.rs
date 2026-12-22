@@ -8,6 +8,7 @@
 //! Matrices are n x n column-major with the factor in the lower triangle,
 //! as uncmin.c keeps them; loops and their order follow the C.
 
+use r2_kernel::smath;
 use crate::optim::Problem;
 
 /// `nlm`'s controls, R's defaults from [`Settings::new`].
@@ -102,7 +103,7 @@ fn qraux1(a: &mut [f64], n: usize, i: usize) {
 }
 
 fn qraux2(a: &mut [f64], n: usize, i: usize, aa: f64, bb: f64) {
-    let den = aa.hypot(bb);
+    let den = smath::hypot(aa, bb);
     let (c, s) = (aa / den, bb / den);
     for j in i..n {
         let (y, z) = (a[ix(i, j, n)], a[ix(i + 1, j, n)]);
@@ -123,7 +124,7 @@ fn qrupdt(a: &mut [f64], n: usize, u: &mut [f64], v: &[f64]) {
                 u[i] = u[i + 1];
             } else {
                 qraux2(a, n, i, u[i], -u[i + 1]);
-                u[i] = u[i].hypot(u[i + 1]);
+                u[i] = smath::hypot(u[i], u[i + 1]);
             }
         }
     }
@@ -170,7 +171,7 @@ impl<P: Problem> Fcn<'_, P> {
         let mut g = vec![0.0; n];
         for i in 0..n {
             let xt = x[i];
-            let stepi = rnf.powf(1.0 / 3.0) * xt.abs().max(1.0 / sx[i]);
+            let stepi = smath::pow(rnf, 1.0 / 3.0) * xt.abs().max(1.0 / sx[i]);
             x[i] = xt + stepi;
             let fp = self.f(x)?;
             x[i] = xt - stepi;
@@ -329,7 +330,7 @@ fn fdhess<P: Problem>(fc: &mut Fcn<P>, x: &mut [f64], fval: f64, ndigit: i32, ty
     let mut h = vec![0.0; n * n];
     let mut step = vec![0.0; n];
     let mut f = vec![0.0; n];
-    let eta = 10f64.powf(-(ndigit as f64) / 3.0);
+    let eta = smath::pow(10f64, -(ndigit as f64) / 3.0);
     for i in 0..n {
         step[i] = eta * x[i].max(typx[i]);
         if typx[i] < 0.0 { step[i] = -step[i]; }
@@ -380,8 +381,8 @@ pub fn nlm<P: Problem>(prob: &mut P, p: &[f64], st: &Settings, hessian: bool) ->
     if st.gradtol < 0.0 { return Err(prob.error(error_message(-3).into())); }
     if st.iterlim == 0 { return Err(prob.error(error_message(-4).into())); }
     if st.ndigit == 0 { return Err(prob.error(error_message(-5).into())); }
-    let ndigit = if st.ndigit < 0 { (-epsm.log10()) as i32 } else { st.ndigit };
-    let rnf = 10f64.powi(-ndigit).max(epsm);
+    let ndigit = if st.ndigit < 0 { (-smath::log10(epsm)) as i32 } else { st.ndigit };
+    let rnf = smath::powi(10.0, -ndigit).max(epsm);
     let analtl = 1e-2_f64.max(rnf.sqrt());
 
     let mut fc = Fcn { p: prob, warned: false };

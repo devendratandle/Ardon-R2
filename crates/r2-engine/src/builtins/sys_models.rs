@@ -14,6 +14,7 @@
 #![allow(clippy::all)]
 #![allow(dead_code)]
 
+use r2_kernel::smath;
 use std::sync::Arc;
 
 use r2_stats::dist::qnorm_approx;
@@ -463,8 +464,8 @@ pub(crate) fn bi_predict(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
                             let family = inst.fields.get("family").map(|v| val_to_str(v)).unwrap_or("gaussian".into());
                             for p in preds.iter_mut() {
                                 *p = match family.as_str() {
-                                    "binomial" => 1.0 / (1.0 + (-*p).exp()),
-                                    "poisson" => p.exp(),
+                                    "binomial" => 1.0 / (1.0 + smath::exp(-*p)),
+                                    "poisson" => smath::exp(*p),
                                     _ => *p,
                                 };
                             }
@@ -564,7 +565,7 @@ fn loglik_parts(v: &RVal) -> Result<(f64, f64, f64), R2Err> {
     match inst.type_name.as_ref() {
         "lm" => {
             let rss: f64 = res.iter().map(|r| r * r).sum();
-            Ok((0.5 * (-n * ((2.0 * std::f64::consts::PI).ln() + 1.0 - n.ln() + rss.ln())), rank + 1.0, n))
+            Ok((0.5 * (-n * (smath::ln(2.0 * std::f64::consts::PI) + 1.0 - smath::ln(n) + smath::ln(rss))), rank + 1.0, n))
         }
         "glm" => {
             let aic = num("aic").ok_or(R2Err { msg: "logLik(): the fit carries no aic".into(), kind: ErrKind::Runtime })?;
@@ -594,7 +595,7 @@ pub(crate) fn bi_aic(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 /// `BIC(fit)`: -2 logLik + log(nobs) df.
 pub(crate) fn bi_bic(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let (ll, df, n) = loglik_parts(&gv(a, 0))?;
-    Ok(rnum(-2.0 * ll + n.ln() * df))
+    Ok(rnum(-2.0 * ll + smath::ln(n) * df))
 }
 
 /// `nobs(fit)`: the number of observations used.
@@ -743,7 +744,8 @@ pub(crate) fn bi_which_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result
 
 pub(crate) fn bi_range(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "range") { return r; } }
-    r2_stats::summary::bi_range(a)
+    if let Some(r) = super::stats::char_range(a) { return r; }
+    let r = r2_stats::summary::bi_range(a); super::stats::flush_na_warnings(_e); r
 }
 
 

@@ -17,6 +17,7 @@
 // pkg::func() bypasses resolution — goes direct to package namespace.
 // detach(pkg) removes layer — everything below is naturally restored.
 
+use r2_kernel::smath;
 use r2_types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -58,6 +59,9 @@ use builtins::math_extra::*;
 use builtins::env_access::*;
 use builtins::numerics::*;
 use builtins::optim_r::*;
+use builtins::nlminb_r::*;
+use builtins::functional_r::*;
+use builtins::unlist_r::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
 use builtins::ml_data::*;
@@ -74,6 +78,7 @@ use builtins::graphics::*;
 use builtins::io::*;
 use builtins::ml::*;
 use builtins::stats::*;
+use crate::builtins::vectors::*;
 use builtins::strings::*;
 use builtins::lang::*;
 use builtins::coerce::*;
@@ -94,6 +99,7 @@ mod formula_call;  // lm(y ~ x, data = df) and friends: the formula interface
 mod special_forms; // NSE calls intercepted before argument evaluation
 mod s3;            // UseMethod, NextMethod, and methods for builtins and operators
 mod call;          // call_fn: builtins, closures, type constructors
+mod lazy;          // lazy expression parameters, capture.output
 mod jit_call;      // the compiled fast path of a closure call
 use packages::*;
 pub use registry::{FunctionRegistry, PackageLayer, PackageTier};
@@ -143,6 +149,9 @@ pub struct Engine {
     types: HashMap<Arc<str>, TypeDef>,
     methods: HashMap<(Arc<str>, Arc<str>), Method>,
     pub(crate) warnings: Vec<String>,
+    /// Active `tryCatch(..., warning = )` handlers: while above zero, a
+    /// warning raised by a builtin unwinds as `ErrKind::Warning` (call.rs).
+    pub(crate) warn_catch: usize,
     /// Depth of `suppressMessages(...)` calls being evaluated; `message()`
     /// prints nothing while it is above zero.
     pub(crate) quiet_messages: u32,
@@ -164,14 +173,18 @@ pub struct Engine {
     /// Master switch — disabled via env `R2_JIT=0`. Default on.
     jit_enabled: bool,
     /// Call frames for NSE (Phase L.3): pushed ONLY when calling a closure
-    /// whose body uses substitute/match.call/sys.call (see `nse_cache`).
+    /// whose body uses substitute/match.call/sys.call (see `call_cache`).
     /// `substitute`/`match.call`/`sys.call` read the top frame. Empty for
     /// the overwhelmingly common non-NSE call — zero hot-path cost.
     nse_stack: Vec<NseFrame>,
-    /// Gate cache: `Arc::as_ptr(&closure.body)` → (retained Arc, uses_nse?).
-    /// The Arc is retained to defeat pointer recycling (same fix as
-    /// `jit_cache`). Computed once per unique closure body.
-    nse_cache: HashMap<usize, (Arc<Expr>, bool)>,
+    /// Per closure body, keyed by `Arc::as_ptr(&closure.body)` with the Arc
+    /// retained against pointer reuse: NSE gate, lazy parameters, default
+    /// stand-ins (lazy.rs `call_info`).
+    pub(crate) call_cache: lazy::CallCache,
+    /// The visibility a forced promise left, for capture.output (lazy.rs).
+    pub(crate) forced_visible: Option<bool>,
+    /// Promises being forced, (frame, name): R's recursive-default guard.
+    pub(crate) forcing: Vec<(usize, Arc<str>)>,
     /// Names of functions that could be S3 methods (`print.money`), so a
     /// builtin or an operator looks for one only when one could exist.
     pub(crate) s3_names: std::collections::HashSet<Arc<str>>,
@@ -280,7 +293,7 @@ impl Engine {
             installed: self.installed.clone(),
             types: self.types.clone(),
             methods: self.methods.clone(),
-            warnings: Vec::new(), quiet_messages: 0,
+            warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             // Carry the caller's frame stack (Arc clones — frames are shared
             // live envs guarded by RwLock) so a mapped closure still sees
             // enclosing-function locals. Pure map closures only read.
@@ -288,7 +301,9 @@ impl Engine {
             jit_cache: HashMap::new(),
             jit_enabled: self.jit_enabled,
             nse_stack: Vec::new(),
-            nse_cache: HashMap::new(),
+            call_cache: Default::default(),
+            forced_visible: None,
+            forcing: Vec::new(),
             s3_names: self.s3_names.clone(),
             s3_stack: Vec::new(),
         }
@@ -360,12 +375,14 @@ impl Engine {
                 paths
             },
             installed: HashMap::new(),
-            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), quiet_messages: 0,
+            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             frames: Vec::new(),
             jit_cache: HashMap::new(),
             jit_enabled: std::env::var("R2_JIT").map(|v| v != "0").unwrap_or(true),
             nse_stack: Vec::new(),
-            nse_cache: HashMap::new(),
+            call_cache: Default::default(),
+            forced_visible: None,
+            forcing: Vec::new(),
             s3_names: Default::default(),
             s3_stack: Vec::new(),
         };
@@ -392,6 +409,22 @@ impl Engine {
         base.set(Arc::from("NA_real_"), RVal::Numeric(vec![None].into(), Attrs::default()));
         base.set(Arc::from("NA_integer_"), RVal::Integer(vec![None].into(), Attrs::default()));
         base.set(Arc::from("NA_character_"), RVal::Character(vec![None].into(), Attrs::default()));
+        // R's .Machine: the IEEE double and 32-bit integer limits scripts use
+        let int = |i: i32| RVal::Integer(vec![Some(i)].into(), Attrs::default());
+        base.set(Arc::from(".Machine"), RVal::list(vec![
+            (Some(Arc::from("double.eps")), scalar(f64::EPSILON)),
+            (Some(Arc::from("double.neg.eps")), scalar(f64::EPSILON / 2.0)),
+            (Some(Arc::from("double.xmin")), scalar(f64::MIN_POSITIVE)),
+            (Some(Arc::from("double.xmax")), scalar(f64::MAX)),
+            (Some(Arc::from("double.base")), int(2)),
+            (Some(Arc::from("double.digits")), int(53)),
+            (Some(Arc::from("double.min.exp")), int(-1022)),
+            (Some(Arc::from("double.max.exp")), int(1024)),
+            (Some(Arc::from("integer.max")), int(i32::MAX)),
+            (Some(Arc::from("sizeof.long")), int(if cfg!(windows) { 4 } else { 8 })),
+            (Some(Arc::from("sizeof.longlong")), int(8)),
+            (Some(Arc::from("sizeof.pointer")), int(8)),
+        ]));
         // R's character constants.
         let chars = |v: Vec<String>| RVal::Character(v.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(), Attrs::default());
         base.set(Arc::from("letters"), chars(('a'..='z').map(String::from).collect()));
@@ -613,49 +646,16 @@ pub(crate) fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> 
         }
     };
     match name {
-        "sum" => {
-            let v = coerce_reals(arg)?;
-            let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|n| acc + n));
-            Some(Ok(RVal::Numeric(vec![s].into(), Attrs::default())))
-        }
-        "mean" => {
-            let v = coerce_reals(arg)?;
-            let n = v.len() as f64;
-            let s: Real = v.iter().try_fold(0.0f64, |acc, x| x.map(|val| acc + val));
-            Some(Ok(RVal::Numeric(vec![s.map(|t| t / n)].into(), Attrs::default())))
-        }
-        "sd" => {
-            let v = coerce_reals(arg)?;
-            let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-            let n = nums.len();
-            if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-            let mean = nums.iter().sum::<f64>() / n as f64;
-            let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-            Some(Ok(RVal::Numeric(vec![Some(var.sqrt())].into(), Attrs::default())))
-        }
-        "var" => {
-            let v = coerce_reals(arg)?;
-            let nums: Vec<f64> = v.iter().filter_map(|x| *x).collect();
-            let n = nums.len();
-            if n < 2 { return Some(Ok(RVal::Numeric(vec![None].into(), Attrs::default()))); }
-            let mean = nums.iter().sum::<f64>() / n as f64;
-            let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-            Some(Ok(RVal::Numeric(vec![Some(var)].into(), Attrs::default())))
-        }
-        "min" => {
-            let v = coerce_reals(arg)?;
-            let m = v.iter().filter_map(|x| *x).fold(f64::INFINITY, f64::min);
-            Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default())))
-        }
-        "max" => {
-            let v = coerce_reals(arg)?;
-            let m = v.iter().filter_map(|x| *x).fold(f64::NEG_INFINITY, f64::max);
-            Some(Ok(RVal::Numeric(vec![Some(m)].into(), Attrs::default())))
-        }
-        "prod" => {
-            let v = coerce_reals(arg)?;
-            let p: Real = v.iter().try_fold(1.0f64, |acc, x| x.map(|n| acc * n));
-            Some(Ok(RVal::Numeric(vec![p].into(), Attrs::default())))
+        // The same reductions as the builtins: r2_types::na rules.
+        "sum" | "mean" | "sd" | "var" | "min" | "max" | "prod" => {
+            coerce_reals(arg)?;
+            let a = [EvalArg { name: None, value: arg.clone() }];
+            Some(match name {
+                "sum" => r2_stats::bi_sum(&a), "mean" => r2_stats::bi_mean(&a),
+                "sd" => r2_stats::bi_sd(&a), "var" => r2_stats::bi_var(&a),
+                "min" => r2_stats::bi_min(&a), "max" => r2_stats::bi_max(&a),
+                _ => r2_stats::bi_prod(&a),
+            })
         }
         "length" => {
             let n = match arg {
@@ -674,8 +674,8 @@ pub(crate) fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> 
         "sqrt" | "abs" | "exp" | "log" | "log2" | "log10" => {
             let v = coerce_reals(arg)?;
             let f: fn(f64) -> f64 = match name {
-                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => f64::exp,
-                "log" => f64::ln, "log2" => f64::log2, "log10" => f64::log10,
+                "sqrt" => f64::sqrt, "abs" => f64::abs, "exp" => smath::exp,
+                "log" => smath::ln, "log2" => smath::log2, "log10" => smath::log10,
                 _ => unreachable!(),
             };
             // Preserve matrix/array shape (R Math group) — same helper the
@@ -1201,19 +1201,19 @@ pub(crate) fn bi_par_sapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
     };
     if items.is_empty() { return Ok(RVal::list(items)); }
     // Try to read every result as a dense numeric vector of equal length.
-    let cols: Option<Vec<Vec<f64>>> = items.iter()
-        .map(|(_, v)| v.as_reals().ok().map(|r| r.into_iter().flatten().collect::<Vec<f64>>()))
+    let cols: Option<Vec<Vec<Real>>> = items.iter()
+        .map(|(_, v)| v.as_reals().ok())
         .collect();
     if let Some(cols) = cols {
         let len = cols[0].len();
         if len >= 1 && cols.iter().all(|c| c.len() == len) {
             if len == 1 {
-                let flat: Vec<Real> = cols.iter().map(|c| Some(c[0])).collect();
+                let flat: Vec<Real> = cols.iter().map(|c| c[0]).collect();
                 return Ok(RVal::Numeric(flat.into(), Attrs::default()));
             }
             // column-major matrix: len rows × items cols
             let mut data = Vec::with_capacity(len * cols.len());
-            for c in &cols { data.extend_from_slice(c); }
+            for c in &cols { data.extend(c.iter().map(|x| x.unwrap_or(f64::NAN))); }
             return Ok(RVal::Matrix(r2_types::Matrix::new(data, len, cols.len())));
         }
     }

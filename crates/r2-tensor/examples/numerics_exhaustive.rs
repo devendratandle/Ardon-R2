@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Every f32 bit pattern — all 2^32 of them — through the vector kernels a
 //! training step runs, against their scalar forms and an f64 reference.
 //!

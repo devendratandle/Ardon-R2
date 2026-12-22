@@ -58,9 +58,9 @@ impl Op {
         match self {
             Op::Identity => x,
             Op::Relu => if x > 0.0 { x } else { 0.0 },
-            Op::Sigmoid => 1.0 / (1.0 + (-x).exp()),
-            Op::Tanh => x.tanh(),
-            Op::Exp => x.exp(),
+            Op::Sigmoid => (1.0 / (1.0 + smath::exp(-x as f64))) as f32,
+            Op::Tanh => smath::tanh(x as f64) as f32,
+            Op::Exp => smath::exp(x as f64) as f32,
             Op::Scale(a) => a * x,
         }
     }
@@ -90,6 +90,7 @@ pub mod cpu {
 
 // ── Opt-in gate (set from the engine when options(r2.gpu=TRUE)) ─────────
 
+use r2_kernel::smath;
 use std::sync::atomic::{AtomicBool, Ordering};
 static GPU_ENABLED: AtomicBool = AtomicBool::new(false);
 

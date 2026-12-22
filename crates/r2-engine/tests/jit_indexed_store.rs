@@ -20,6 +20,8 @@ fn eval_last(script: &str) -> RVal {
 fn scalar(v: RVal) -> f64 {
     match v {
         RVal::Numeric(d, _) => d.iter().next().and_then(|x| *x).expect("scalar"),
+        // sum() of logicals/integers is an integer, as in R
+        RVal::Integer(d, _) => d.iter().next().and_then(|x| *x).expect("scalar") as f64,
         other => panic!("expected numeric scalar, got {:?}", other),
     }
 }

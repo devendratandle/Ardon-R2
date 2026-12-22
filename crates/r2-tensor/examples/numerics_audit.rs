@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)] // std's maths as the reference or the baseline
 //! Accuracy of the LLM numerics against an f64 reference.
 //!
 //! `exp_r2` and `log_r2` are swept over EVERY float in their range; silu,

@@ -10,3 +10,4 @@ r2-types  = { path = "../r2-types" }
 r2-kernel = { path = "../r2-kernel" }
 r2-oracle = { path = "../r2-oracle" }
 r2-arrow  = { path = "../r2-arrow" }
+r2-stats  = { path = "../r2-stats" }

@@ -7,6 +7,7 @@ description = "Ardon-R2 GUI framework — grid-based, terminal-philosophy, moder
 
 
 [dependencies]
+r2-kernel = { path = "../r2-kernel" }
 # Internal — buffer + line types shared with the CLI.
 r2-console = { path = "../r2-console" }
 

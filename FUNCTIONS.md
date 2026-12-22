@@ -1,6 +1,6 @@
-# Ardon-R2 Function Reference — 564 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 574 Built-in Functions and Operators
 
-## Core (104)
+## Core (105)
 ```
 seq(from,to,by=)   Regular sequence; also seq(along=x), seq_len(n)
 rep(x,times=,each=)   Repeat a vector
@@ -34,6 +34,7 @@ isTRUE(x)/isFALSE(x) Test for a length-1 logical TRUE/FALSE
 identical(a,b)      Exact (type-strict) equality
 all.equal(a,b)      Near-equality (numeric tolerance) — TRUE or a diff message
 diag(x)             Matrix diagonal / diagonal matrix / k×k identity
+diag(x) <- value    Replace a matrix's main diagonal (length 1 or min(nrow, ncol))
 length(x)           Length of vector
 print(x)            Print value
 cat(...)            Print without newline
@@ -47,6 +48,7 @@ unclass(x)          x without its class; a classed result becomes a list
 list(...)           Create named list
 data.frame(...)     Create data frame: data.frame(x=1:3, y=c("a","b","c"))
 matrix(data,nrow,ncol) Create matrix
+array(data,dim,dimnames) Array: two dims give a matrix, others a vector with dim (data recycled)
 as.numeric(x)       Convert to numeric
 as.character(x)     Convert to character
 as.integer(x)       Convert to integer
@@ -70,7 +72,7 @@ NA                  Missing value
 NULL                Null value
 seq_len(n)          1:n (length-safe; empty when n=0)
 seq_along(x)        1:length(x)
-unlist(x)           Flatten a list to an atomic vector
+unlist(x,recursive=TRUE,use.names=TRUE) Flatten a list: highest leaf type, factors combine, names as R (a.b, a1 a2)
 setNames(x,nm)      Return x with names set
 append(x,vals,after) Insert values into a vector
 invisible(x)        Return x without auto-printing
@@ -107,7 +109,7 @@ match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received
 ```
 
-## Math (51)
+## Math (52)
 ```
 abs(x)      Absolute value          sqrt(x)     Square root
 round(x,n)  Round to n digits       log(x)      Natural log
@@ -155,6 +157,7 @@ optimize(f,interval,...) Minimum (maximum = TRUE: maximum) of f by Brent's metho
 optim(par,fn,gr,...)     General optimiser as R: Nelder-Mead (default), BFGS, CG, L-BFGS-B (lower=, upper=), SANN, Brent; control list, hessian=TRUE (→ $par, $value, $counts, $convergence)
 optimHess(par,fn,gr,...) Numerical Hessian as R's optimHess (central differences of the gradient)
 nlm(f,p,...)             Newton-type minimiser as R (UNCMIN line search, BFGS factor updates; gradient attr used) (→ $minimum, $estimate, $gradient, $code, $iterations)
+nlminb(start,objective,...) PORT minimiser as R (D. Gay; gradient=, hessian=, lower=, upper=, scale=, control=list(eval.max, iter.max, trace, abs.tol, rel.tol, x.tol, ...)) (→ $par, $objective, $convergence, $iterations, $evaluations, $message)
 ```
 
 ## Statistics (91)
@@ -187,14 +190,14 @@ dhyper(x,m,n,k) / phyper(q,m,n,k) / qhyper(p,m,n,k)  Hypergeometric density / CD
 rhyper(nn,m,n,k)              Random hypergeometric variates
 dt(x,df) / pt(q,df) / qt(p,df)              Student-t density / CDF / quantile
 binomial() / poisson() / gaussian()         glm family objects (family= argument)
-mean(x)         Arithmetic mean
+mean(x, trim=0)  Arithmetic mean, trimmed at each end
 sd(x)           Standard deviation
 var(x)          Variance
 cor(x,y)        Correlation
 median(x)       Median
-quantile(x,p)   Quantile at probability p
+quantile(x, probs, na.rm=, names=TRUE, type=7)  Quantiles, named by probability
 lm(y~x,data)    Linear regression
-glm(y~x,data,family) Generalized linear model
+glm(y~x,data,family) Generalized linear model. binomial: y in [0, 1], or a factor (first level 0, the rest 1)
 aov(y~x,data)   One-way analysis of variance
                 Repeated measures:
                   aov(y ~ x + Error(subject), data=df)
@@ -240,8 +243,8 @@ pnorm(x)        Normal CDF
 qnorm(p)        Normal quantile
 set.seed(n)     Set random seed
 sample(x,n)     Random sample
-mad(x)          Median absolute deviation (constant=1.4826)
-fivenum(x)      Tukey's five-number summary
+mad(x, center, constant=1.4826, na.rm=)  Median absolute deviation
+fivenum(x, na.rm=TRUE)  Tukey's five-number summary
 dexp/pexp/qexp(x, rate=)         Exponential density / CDF / quantile
 dbinom/pbinom(x, size, prob)     Binomial pmf / CDF
 dpois/ppois(x, lambda)           Poisson pmf / CDF
@@ -407,7 +410,7 @@ split(x,f)          Split a vector into a list grouped by factor f
 setdiff(x,y)        Set difference
 union(x,y)          Set union
 intersect(x,y)      Set intersection
-ave(x,g,FUN=)       Group-wise statistic broadcast back over x
+ave(x,g1,g2,...,FUN=) Group-wise statistic broadcast back over x
 ```
 
 ## String Functions (20)
@@ -434,7 +437,7 @@ regexpr(pat,x)      Find match position
 substring(x,first,last) Substring (vectorized first/last)
 ```
 
-## Apply Family (13)
+## Apply Family (20)
 ```
 mapply(FUN, ...)   Apply FUN element-wise over several vectors in parallel
 vapply(x,FUN,FUN.VALUE)   sapply with a declared result type and length
@@ -449,6 +452,13 @@ do.call(fun,args)   Call function with arg list
 Reduce(f,x,init)    Left-fold a binary function over x
 Filter(f,x)         Keep elements where f(x) is TRUE
 Map(f,...)          Apply f element-wise across vectors → list
+Find(f,x,right=FALSE,nomatch=NULL) First (last) element of x where f is TRUE
+lengths(x,use.names=TRUE) Length of each element of a list (names kept)
+Position(f,x,right=FALSE,nomatch=NA) Index of that element
+rapply(object,f,classes="ANY",deflt=NULL,how="unlist") Apply f recursively to the leaves of a list
+Vectorize(FUN,vectorize.args,SIMPLIFY=TRUE,USE.NAMES=TRUE) A version of FUN that loops over its arguments, as mapply
+.vectorize_call(...) Internal body of a Vectorize()d function
+sweep(x,MARGIN,STATS,FUN="-") FUN(x, STATS spread over rows (1) or columns (2)) for a matrix
 ```
 
 ## I/O (16)
@@ -589,6 +599,7 @@ Sys.time()          Current time
 Sys.getenv(var)     Environment variable
 Sys.sleep(n)        Pause n seconds
 system.time(expr)   Time an expression
+capture.output(...)  Run expressions; return what they print as a character vector
 strict() / lenient()   Error mode: strict stops on the first error (default); lenient reports and continues
 clear() / cls() / clr()   Clear the console
 .libPaths()         Package library search directories

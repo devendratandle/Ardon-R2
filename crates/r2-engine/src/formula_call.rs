@@ -18,7 +18,19 @@ impl Engine {
     pub(crate) fn formula_call(&mut self, fname: &str, func: &Expr, args: &[CallArg],
                                env: &EnvRef) -> Result<Option<RVal>, R2Err> {
         let Some(first_arg) = args.first() else { return Ok(None) };
-        let Expr::Binary { op: BinOp::Tilde, lhs, rhs } = &first_arg.value else { return Ok(None) };
+        // The formula written in the call, or one held in a variable
+        // (`f <- y ~ g; lm(f, df)`): its expression is read from the value.
+        let stored: Arc<Expr>;
+        let tilde: &Expr = match &first_arg.value {
+            e @ Expr::Binary { op: BinOp::Tilde, .. } => e,
+            Expr::Symbol(s) => {
+                let Some(e) = env.lookup(s).or_else(|| self.global_env.lookup(s)).and_then(|v| formula_expr(&v)) else { return Ok(None) };
+                stored = e;
+                &stored
+            }
+            _ => return Ok(None),
+        };
+        let Expr::Binary { op: BinOp::Tilde, lhs, rhs } = tilde else { return Ok(None) };
         // Find the data frame: `data=` by name, else R's positional
         // convention — the first UNNAMED argument after the formula (so
         // `lm(y ~ x, df)` works like `lm(y ~ x, data=df)`).
@@ -86,10 +98,11 @@ impl Engine {
         if responses.is_empty() {
             return Err(R2Err { msg: "aggregate(): formula needs at least one response on the LHS".into(), kind: ErrKind::Runtime });
         }
-        // Resolve FUN: named FUN=, else first positional arg after the
-        // formula (skipping data=).
+        // Resolve FUN: named FUN=, else the next positional argument after
+        // the formula and, when `data` was given by position, after it too.
+        let skip = if args.iter().any(|a| a.name.as_deref() == Some("data")) { 0 } else { 1 };
         let fun_expr = args.iter().find(|a| a.name.as_deref() == Some("FUN"))
-            .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()))
+            .or_else(|| args.iter().skip(1).filter(|a| a.name.is_none()).nth(skip))
             .map(|a| &a.value);
         let f = match fun_expr {
             Some(e) => self.eval_in(e, env)?,
@@ -106,16 +119,7 @@ impl Engine {
         }
         // na.action = na.omit: a row with an NA (or NaN) in any response or
         // grouping column leaves the model frame first.
-        let elem_na = |v: &RVal, i: usize| -> bool {
-            match v {
-                RVal::Numeric(x, _) => x.get(i).is_none_or(|z| z.is_none_or(f64::is_nan)),
-                RVal::Integer(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Logical(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Character(x, _) => x.get(i).is_none_or(|z| z.is_none()),
-                RVal::Factor(f) => f.codes.get(i).is_none_or(|z| z.is_none()),
-                _ => false,
-            }
-        };
+        let elem_na = r2_types::na::is_na_at;
         let n = groups.first().map_or(0, |(_, v)| rval_length(v));
         let keep: Vec<usize> = (0..n).filter(|&i| !responses.iter().chain(groups.iter()).any(|(_, v)| elem_na(v, i))).collect();
         let trim = |cols: &[(Arc<str>, RVal)]| -> Vec<(Arc<str>, RVal)> {
@@ -176,7 +180,7 @@ impl Engine {
         for (cn, cv) in &df.columns {
             if cn.as_ref() == lhs_name.as_ref() { continue; }
             if let Ok(vals) = self.as_reals(cv) {
-                let nums: Vec<f64> = vals.into_iter().filter_map(|x| x).collect();
+                let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                 if nums.len() == nrow { x_data.extend(nums); x_names.push(cn.clone()); ncol += 1; }
             }
         }
@@ -264,4 +268,14 @@ impl Engine {
 fn call_text_arg(func: &Expr, args: &[CallArg]) -> EvalArg {
     let call = Expr::Call { func: Box::new(func.clone()), args: args.to_vec() };
     EvalArg { name: Some(Arc::from("_call")), value: rstr(&fmt_expr(&call)) }
+}
+
+/// The expression of a formula value: an unevaluated `y ~ x` (`RVal::Lang`)
+/// or a resolved formula list that kept its expression under `~expr`.
+pub(crate) fn formula_expr(v: &RVal) -> Option<Arc<Expr>> {
+    match v {
+        RVal::Lang(e) if matches!(e.as_ref(), Expr::Binary { op: BinOp::Tilde, .. }) => Some(e.clone()),
+        RVal::List(items, _) => items.iter().find(|(n, _)| n.as_deref() == Some("~expr")).and_then(|(_, v)| formula_expr(v)),
+        _ => None,
+    }
 }

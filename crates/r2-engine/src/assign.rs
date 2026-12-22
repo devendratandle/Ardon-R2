@@ -40,14 +40,33 @@ impl Engine {
             Expr::NumLit(_) | Expr::IntLit(_) | Expr::BoolLit(_)
             | Expr::NullLit | Expr::NaLit =>
                 err!(Runtime, "cannot assign to a literal value"),
+            // `name[i] <- scalar` on a local vector: written in place
+            Expr::Index { object, indices } if !superassign && indices.len() == 1 && indices[0].is_some()
+                && matches!(object.as_ref(), Expr::Symbol(_)) => {
+                let Expr::Symbol(name) = object.as_ref() else { unreachable!() };
+                let idx = self.eval_in(indices[0].as_ref().unwrap(), env)?;
+                if self.set_elem_in_place(name, &idx, &val) { return Ok(()); }
+                let mut obj = self.eval_in(object, env)?;
+                self.assign_index(&mut obj, &idx, &val)?;
+                self.assign_to(object, obj, superassign, env)
+            }
+            Expr::DblIndex { object, index } if !superassign && matches!(object.as_ref(), Expr::Symbol(_)) => {
+                let Expr::Symbol(name) = object.as_ref() else { unreachable!() };
+                let idx = self.eval_in(index, env)?;
+                if self.set_elem_in_place(name, &idx, &val) { return Ok(()); }
+                let mut obj = self.eval_in(object, env)?;
+                self.assign_dbl_index(&mut obj, &idx, &val)?;
+                self.assign_to(object, obj, superassign, env)
+            }
             Expr::Index { object, indices } => {
                 let mut obj = self.eval_in(object, env)?;
                 match indices.len() {
-                    1 => {
-                        // `x[] <- v` fills every element.
-                        let idx = match &indices[0] {
-                            Some(e) => self.eval_in(e, env)?,
-                            None => RVal::Logical(vec![Some(true)].into(), Attrs::default()),
+                    0 | 1 => {
+                        // `x[] <- v` fills every element (the parser may give
+                        // `x[]` no subscript at all, or one empty one).
+                        let idx = match indices.first() {
+                            Some(Some(e)) => self.eval_in(e, env)?,
+                            _ => RVal::Logical(vec![Some(true)].into(), Attrs::default()),
                         };
                         self.assign_index(&mut obj, &idx, &val)?;
                     }
@@ -94,6 +113,41 @@ impl Engine {
                 err!(Runtime, "invalid assignment target")
             }
             _ => err!(Runtime, "invalid assignment target"),
+        }
+    }
+
+    /// `name[k] <- v` written into the variable where it lives (the current
+    /// frame), so the frame holds the only reference and copy-on-write
+    /// writes in place: a loop filling a vector is O(n), not O(n^2).
+    /// Only the plain case: an unclassed vector, one in-range positive
+    /// index, a length-one value of the same type (numbers into doubles may
+    /// be integer or logical). Anything else returns false for the general
+    /// path, which gives R's coercions, growth and dispatch.
+    fn set_elem_in_place(&mut self, name: &Arc<str>, idx: &RVal, val: &RVal) -> bool {
+        let k = match idx {
+            RVal::Numeric(v, at) if v.len() == 1 && at.names.is_none() => match v[0] {
+                Some(f) if f >= 1.0 && f.is_finite() => f as usize,
+                _ => return false,
+            },
+            RVal::Integer(v, at) if v.len() == 1 && at.names.is_none() => match v[0] {
+                Some(i) if i >= 1 => i as usize,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        let frame = match self.frames.last() { Some(f) => f.clone(), None => self.global_env.clone() };
+        if frame.locked { return false; }
+        let mut b = match frame.bindings.write() { Ok(b) => b, Err(_) => return false };
+        let Some(slot) = b.get_mut(name.as_ref()) else { return false };
+        let plain = |at: &Attrs| at.classes().is_empty();
+        match (slot, val) {
+            (RVal::Numeric(x, at), RVal::Numeric(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0]; true }
+            (RVal::Numeric(x, at), RVal::Integer(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0].map(|i| i as f64); true }
+            (RVal::Numeric(x, at), RVal::Logical(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0].map(|b| b as i32 as f64); true }
+            (RVal::Integer(x, at), RVal::Integer(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0]; true }
+            (RVal::Logical(x, at), RVal::Logical(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0]; true }
+            (RVal::Character(x, at), RVal::Character(v, _)) if v.len() == 1 && k <= x.len() && plain(at) => { (&mut **x)[k - 1] = v[0].clone(); true }
+            _ => false,
         }
     }
 

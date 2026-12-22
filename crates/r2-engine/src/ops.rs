@@ -2,6 +2,7 @@
 //! and the label vector for string/factor comparison. Extracted from
 //! lib.rs as a second `impl Engine` block (same crate, same exe).
 
+use r2_kernel::smath;
 use r2_types::*;
 use crate::Engine;
 use crate::err;
@@ -29,14 +30,17 @@ impl Engine {
                     a.matmul(b).map(RVal::Matrix).map_err(|e| R2Err{msg:e,kind:ErrKind::Runtime})
                 }
                 _ => {
-                    // Treat numeric vectors as column vectors, or coerce to matrix
-                    let lv: Vec<f64> = self.as_reals(lhs)?.into_iter().filter_map(|x| x).collect();
-                    let rv: Vec<f64> = self.as_reals(rhs)?.into_iter().filter_map(|x| x).collect();
-                    let (lm, rm) = match (lhs, rhs) {
-                        (RVal::Matrix(a), _) => (a.clone(), Matrix::new(rv.clone(), rv.len(), 1)),
-                        (_, RVal::Matrix(b)) => (Matrix::new(lv.clone(), 1, lv.len()), b.clone()),
-                        _ => (Matrix::new(lv.clone(), lv.len(), 1), Matrix::new(rv.clone(), 1, rv.len())),
+                    // R's rules for a vector operand: two of one length are the
+                    // inner product; else it is a row or a column, whichever fits.
+                    let mat = |v: &RVal| -> Result<(Matrix, bool), R2Err> {
+                        if let RVal::Matrix(m) = v { return Ok((m.clone(), false)); }
+                        let d: Vec<f64> = self.as_reals(v)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                        let n = d.len();
+                        Ok((Matrix::new(d, n, 1), true))
                     };
+                    let ((a, a_vec), (b, b_vec)) = (mat(lhs)?, mat(rhs)?);
+                    let lm = if a_vec && (b_vec || a.nrow == b.nrow) { a.transpose() } else { a };
+                    let rm = if b_vec && lm.ncol != b.nrow && lm.ncol == 1 { b.transpose() } else { b };
                     lm.matmul(&rm).map(RVal::Matrix).map_err(|e| R2Err{msg:e,kind:ErrKind::Runtime})
                 }
             };
@@ -79,7 +83,7 @@ impl Engine {
                     out.push(match op {
                         BinOp::Add => a + b, BinOp::Sub => a - b,
                         BinOp::Mul => a * b, BinOp::Div => a / b,
-                        BinOp::Pow => a.powf(b),
+                        BinOp::Pow => smath::pow(a, b),
                         _ => unreachable!(),
                     });
                 }
@@ -205,17 +209,22 @@ impl Engine {
                     && (a.len_fast() >= 64 || (a.len_fast() >= 2 && a.has_columnar() && b.has_columnar())) {
                     use r2_arrow::ArrowBinaryOp;
                     let arrow_op = match op {
-                        BinOp::Add => ArrowBinaryOp::Add,
-                        BinOp::Sub => ArrowBinaryOp::Sub,
-                        BinOp::Mul => ArrowBinaryOp::Mul,
-                        BinOp::Div => ArrowBinaryOp::Div,
-                        BinOp::Pow => ArrowBinaryOp::Pow,
-                        BinOp::Mod => ArrowBinaryOp::Mod,
+                        BinOp::Add => Some(ArrowBinaryOp::Add),
+                        BinOp::Sub => Some(ArrowBinaryOp::Sub),
+                        BinOp::Mul => Some(ArrowBinaryOp::Mul),
+                        BinOp::Div => Some(ArrowBinaryOp::Div),
+                        BinOp::Pow => None, // arrow owns no maths: smath::pow below
+                        BinOp::Mod => Some(ArrowBinaryOp::Mod),
                         _ => unreachable!(),
                     };
                     let ac = a.columnar();
                     let bc = b.columnar();
-                    let result = ac.binary(arrow_op, &bc)
+                    // NA-free both sides: the parallel dense kernel
+                    if ac.is_dense() && bc.is_dense() {
+                        let out = r2_kernel::binary_dense(kernel_op(op), ac.values(), bc.values());
+                        return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
+                    }
+                    let result = match arrow_op { Some(o) => ac.binary(o, &bc), None => ac.binary_with(&bc, r2_kernel::smath::pow) }
                         .map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
                     return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                 }
@@ -226,16 +235,20 @@ impl Engine {
                     if let Some(s) = b[0] {
                         use r2_arrow::ArrowBinaryOp;
                         let arrow_op = match op {
-                            BinOp::Add => ArrowBinaryOp::Add,
-                            BinOp::Sub => ArrowBinaryOp::Sub,
-                            BinOp::Mul => ArrowBinaryOp::Mul,
-                            BinOp::Div => ArrowBinaryOp::Div,
-                            BinOp::Pow => ArrowBinaryOp::Pow,
-                            BinOp::Mod => ArrowBinaryOp::Mod,
+                            BinOp::Add => Some(ArrowBinaryOp::Add),
+                            BinOp::Sub => Some(ArrowBinaryOp::Sub),
+                            BinOp::Mul => Some(ArrowBinaryOp::Mul),
+                            BinOp::Div => Some(ArrowBinaryOp::Div),
+                            BinOp::Pow => None, // arrow owns no maths: smath::pow below
+                            BinOp::Mod => Some(ArrowBinaryOp::Mod),
                             _ => unreachable!(),
                         };
                         let ac = a.columnar();
-                        let result = ac.binary_scalar(arrow_op, s);
+                        if ac.is_dense() {
+                            let out = r2_kernel::binary_dense_scalar(kernel_op(op), ac.values(), s);
+                            return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
+                        }
+                        let result = match arrow_op { Some(o) => ac.binary_scalar(o, s), None => ac.binary_scalar_with(s, r2_kernel::smath::pow) };
                         return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                     }
                 }
@@ -315,7 +328,7 @@ impl Engine {
                 // R semantics: division by zero is IEEE (1/0 = Inf, 0/0 = NaN),
                 // never an error. %% is FLOORED modulo (sign of the divisor):
                 // -7 %% 3 = 2, matching R, not Rust's truncated `%`.
-                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Pow => a.powf(b), BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
+                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Pow => smath::pow(a, b), BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
             }
         }
     }
@@ -324,4 +337,16 @@ impl Engine {
     // ColumnarI32 directly; the boxed Vec<Option<i32>> view materialises
     // only if a caller walks elements.
     pub(crate) fn seq_colon(&self, l: &RVal, r: &RVal) -> Result<RVal, R2Err> { let from = self.scalar_f64(l)?.ok_or(R2Err{msg:"NA in seq".into(),kind:ErrKind::Runtime})? as i32; let to = self.scalar_f64(r)?.ok_or(R2Err{msg:"NA in seq".into(),kind:ErrKind::Runtime})? as i32; let s: Vec<i32> = if from<=to { (from..=to).collect() } else { (to..=from).rev().collect() }; Ok(RVal::Integer(Ints::from_dense_i32(s), Attrs::default())) }
+}
+
+/// The kernel's name for an arithmetic operator (callers match first).
+fn kernel_op(op: BinOp) -> r2_kernel::BinaryOp {
+    match op {
+        BinOp::Add => r2_kernel::BinaryOp::Add,
+        BinOp::Sub => r2_kernel::BinaryOp::Sub,
+        BinOp::Mul => r2_kernel::BinaryOp::Mul,
+        BinOp::Div => r2_kernel::BinaryOp::Div,
+        BinOp::Pow => r2_kernel::BinaryOp::Pow,
+        _ => r2_kernel::BinaryOp::Mod,
+    }
 }

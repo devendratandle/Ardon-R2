@@ -215,7 +215,7 @@ pub(crate) fn lower_inst(
         //      functions) — the `extern "C"` keyword on the wrappers
         //      sets the *calling convention* so Cranelift can predictably
         //      `call` them; the function bodies themselves are pure Rust
-        //      delegating to `f64::sin()` etc. No OS-level FFI is involved.
+        //      delegating to `smath::sin()` etc. No OS-level FFI is involved.
         //
         // The native path matters at scale: SIMD `sqrtpd` retires one
         // double per cycle; a Rust call adds ~5 ns dispatch overhead +

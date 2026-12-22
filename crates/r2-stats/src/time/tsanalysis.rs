@@ -1,6 +1,7 @@
 //! TS analytics (acf/pacf/decompose/lag/diff) + period aggregation
 //! (aggregate.ts / apply.* / to.*) — Phase R.T.4 & R.T.5.
 
+use r2_kernel::smath;
 use super::*;
 use r2_types::{RVal, Attrs, EvalArg, R2Err, ErrKind, Reals};
 use std::sync::Arc;
@@ -27,6 +28,13 @@ fn extract_numeric(v: &RVal) -> Result<Vec<f64>, R2Err> {
     }
 }
 
+/// The series for `acf`/`pacf`, whose default `na.action` is `na.fail`.
+fn complete_series(v: &RVal) -> Result<Vec<f64>, R2Err> {
+    let x = extract_numeric(v)?;
+    if x.iter().any(|v| v.is_nan()) { return Err(R2Err { msg: "missing values in object".into(), kind: ErrKind::Runtime }); }
+    Ok(x)
+}
+
 /// Sample autocovariances c(0..=lag_max).
 fn autocov(x: &[f64], lag_max: usize) -> Vec<f64> {
     let n = x.len() as f64;
@@ -41,11 +49,11 @@ fn autocov(x: &[f64], lag_max: usize) -> Vec<f64> {
 
 /// `acf(x, lag.max = NULL, type = "correlation", plot = FALSE)`
 pub fn bi_acf(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let x = extract_numeric(gv(a, 0))?;
+    let x = complete_series(gv(a, 0))?;
     let n = x.len();
     if n < 2 { return Err(R2Err { msg: "acf(): need at least 2 observations".into(), kind: ErrKind::Runtime }); }
-    let default_max = ((10.0 * (n as f64).log10()).floor() as usize).min(n - 1);
-    let lag_max = named(a, "lag.max")
+    let default_max = ((10.0 * smath::log10(n as f64)).floor() as usize).min(n - 1);
+    let lag_max = named(a, "lag.max").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| &e.value))
         .and_then(|v| extract_numeric(v).ok().and_then(|xs| xs.first().copied()))
         .map(|x| (x as usize).min(n - 1))
         .unwrap_or(default_max);
@@ -68,11 +76,11 @@ pub fn bi_acf(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `pacf(x, lag.max = NULL)` via Durbin–Levinson recursion.
 pub fn bi_pacf(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let x = extract_numeric(gv(a, 0))?;
+    let x = complete_series(gv(a, 0))?;
     let n = x.len();
     if n < 2 { return Err(R2Err { msg: "pacf(): need at least 2 observations".into(), kind: ErrKind::Runtime }); }
-    let default_max = ((10.0 * (n as f64).log10()).floor() as usize).min(n - 1);
-    let lag_max = named(a, "lag.max")
+    let default_max = ((10.0 * smath::log10(n as f64)).floor() as usize).min(n - 1);
+    let lag_max = named(a, "lag.max").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| &e.value))
         .and_then(|v| extract_numeric(v).ok().and_then(|xs| xs.first().copied()))
         .map(|x| (x as usize).min(n - 1))
         .unwrap_or(default_max).max(1);

@@ -2,6 +2,7 @@
 //! `digamma`/`trigamma`, and the log-scale combinatorics `lbeta`,
 //! `lchoose`, `lfactorial`. Also `lgamma` for negative arguments.
 
+use r2_kernel::smath;
 use super::core::math1;
 use crate::{gv, Engine};
 use r2_kernel::MapOp;
@@ -27,7 +28,7 @@ pub(crate) fn lgamma_r(x: f64) -> f64 {
     if x > 0.0 { return r2_stats::htest::ln_gamma(x); }
     if x == x.floor() { return f64::INFINITY; }
     let s = r2_kernel::scalar_math::sinpi(x).abs();
-    (std::f64::consts::PI / s).ln() - r2_stats::htest::ln_gamma(1.0 - x)
+    smath::ln(std::f64::consts::PI / s) - r2_stats::htest::ln_gamma(1.0 - x)
 }
 
 /// Element-wise two-argument function with R's recycling; NA in, NA out.
@@ -60,9 +61,9 @@ fn lchoose(n: f64, k: f64) -> f64 {
     if k < 2.0 {
         if k < 0.0 { return f64::NEG_INFINITY; }
         if k == 0.0 { return 0.0; }
-        return n.abs().ln();
+        return smath::ln(n.abs());
     }
-    let fast = |n: f64, k: f64| -(n + 1.0).ln() - r2_stats::betagamma::lbeta(n - k + 1.0, k + 1.0);
+    let fast = |n: f64, k: f64| -smath::ln(n + 1.0) - r2_stats::betagamma::lbeta(n - k + 1.0, k + 1.0);
     if n < 0.0 { return lchoose(-n + k - 1.0, k); }
     if n == n.round() {
         if n < k { return f64::NEG_INFINITY; }

@@ -45,6 +45,9 @@ mod expr;
 mod factor;
 mod sort;
 pub mod intern;
+pub mod na;
+mod deparse;
+pub use deparse::{deparse, deparse_function};
 pub use intern::{intern, intern_string, str_eq, StrIds};
 mod replace;
 mod numfmt;
@@ -437,60 +440,6 @@ pub fn rnums(v: &[f64]) -> RVal { RVal::Numeric(Reals::from_dense_f64(v.to_vec()
 // Columnar-first: dense i32 slices (ranges, indices) have no NAs.
 pub fn rints(v: &[i32]) -> RVal { RVal::Integer(Ints::from_dense_i32(v.to_vec()), Attrs::default()) }
 
-/// Deparse an `Expr` back into R source text — the inverse of parsing.
-/// Lives here (next to `Expr`) so both `RVal::Lang`'s `Display` and the
-/// engine's `deparse()` builtin share one implementation. (Phase L.1;
-/// formerly `fmt_expr` in r2-engine/formula.rs.)
-pub fn deparse(e: &Expr) -> String {
-    match e {
-        Expr::Symbol(s) => s.to_string(),
-        Expr::NumLit(n) => fmt_num(*n),
-        Expr::IntLit(n) => format!("{}", n),
-        Expr::StrLit(s) => format!("\"{}\"", s),
-        Expr::BoolLit(b) => if *b { "TRUE".into() } else { "FALSE".into() },
-        Expr::NaLit => "NA".into(),
-        Expr::NullLit => "NULL".into(),
-        Expr::Binary { op, lhs, rhs } => {
-            let opstr = match op {
-                BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/",
-                BinOp::Pow => "^", BinOp::Mod => "%%", BinOp::IntDiv => "%/%",
-                BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<", BinOp::Gt => ">",
-                BinOp::Le => "<=", BinOp::Ge => ">=",
-                BinOp::And => "&", BinOp::Or => "|",
-                BinOp::AndShort => "&&", BinOp::OrShort => "||",
-                BinOp::Tilde => "~", BinOp::MatMul => "%*%",
-                BinOp::Colon => ":",
-            };
-            // R writes `^` and `:` without spaces (`x^2`, `1:3`)
-            if matches!(op, BinOp::Pow | BinOp::Colon) {
-                format!("{}{}{}", deparse(lhs), opstr, deparse(rhs))
-            } else {
-                format!("{} {} {}", deparse(lhs), opstr, deparse(rhs))
-            }
-        }
-        Expr::Call { func, args } if matches!(func.as_ref(), Expr::Symbol(s) if s.as_ref() == "(") && args.len() == 1 => {
-            format!("({})", deparse(&args[0].value))
-        }
-        Expr::Call { func, args } => {
-            let fname = deparse(func);
-            let parts: Vec<String> = args.iter().map(|a| match &a.name {
-                Some(n) => format!("{} = {}", n, deparse(&a.value)),
-                None => deparse(&a.value),
-            }).collect();
-            format!("{}({})", fname, parts.join(", "))
-        }
-        Expr::Dollar { object, field } => format!("{}${}", deparse(object), field),
-        Expr::Index { object, indices } => {
-            let parts: Vec<String> = indices.iter().map(|i| match i {
-                Some(e) => deparse(e),
-                None => String::new(),
-            }).collect();
-            format!("{}[{}]", deparse(object), parts.join(", "))
-        }
-        _ => "<expr>".into(),
-    }
-}
-
 thread_local! {
     /// Significant digits `fmt_num` prints: R's `digits`, 7 by default.
     static PRINT_DIGITS: std::cell::Cell<usize> = const { std::cell::Cell::new(7) };
@@ -509,44 +458,14 @@ pub fn with_print_digits<R>(digits: usize, f: impl FnOnce() -> R) -> R {
 /// The significant digits printing uses: 7, or `n` inside `print(x, digits = n)`.
 pub fn print_digits() -> usize { PRINT_DIGITS.with(|d| d.get()) }
 
-/// Central numeric formatting: `digits` (7 unless `with_print_digits`)
-/// significant digits, scientific for extreme values. At 7 every branch
-/// is exactly what it always was.
+/// Central numeric formatting: one value as R's formatReal writes it alone
+/// (what `cat()` prints): `digits` (7 unless `with_print_digits`)
+/// significant digits, fixed unless scientific is narrower (1e5 is
+/// "1e+05", 1e12 "1e+12"). The former hand-made rule trimmed the zeros of
+/// a large whole number ("1000001000000" printed as "1000001").
 pub fn fmt_num(n: f64) -> String {
-    if n.is_nan() { return "NaN".into(); }
-    if n.is_infinite() { return if n > 0.0 { "Inf".into() } else { "-Inf".into() }; }
-    if n == 0.0 { return "0".into(); }
     let digits = PRINT_DIGITS.with(|d| d.get());
-    let abs = n.abs();
-    // the integer-valued test must not swallow digits the caller asked for
-    let int_tol = if digits <= 7 { 1e-10 } else { 10f64.powi(-(digits as i32 + 2)) };
-    if abs >= 1e15 || (abs < 1e-4 && abs > 0.0) {
-        // Scientific notation as R writes it: `digits` significant digits
-        // (trailing zeros dropped) and a signed exponent of at least two
-        // digits — `3.333333e-09`, `1e+15`. Rust's `{:e}` writes `3.3e-9`,
-        // and this used one digit too many as well.
-        let s = format!("{:.prec$e}", n, prec = digits - 1);
-        if let Some(pos) = s.find('e') {
-            let mantissa = s[..pos].trim_end_matches('0').trim_end_matches('.').to_string();
-            let e: i32 = s[pos + 1..].parse().unwrap_or(0);
-            format!("{}e{}{:02}", mantissa, if e < 0 { '-' } else { '+' }, e.abs())
-        } else { s }
-    } else if (n - n.round()).abs() < int_tol && abs < 1e12 {
-        // Integer-valued float: show without decimals.
-        // Bug fix: use `n.round()` not `n as i64` — the latter truncates
-        // toward zero so 0.9999999999999998 became "0" instead of "1".
-        format!("{}", n.round() as i64)
-    } else {
-        // Fixed notation: 7 SIGNIFICANT digits like R's default (digits=7),
-        // so 0.03177295 keeps all 7 (the old per-magnitude table capped
-        // sub-1 values at 7 DECIMALS, silently dropping a digit for
-        // leading-zero values like 0.03…).
-        let decimals = (digits as i32 - 1 - abs.log10().floor() as i32).clamp(0, 22) as usize;
-        let s = format!("{:.prec$}", n, prec = decimals);
-        let s = s.trim_end_matches('0');
-        let s = s.trim_end_matches('.');
-        s.to_string()
-    }
+    numfmt::format_reals(&[Some(n)], digits, 0).swap_remove(0).trim_start().to_string()
 }
 
 // ── Display ──────────────────────────────────────────────────────────
@@ -829,14 +748,8 @@ impl RVal {
                 let sig = builtin_signature(name);
                 write!(f, "{}", sig)
             }
-            RVal::Closure(cls) => {
-                let params: Vec<String> = cls.params.iter().map(|p| {
-                    if p.dots { "...".into() }
-                    else if p.default.is_some() { format!("{} = <default>", p.name) }
-                    else { p.name.to_string() }
-                }).collect();
-                write!(f, "function({})\n{{\n    <user-defined>\n}}", params.join(", "))
-            }
+            // A function prints as its code, R's deparse layout (deparse.rs).
+            RVal::Closure(cls) => write!(f, "{}", deparse_function(&cls.params, &cls.body)),
             // A quoted expression prints as its deparsed source (R's behaviour).
             RVal::Lang(e) => write!(f, "{}", deparse(e)),
             _ => write!(f, "<{}>", self.type_name()),
@@ -1025,6 +938,7 @@ impl RVal {
             RVal::DataFrame(..) => "data.frame", RVal::Matrix(..) => "matrix",
             RVal::Factor(..) => "factor", RVal::Tensor(..) => "tensor",
             RVal::Formula(..) => "formula", RVal::Closure(..) => "function",
+            RVal::Lang(e) if matches!(e.as_ref(), Expr::Binary { op: BinOp::Tilde, .. }) => "formula",
             RVal::Lang(..) => "call",
             RVal::BuiltinFn(..) => "builtin", RVal::TypeDef(..) => "type",
             RVal::TypeInstance(..) => "instance", RVal::Null => "NULL",

@@ -342,6 +342,7 @@ fn explicit_help(topic: &str) -> Option<&'static str> {
         "attr<-" => "attr(x, which) <- value
   Set one attribute of x; NULL removes it.
   Example: y <- 1; attr(y, \"note\") <- \"hello\"",
+        "diag<-" => "diag(x) <- value\n  Replace the main diagonal of a matrix; value has length 1 (recycled)\n  or min(nrow, ncol).\n  Example: m <- matrix(0, 3, 3); diag(m) <- 1",
         "names<-" | "colnames<-" | "rownames<-" => "names(x) <- value, colnames(x) <- value, rownames(x) <- value\n  Replacement forms: set names on a vector/list, or the column/row\n  names of a data frame or matrix. Nested use works: names(x)[2] <- \"b\"",
         "chol" => "chol(x)\n  Cholesky factor of a symmetric positive-definite matrix: the upper\n  triangular R with t(R) %*% R == x.\n  Example: chol(crossprod(matrix(c(2, 1, 1, 3), 2)))",
         "is.ordered" =>"is.ordered(x)\n  TRUE for an ordered factor (factor(..., ordered = TRUE)).\n  Example: is.ordered(factor(c(\"s\", \"m\"), ordered = TRUE))",
