@@ -64,7 +64,17 @@ fn sqrt_cr(a: f32) -> f32 {
     let s = sqrt(a);
     if (cr_special(s)) { return s; }
     let r = fma(-s, s, a);
-    return fma(r, 0.5 / s, s);
+    let q = fma(r, 0.5 / s, s);
+    // The step drops a term -r^2 / (8 s^3), so it can only land too high,
+    // and does when the root is just under the midpoint of two floats
+    // (a next to a power of 4: sqrt(f32::MAX) came back 2^64). With p the
+    // float below q, the root is under their midpoint exactly when
+    // a - q^2 <= -q (q - p). Below 2^-95 those products near the subnormal
+    // range, which a device may flush, so the step's answer stands.
+    if (a < bitcast<f32>(0x10000000u)) { return q; }
+    let p = bitcast<f32>(bitcast<u32>(q) - 1u);
+    if (fma(-q, q, a) <= -(q * (q - p))) { return p; }
+    return q;
 }
 "#;
 
@@ -351,6 +361,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let off: Vec<usize> = (0..xs.len()).filter(|&i| got[i].to_bits() != r2_tensor::ops::exp_r2(xs[i]).to_bits()).collect();
         assert!(off.is_empty(), "{} of {} differ; first x = {:?}", off.len(), xs.len(),
                 off.first().map(|&i| (xs[i], got[i], r2_tensor::ops::exp_r2(xs[i]))));
+    }
+
+    /// Next to a power of 4 the root is almost exactly midway between two
+    /// floats, where the correction step alone rounds the wrong way.
+    #[test]
+    fn sqrt_cr_is_exact_next_to_powers_of_four() {
+        if gpu().is_none() { eprintln!("no GPU adapter; skipped"); return; }
+        let mut xs = vec![f32::MAX, f32::from_bits(f32::MAX.to_bits() - 1)];
+        for k in -47..=63 {
+            let b = 2f32.powi(2 * k).to_bits();
+            xs.extend((b - 4..=b + 4).map(f32::from_bits));
+        }
+        let got = gpu_map("sqrt_cr(x)", &xs);
+        for (&x, &g) in xs.iter().zip(&got) {
+            assert!(g.to_bits() == x.sqrt().to_bits(), "sqrt_cr({x:e}): gpu {g:e} vs cpu {:e}", x.sqrt());
+        }
     }
 
     /// The special values the probe's random inputs never contain — and
