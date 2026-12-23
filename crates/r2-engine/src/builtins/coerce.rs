@@ -30,36 +30,9 @@ pub(crate) fn bi_logical(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     let n = e.scalar_f64(&gv(a,0)).ok().flatten().unwrap_or(0.0).max(0.0) as usize;
     Ok(RVal::Logical(vec![Some(false); n].into(), Attrs::default()))
 }
-pub(crate) fn bi_as_matrix(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
-        RVal::Matrix(m) => Ok(RVal::Matrix(m.clone())),
-        RVal::DataFrame(df) => {
-            let nrow = df.columns.first().map(|(_, v)| rval_length(v)).unwrap_or(0);
-            let mut data = Vec::new();
-            let mut names = Vec::new();
-            let mut ncol = 0;
-            for (nm, v) in &df.columns {
-                if let Ok(r) = v.as_reals() {
-                    data.extend(r.into_iter().map(|o| o.unwrap_or(f64::NAN)));
-                    names.push(nm.clone());
-                    ncol += 1;
-                }
-            }
-            let mut m = Matrix::new(data, nrow, ncol);
-            m.col_names = Some(names);
-            m.row_names = df.row_names.clone();
-            Ok(RVal::Matrix(m))
-        }
-        other => {
-            let r = e.as_reals(other)?;
-            let n = r.len();
-            Ok(RVal::Matrix(Matrix::new(r.into_iter().map(|o| o.unwrap_or(f64::NAN)).collect(), n, 1)))
-        }
-    }
-}
 pub(crate) fn bi_as_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     Ok(match gv(a,0) {
-        RVal::Matrix(m) => RVal::Numeric(m.data.iter().map(|x| Some(*x)).collect::<Vec<_>>().into(), Attrs::default()),
+        m @ RVal::Matrix(_) => cells_of(&m),
         RVal::Numeric(v, _) => RVal::Numeric(v, Attrs::default()),
         RVal::Integer(v, _) => RVal::Integer(v, Attrs::default()),
         RVal::Character(v, _) => RVal::Character(v, Attrs::default()),
@@ -97,7 +70,8 @@ pub(crate) fn setter_names(a: &[EvalArg]) -> Vec<Arc<str>> {
     let val = gn(a, "value").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
     match val {
         Some(RVal::Character(v, _)) => v.into_iter().map(|x| x.unwrap_or_else(|| Arc::from("NA"))).collect(),
-        Some(other) => crate::val_to_str(&other).split(' ').map(|s| Arc::from(s)).collect(),
+        Some(RVal::Null) => Vec::new(),
+        Some(other) => factor_labels(&other).map(|(l, _)| l).unwrap_or_default().into_iter().map(|x| x.unwrap_or_else(|| Arc::from("NA"))).collect(),
         None => Vec::new(),
     }
 }
@@ -105,31 +79,14 @@ pub(crate) fn setter_names(a: &[EvalArg]) -> Vec<Arc<str>> {
 /// `names(x) <- value` — set names on a vector/list/data.frame.
 pub(crate) fn bi_names_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let names = setter_names(a);
+    let kept = (!names.is_empty()).then(|| names.clone());
     Ok(match gv(a, 0) {
         RVal::DataFrame(mut df) => { for (i, c) in df.columns.iter_mut().enumerate() { if let Some(nm) = names.get(i) { c.0 = nm.clone(); } } RVal::DataFrame(df) }
         RVal::List(mut items, at) => { for (i, it) in items.iter_mut().enumerate() { it.0 = names.get(i).cloned(); } RVal::List(items, at) }
-        RVal::Numeric(v, mut at)   => { at.names = Some(names); RVal::Numeric(v, at) }
-        RVal::Integer(v, mut at)   => { at.names = Some(names); RVal::Integer(v, at) }
-        RVal::Character(v, mut at) => { at.names = Some(names); RVal::Character(v, at) }
-        RVal::Logical(v, mut at)   => { at.names = Some(names); RVal::Logical(v, at) }
-        other => other,
-    })
-}
-/// `colnames(x) <- value` — rename data.frame / matrix columns.
-pub(crate) fn bi_colnames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let names = setter_names(a);
-    Ok(match gv(a, 0) {
-        RVal::DataFrame(mut df) => { for (i, c) in df.columns.iter_mut().enumerate() { if let Some(nm) = names.get(i) { c.0 = nm.clone(); } } RVal::DataFrame(df) }
-        RVal::Matrix(mut m) => { m.col_names = Some(names); RVal::Matrix(m) }
-        other => other,
-    })
-}
-/// `rownames(x) <- value` — set data.frame / matrix row names.
-pub(crate) fn bi_rownames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let names = setter_names(a);
-    Ok(match gv(a, 0) {
-        RVal::DataFrame(mut df) => { df.row_names = Some(names); RVal::DataFrame(df) }
-        RVal::Matrix(mut m) => { m.row_names = Some(names); RVal::Matrix(m) }
+        RVal::Numeric(v, mut at)   => { at.names = kept; RVal::Numeric(v, at) }
+        RVal::Integer(v, mut at)   => { at.names = kept; RVal::Integer(v, at) }
+        RVal::Character(v, mut at) => { at.names = kept; RVal::Character(v, at) }
+        RVal::Logical(v, mut at)   => { at.names = kept; RVal::Logical(v, at) }
         other => other,
     })
 }
@@ -787,6 +744,9 @@ pub(crate) fn bi_names(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 }
 pub(crate) fn bi_str(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let v = gv(a,0);
+    // a matrix shows its extents and then its cells
+    let extent = shape_of(&v).map_or_else(|| format!("1:{}", rval_length(&v)), |s| format!("1:{}, 1:{}", s.nrow, s.ncol));
+    let v = if shape_of(&v).is_some() { cells_of(&v) } else { v };
     match &v {
         RVal::DataFrame(df) => {
             // R pads the names to the longest one and separates with a tab
@@ -826,9 +786,10 @@ pub(crate) fn bi_str(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
                 soutln!(" $ {:w$}:{}", n, preview, w = width);
             }
         }
-        RVal::Numeric(v, _) => { let vals: Vec<String> = v.iter().take(10).map(|x| match x { Some(n) => fmt_num(*n), None => "NA".into() }).collect(); soutln!(" num [1:{}] {}", v.len(), vals.join(" ")); }
-        RVal::Integer(v, _) => { let vals: Vec<String> = v.iter().take(10).map(|x| match x { Some(n) => format!("{}", n), None => "NA".into() }).collect(); soutln!(" int [1:{}] {}", v.len(), vals.join(" ")); }
-        RVal::Character(v, _) => { let vals: Vec<String> = v.iter().take(5).map(|x| match x { Some(s) => format!("\"{}\"", s), None => "NA".into() }).collect(); soutln!(" chr [1:{}] {}", v.len(), vals.join(" ")); }
+        RVal::Numeric(v, _) => { let vals: Vec<String> = v.iter().take(10).map(|x| match x { Some(n) => fmt_num(*n), None => "NA".into() }).collect(); soutln!(" num [{}] {}", extent, vals.join(" ")); }
+        RVal::Integer(v, _) => { let vals: Vec<String> = v.iter().take(10).map(|x| match x { Some(n) => format!("{}", n), None => "NA".into() }).collect(); soutln!(" int [{}] {}", extent, vals.join(" ")); }
+        RVal::Character(v, _) => { let vals: Vec<String> = v.iter().take(5).map(|x| match x { Some(s) => format!("\"{}\"", s), None => "NA".into() }).collect(); soutln!(" chr [{}] {}", extent, vals.join(" ")); }
+        RVal::Logical(v, _) => { let vals: Vec<&str> = v.iter().take(6).map(|x| match x { Some(true) => "TRUE", Some(false) => "FALSE", None => "NA" }).collect(); soutln!(" logi [{}] {}{}", extent, vals.join(" "), if v.len() > 6 { " ..." } else { "" }); }
         RVal::List(items, _) => { soutln!("List of {}", items.len()); for (i, (n, v)) in items.iter().enumerate().take(10) { let label = n.as_ref().map(|s| format!("${}", s)).unwrap_or(format!("[[{}]]", i+1)); soutln!(" {} : {} [1:{}]", label, v.type_name(), rval_length(v)); } }
         _ => soutln!(" {} [1:{}]", v.type_name(), rval_length(&v)),
     }

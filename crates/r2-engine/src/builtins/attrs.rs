@@ -125,6 +125,9 @@ pub(crate) fn bi_attr_set(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result
     };
     let Some(which) = which else { return err!(Runtime, "'name' must be non-null character string") };
     if which.as_ref() == "class" { return bi_class_set(e, &[a[0].clone(), EvalArg { name: None, value: assigned(a) }], env); }
+    let value = [a[0].clone(), EvalArg { name: None, value: assigned(a) }];
+    if which.as_ref() == "dim" { return super::cells::bi_dim_set(e, &value, env); }
+    if which.as_ref() == "dimnames" && shape_of(&value[0].value).is_some() { return super::cells::bi_dimnames_set(e, &value, env); }
     let mut x = gv(a, 0);
     set_one_attr(&mut x, &which, &assigned(a));
     Ok(x)

@@ -20,7 +20,7 @@ Modern data science wastes enormous computational resources:
 **One language. Minimal glue. Direct to hardware.**
 
 ### V0.4.3 — Current Release (2026-12)
-- **574 built-in functions and operators** across 29 crates — no packages
+- **578 built-in functions and operators** across 29 crates — no packages
   to install; every one has `?help`, enforced by a test
 - Accuracy **matches R 4.6.2 on 85/85 differential cases**, now including a
   555-value grid of distribution functions (far tails, `log.p`), SVD
@@ -125,7 +125,7 @@ DONE       V0.4.2  →  Building blocks ported from R: least-squares QR,
 NOW        V0.4.3  →  R2's own maths (no system maths library; the same
                        bits on every OS with FMA), one NA module, lazy evaluation,
                        nlminb, R 4.6.2 as the reference, Linux downloads on
-                       glibc 2.35. 574 builtins, 951 tests, 85/85
+                       glibc 2.35. 578 builtins, 951 tests, 85/85
                        differential.
 Next       V0.5.0  →  Out-of-core training data (Arrow/Parquet + memmap),
                        so a corpus larger than RAM trains without a

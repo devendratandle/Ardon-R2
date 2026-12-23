@@ -82,8 +82,6 @@ answer `class()` more simply than in R:
 - **A data frame or matrix prints at most 20 rows** (then `... (n more
   rows)`); R prints them all (up to `max.print`). Values and layout of
   the printed rows match R.
-- `sapply` simplifies length-1 results to a vector; equal-length longer
-  results stay a list where R builds a matrix.
 - **Where R2's distributions differ from R, on purpose.** In extreme cases R is
   wrong and R2 is not, checked against a 340-digit reference or exact fractions:
   `pbeta(0.75, 1e4, 25, log.p = TRUE)` is -Inf in R and -2743.79 here;
@@ -102,7 +100,6 @@ answer `class()` more simply than in R:
 - **`rf` is two functions.** `rf(n, df1, df2)` with single numbers is R's F
   generator; with a formula or vectors it is R2's random forest. A forest needs
   more than one row, so the two never collide.
-- Taking a column of a matrix (`m[, 4]`) drops the row names R keeps.
 - **`qr()` differs from R in three places.** R2 chooses its own routine, so
   `LAPACK = TRUE` is accepted and changes nothing; R's LAPACK object (full column
   pivoting, `$rank` always `min(dim)`) is never returned. `qr()` of a model fit stops
@@ -130,10 +127,11 @@ answer `class()` more simply than in R:
 - **A missing name is the text `<NA>`.** `x[5]` and `x["z"]` print as in R, but
   `names(x["z"])` is the string "<NA>" where R has `NA`.
 - **A matrix holds doubles.** `is.integer(matrix(1:4, 2))` is FALSE and `m[0]` is
-  `numeric(0)`, where R says TRUE and `integer(0)`. A logical or character result
-  with two dimensions (`m > 2`) is a vector with `dim`, which prints, subsets and goes
-  through `apply`, `which(arr.ind = TRUE)`, `ifelse` and `g[i, j]` as R's does; `t()` of
-  one is not covered.
+  `numeric(0)`, where R says TRUE and `integer(0)`. Logical and text matrices keep
+  their type. A matrix of list elements is not supported, and `unique(m)` works on
+  the cells where R works on the rows.
+- **`cbind(...)` inside a function** names a column only from an explicit name
+  (`f(k = x)`); R also takes the variable's name through the dots.
 - **Dates print with R's layout but not its locale.** Date-times are UTC unless `tz`
   says otherwise, and `weekdays`/`months` are in English.
 - **`density()`'s `y` is the exact kernel sum**, where R bins the data and uses the

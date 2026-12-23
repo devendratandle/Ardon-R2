@@ -150,7 +150,18 @@ impl Engine {
                     _ => err!(Runtime, "|> rhs must be a function call"),
                 }
             }
-            Expr::Index { object, indices } => { let obj = self.eval_in(object, env)?; let mut ei = Vec::new(); for i in indices { ei.push(match i { Some(e) => Some(self.eval_in(e, env)?), None => None }); } self.index_obj(&obj, &ei) }
+            Expr::Index { object, indices } => { let obj = self.eval_in(object, env)?; let mut ei = Vec::new(); let mut drop = None;
+                for i in indices {
+                    // `drop = FALSE` is an argument of `[`, not an assignment
+                    if let Some(Expr::Assign { target, value, .. }) = i {
+                        if matches!(target.as_ref(), Expr::Symbol(s) if s.as_ref() == "drop") {
+                            drop = self.eval_in(value, env)?.as_logicals()?.first().copied().flatten();
+                            continue;
+                        }
+                    }
+                    ei.push(match i { Some(e) => Some(self.eval_in(e, env)?), None => None });
+                }
+                match drop { Some(d) if ei.len() == 2 => self.index_kept(&obj, &ei[0], &ei[1], d), _ => self.index_obj(&obj, &ei) } }
             Expr::DblIndex { object, index } => { let obj = self.eval_in(object, env)?; let idx = self.eval_in(index, env)?; self.dbl_index(&obj, &idx) }
             Expr::Dollar { object, field } => { let obj = self.eval_in(object, env)?; self.dollar(&obj, field) }
             Expr::Namespace { pkg, name } => {
@@ -429,7 +440,7 @@ impl Engine {
 
     /// Resolve the captured `...` (a List of (name,value)) in the current
     /// scope, if any. Used to expand `...` / `..N` in function bodies.
-    fn lookup_dots(&self, env: &EnvRef) -> Option<RVal> {
+    pub(crate) fn lookup_dots(&self, env: &EnvRef) -> Option<RVal> {
         // `...` is bound in the call frame, which heads the env chain.
         env.lookup("...").or_else(|| self.frames.last().and_then(|f| f.lookup("...")))
     }

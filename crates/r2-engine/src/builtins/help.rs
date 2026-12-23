@@ -394,6 +394,10 @@ fn explicit_help(topic: &str) -> Option<&'static str> {
   Set one attribute of x; NULL removes it.
   Example: y <- 1; attr(y, \"note\") <- \"hello\"",
         "diag<-" => "diag(x) <- value\n  Replace the main diagonal of a matrix; value has length 1 (recycled)\n  or min(nrow, ncol).\n  Example: m <- matrix(0, 3, 3); diag(m) <- 1",
+        "noquote" => "noquote(x)\n  Text that prints without its quotes.\n  Example: noquote(c(\"a\", \"b\"))",
+        "anyNA" => "anyNA(x)\n  TRUE when x holds a missing value: a vector, matrix or data frame.\n  Example: anyNA(c(1, NA))",
+        "dim<-" => "dim(x) <- c(nrow, ncol)\n  Lay the elements of x out as a matrix, column by column; NULL makes it\n  a plain vector again.\n  Example: x <- 1:6; dim(x) <- c(2, 3)",
+        "dimnames<-" => "dimnames(x) <- list(rows, columns)\n  Name the rows and columns of a matrix; NULL in either place leaves that\n  side unnamed.\n  Example: m <- matrix(1:4, 2); dimnames(m) <- list(c(\"a\", \"b\"), NULL)",
         "names<-" | "colnames<-" | "rownames<-" => "names(x) <- value, colnames(x) <- value, rownames(x) <- value\n  Replacement forms: set names on a vector/list, or the column/row\n  names of a data frame or matrix. Nested use works: names(x)[2] <- \"b\"",
         "chol" => "chol(x)\n  Cholesky factor of a symmetric positive-definite matrix: the upper\n  triangular R with t(R) %*% R == x.\n  Example: chol(crossprod(matrix(c(2, 1, 1, 3), 2)))",
         "is.ordered" =>"is.ordered(x)\n  TRUE for an ordered factor (factor(..., ordered = TRUE)).\n  Example: is.ordered(factor(c(\"s\", \"m\"), ordered = TRUE))",

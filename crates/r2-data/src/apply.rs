@@ -196,6 +196,7 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     // R's simplification: length-1 atomic results combine as c() would
     // (logical < integer < double < character), named by a character X.
     let x_names = result_names(&x, use_names(a), true, results.len());
+    if !simplify(a) { return Ok(listed(results, x_names.as_ref())); }
     match simplify_scalars(&results)? {
         Some(mut v) => {
             if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at)) = (&x_names, &mut v) {
@@ -203,8 +204,10 @@ pub fn bi_sapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
             }
             Ok(v)
         }
-        None => Ok(RVal::list(results.into_iter().enumerate()
-            .map(|(i, v)| (x_names.as_ref().map(|n| n[i].clone()), v)).collect())),
+        None => match columns_joined(&results, || joined(&results), x_names.clone())? {
+            Some(m) => Ok(m),
+            None => Ok(listed(results, x_names.as_ref())),
+        },
     }
 }
 
@@ -247,8 +250,12 @@ pub fn bi_vapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
     let items = x.to_items()?;
     let results = map_items_extra(ctx, &func, &items, &fun_extras(a, 3, &["X", "FUN", "FUN.VALUE", "USE.NAMES"]), env)?;
     if results.is_empty() { return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default())); }
-    let mut v = simplify_scalars(&results)?.ok_or_else(|| R2Err {
-        msg: "vapply: values must be length 1".into(), kind: ErrKind::Type })?;
+    let names = result_names(&x, use_names(a), true, results.len());
+    let mut v = match simplify_scalars(&results)? {
+        Some(v) => v,
+        None => return columns_joined(&results, || joined(&results), names)?.ok_or_else(|| R2Err {
+            msg: "values must be the same length".into(), kind: ErrKind::Type }),
+    };
     if let (Some(ns), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at))
         = (result_names(&x, use_names(a), true, results.len()), &mut v) {
         if at.names.is_none() { at.names = Some(ns); }
@@ -309,70 +316,77 @@ pub fn bi_mapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
 
 // ── apply (matrix margin = 1 row / 2 col) ───────────────────────────
 
+/// `apply(X, MARGIN, FUN, ..., simplify = TRUE)` over rows (1), columns (2) or
+/// cells (`c(1, 2)`). A data frame goes through `as.matrix`, so text cells
+/// stay text. Each slice carries the names of the other side, and results
+/// simplify as R's: one value each makes a named vector, one length a matrix.
 pub fn bi_apply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let arg0 = first_arg(a);
-    // A matrix's results are named only when its columns are, as in R.
-    let named = !matches!(&arg0, RVal::Matrix(m) if m.col_names.is_none());
-    let df = match arg0 {
-        RVal::DataFrame(df) => df,
-        // A matrix is handled as a data.frame of its columns, so the existing
-        // per-row (margin=1) / per-column (margin=2) logic applies unchanged.
-        RVal::Matrix(m) => {
-            let columns: Vec<(Arc<str>, RVal)> = (0..m.ncol).map(|j| {
-                let col: Vec<Real> = (0..m.nrow)
-                    .map(|i| { let v = m.data[j * m.nrow + i]; if v.is_nan() { None } else { Some(v) } })
-                    .collect();
-                let name = m.col_names.as_ref().map(|n| n[j].clone()).unwrap_or_else(|| Arc::from(format!("V{}", j + 1).as_str()));
-                (name, RVal::Numeric(col.into(), Attrs::default()))
-            }).collect();
-            DataFrame { columns, row_names: None }
-        }
-        _ => return Err(R2Err { msg: "apply needs data.frame or matrix".into(), kind: ErrKind::Type }),
-    };
-    let margin = nth_arg(a, 1).scalar_f64()?.unwrap_or(1.0) as i32;
-    let func = nth_arg(a, 2);
-
-    if margin == 2 {
-        // Per-column inputs
-        let inputs: Vec<RVal> = df.columns.iter().map(|(_, col)| col.clone()).collect();
-        let results = map_items(ctx, &func, &inputs, env)?;
-        let mut nums = Vec::new();
-        let mut all_scalar = true;
-        for r in &results {
-            match r {
-                RVal::Numeric(v, _) if v.len() == 1 => nums.push(v[0]),
-                _ => { all_scalar = false; break; }
-            }
-        }
-        if all_scalar {
-            let mut attrs = Attrs::default();
-            if named { attrs.names = Some(df.columns.iter().map(|(n, _)| n.clone()).collect()); }
-            Ok(RVal::Numeric(nums.into(), attrs))
-        } else {
-            Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect()))
-        }
-    } else {
-        // Per-row inputs
-        let nrow = df.nrow();
-        let rows: Vec<RVal> = (0..nrow).map(|r| {
-            let row: Vec<Real> = df.columns.iter().filter_map(|(_, col)| {
-                match col {
-                    RVal::Numeric(v, _) => v.get(r).copied(),
-                    RVal::Integer(v, _) => v.get(r).map(|x| x.map(|n| n as f64)),
-                    _ => None,
-                }
-            }).collect();
-            RVal::Numeric(row.into(), Attrs::default())
-        }).collect();
-        let results = map_items(ctx, &func, &rows, env)?;
-        let mut nums = Vec::new();
-        let mut all_scalar = true;
-        for r in &results {
-            match r { RVal::Numeric(v, _) if v.len() == 1 => nums.push(v[0]), _ => { all_scalar = false; break; } }
-        }
-        if all_scalar { Ok(RVal::Numeric(nums.into(), Attrs::default())) }
-        else { Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect())) }
+    let runtime = |msg: &str| R2Err { msg: msg.into(), kind: ErrKind::Runtime };
+    let mut x = first_arg(a);
+    if matches!(x, RVal::DataFrame(_)) {
+        x = ctx.ctx_call_fn(&RVal::BuiltinFn(Arc::from("as.matrix")), &[EvalArg { name: None, value: x }], env)?;
     }
+    let shape = shape_of(&x).ok_or_else(|| runtime("dim(X) must have a positive length"))?;
+    let own = |n: &str, pos: usize| arg_named(a, n).unwrap_or_else(|| nth_arg(a, pos));
+    let (margin, func) = (own("MARGIN", 1).as_reals()?, own("FUN", 2));
+    let extra: Vec<EvalArg> = a.iter().enumerate()
+        .filter(|(i, e)| match e.name.as_deref() { Some(n) => !matches!(n, "X" | "MARGIN" | "FUN" | "simplify"), None => *i > 2 })
+        .map(|(_, e)| e.clone()).collect();
+    let (nrow, ncol) = (shape.nrow, shape.ncol);
+    // a numeric matrix gives its slices without a copy of the whole
+    let numbers: Option<&[f64]> = if let RVal::Matrix(m) = &x { Some(&m.data) } else { None };
+    let cells = if numbers.is_some() { RVal::Null } else { cells_of(&x) };
+    let slice = |idx: &mut dyn Iterator<Item = usize>| match numbers {
+        Some(d) => RVal::Numeric(idx.map(|k| Some(d[k]).filter(|v| !v.is_nan())).collect::<Vec<Real>>().into(), Attrs::default()),
+        None => take(&cells, &idx.collect::<Vec<_>>()),
+    };
+    if margin == [Some(1.0), Some(2.0)] {
+        let items: Vec<RVal> = (0..nrow * ncol).map(|k| slice(&mut std::iter::once(k))).collect();
+        let results = map_items_extra(ctx, &func, &items, &extra, env)?;
+        return match simplify_scalars(&results)? {
+            Some(v) => with_shape(&v, shape),
+            None => Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect())),
+        };
+    }
+    let by_row = match margin[..] {
+        [Some(m)] if m == 1.0 => true,
+        [Some(m)] if m == 2.0 => false,
+        _ => return Err(runtime("'MARGIN' does not match dim(X)")),
+    };
+    let (count, own_names, slice_names) = if by_row { (nrow, shape.rows, shape.cols) } else { (ncol, shape.cols, shape.rows) };
+    let items: Vec<RVal> = (0..count).map(|k| {
+        let v = if by_row { slice(&mut (0..ncol).map(|j| j * nrow + k)) } else { slice(&mut (k * nrow..(k + 1) * nrow)) };
+        named(v, slice_names.as_ref())
+    }).collect();
+    let results = map_items_extra(ctx, &func, &items, &extra, env)?;
+    if !simplify(a) { return Ok(listed(results, own_names.as_ref())); }
+    if let Some(v) = simplify_scalars(&results)? { return Ok(named(cells_of(&v), own_names.as_ref())); }
+    match columns_joined(&results, || joined(&results), own_names.clone())? {
+        Some(m) => Ok(m),
+        None => Ok(listed(results, own_names.as_ref())),
+    }
+}
+
+/// `simplify` (TRUE unless given FALSE).
+fn simplify(a: &[EvalArg]) -> bool {
+    !matches!(arg_named(a, "simplify"), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)))
+}
+
+/// `c(results...)`.
+fn joined(results: &[RVal]) -> Result<RVal, R2Err> {
+    crate::concat::bi_c(&results.iter().map(|r| EvalArg { name: None, value: cells_of(r) }).collect::<Vec<_>>())
+}
+
+fn listed(results: Vec<RVal>, names: Option<&Vec<Arc<str>>>) -> RVal {
+    RVal::list(results.into_iter().enumerate().map(|(i, v)| (names.map(|n| n[i].clone()), v)).collect())
+}
+
+/// An atomic vector with these names, when there are any.
+fn named(mut v: RVal, names: Option<&Vec<Arc<str>>>) -> RVal {
+    if let (Some(n), RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at)) = (names, &mut v) {
+        at.names = Some(n.clone());
+    }
+    v
 }
 
 // tapply / aggregate / by / rowsum live in grouped.rs (the grouping block).

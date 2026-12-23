@@ -21,7 +21,7 @@
 
 use r2_kernel::smath;
 use r2_linalg::{dgesvd_full, dpotrf, dsyev_full};
-use r2_types::{Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal, Tensor};
+use r2_types::{cells_of, dim_labels, rval_length, take, with_shape, Attrs, ErrKind, EvalArg, Matrix, R2Err, RVal, Shape, Tensor};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -64,61 +64,66 @@ fn rnums(v: &[f64]) -> RVal {
 // matrix(), tensor(), t(), crossprod()
 // ─────────────────────────────────────────────────────────────────────
 
-/// `matrix(data, nrow=, ncol=)` — fill a Matrix with the given data.
+/// `matrix(data = NA, nrow, ncol, byrow = FALSE, dimnames = NULL)`. Numbers
+/// make a `Matrix`; logical and text data keep their type.
 pub fn bi_matrix(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let data: Vec<f64> = gv(a, 0).as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect(); // NA is NaN in a matrix; dropping it shifted every later cell
-    // R's matrix(data, nrow, ncol, byrow=FALSE) — nrow/ncol accept BOTH
-    // positional and named forms. Previously we only honoured named args,
-    // so `matrix(rnorm(1e6), 1000, 1000)` silently became 1e6×1.
-    let positional_nrow = a.get(1).filter(|p| p.name.is_none())
-        .and_then(|p| p.value.scalar_f64().ok().flatten());
-    let positional_ncol = a.get(2).filter(|p| p.name.is_none())
-        .and_then(|p| p.value.scalar_f64().ok().flatten());
-    let nrow = gn(a, "nrow").and_then(|v| v.scalar_f64().ok().flatten())
-        .or(positional_nrow)
-        .map(|n| n as usize);
-    let ncol = gn(a, "ncol").and_then(|v| v.scalar_f64().ok().flatten())
-        .or(positional_ncol)
-        .map(|n| n as usize);
-    let byrow = gn(a, "byrow").and_then(|v| v.as_logicals().ok())
-        .and_then(|v| v.first().copied().flatten()).unwrap_or(false);
-    let (nr, nc) = match (nrow, ncol) {
-        (Some(r), Some(c)) => (r, c),
-        (Some(r), None) => (r, (data.len() + r.saturating_sub(1)) / r.max(1)),
-        (None, Some(c)) => ((data.len() + c.saturating_sub(1)) / c.max(1), c),
-        (None, None) => (data.len(), 1),
-    };
-    check_alloc(nr * nc, 8)?;
-    let d = if byrow {
-        // R's byrow=TRUE: fill row-major, store column-major (R's convention).
-        let mut out = vec![0.0; nr * nc];
-        for i in 0..nr {
-            for j in 0..nc {
-                let src = i * nc + j;
-                if !data.is_empty() { out[j * nr + i] = data[src % data.len()]; }
-            }
+    const FORMALS: [&str; 5] = ["data", "nrow", "ncol", "byrow", "dimnames"];
+    let mut given: [Option<&RVal>; 5] = [None; 5];
+    for arg in a {
+        if let Some(n) = arg.name.as_deref() {
+            let k = FORMALS.iter().position(|f| *f == n).or_else(|| FORMALS.iter().position(|f| f.starts_with(n)));
+            if let Some(k) = k { given[k] = Some(&arg.value); }
         }
-        out
-    } else {
-        // Column-major fill (R default); data recycles, so matrix(1, 2, 2)
-        // is all ones (padding with 0 made it 1 0 0 0).
-        if data.is_empty() { vec![f64::NAN; nr * nc] }
-        else { (0..nr * nc).map(|k| data[k % data.len()]).collect() }
-    };
-
-    let mut m = Matrix::new(d, nr, nc);
-    // dimnames = list(rows, cols); either may be NULL
-    if let Some(RVal::List(dn, _)) = gn(a, "dimnames") {
-        let names = |v: Option<&(Option<Arc<str>>, RVal)>, len: usize| -> Option<Vec<Arc<str>>> {
-            match v.map(|x| &x.1) {
-                Some(RVal::Character(s, _)) if s.len() == len => Some(s.iter().map(|x| x.clone().unwrap_or_else(|| Arc::from("NA"))).collect()),
-                _ => None,
-            }
-        };
-        m.row_names = names(dn.first(), nr);
-        m.col_names = names(dn.get(1), nc);
     }
-    Ok(RVal::Matrix(m))
+    for arg in a.iter().filter(|x| x.name.is_none()) {
+        if let Some(slot) = given.iter_mut().find(|s| s.is_none()) { *slot = Some(&arg.value); }
+    }
+    let na = RVal::Logical(vec![None].into(), Attrs::default());
+    let data = given[0].unwrap_or(&na);
+    let n = rval_length(data);
+    let size = |k: usize| given[k].and_then(|v| v.scalar_f64().ok().flatten()).map(|x| x.max(0.0) as usize);
+    let (nr, nc) = match (size(1), size(2)) {
+        (Some(r), Some(c)) => (r, c),
+        (Some(r), None) => (r, n.div_ceil(r.max(1))),
+        (None, Some(c)) => (n.div_ceil(c.max(1)), c),
+        (None, None) => (n, 1),
+    };
+    let byrow = given[3].and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()).unwrap_or(false);
+    let total = nr.saturating_mul(nc);
+    check_alloc(total, 8)?;
+    if n > 1 && total > 0 && total % n != 0 {
+        let uneven = |d: usize| (n > d && n % d != 0) || (n < d && d % n != 0);
+        r2_types::na::warn(if uneven(nr) { format!("data length [{n}] is not a sub-multiple or multiple of the number of rows [{nr}]") }
+            else if uneven(nc) { format!("data length [{n}] is not a sub-multiple or multiple of the number of columns [{nc}]") }
+            else { format!("data length differs from size of matrix: [{n} != {nr} x {nc}]") });
+    }
+    let mut shape = Shape { nrow: nr, ncol: nc, rows: None, cols: None };
+    if let Some(RVal::List(dn, _)) = given[4] {
+        if let Some((_, v)) = dn.first() { shape.rows = dim_labels(v, nr, 1)?; }
+        if let Some((_, v)) = dn.get(1) { shape.cols = dim_labels(v, nc, 2)?; }
+    }
+    // the element of `data` each cell takes, column by column
+    let from = |k: usize| if byrow { (k % nr) * nc + k / nr } else { k };
+    if matches!(data, RVal::Logical(..) | RVal::Character(..) | RVal::Factor(_)) {
+        let cells = cells_of(data);
+        let filled = if n > 0 { take(&cells, &(0..total).map(|k| from(k) % n).collect::<Vec<_>>()) }
+            else if matches!(cells, RVal::Logical(..)) { RVal::Logical(vec![None; total].into(), Attrs::default()) }
+            else { RVal::Character(vec![None; total].into(), Attrs::default()) };
+        return with_shape(&filled, shape);
+    }
+    // NA is NaN in a matrix
+    let column;
+    let owned: Vec<f64>;
+    let v: &[f64] = match data {
+        RVal::Matrix(m) => &m.data,
+        RVal::Numeric(x, _) => { column = x.columnar(); column.values() }
+        _ => { owned = data.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect(); &owned }
+    };
+    let cells: Vec<f64> = if n == 0 { vec![f64::NAN; total] }
+        else if n == total && !byrow { v.to_vec() }
+        else if n == total { (0..nc).flat_map(|j| (0..nr).map(move |i| v[i * nc + j])).collect() }
+        else { (0..total).map(|k| v[from(k) % n]).collect() };
+    Ok(RVal::Matrix(shape.matrix(cells)))
 }
 
 /// `tensor(data, shape=)` — n-dimensional tensor constructor.

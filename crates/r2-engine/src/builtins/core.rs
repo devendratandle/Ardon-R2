@@ -33,10 +33,23 @@ pub(crate) fn bi_length(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     }
     Ok(rint(rval_length(&gv(a,0)) as i32))
 }
+/// `noquote(x)`: text that prints without its quotes.
+pub(crate) fn bi_noquote(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let mut x = gv(a, 0);
+    if let RVal::Character(_, at) = &mut x { at.set_classes(vec![Arc::from("noquote")]); }
+    Ok(x)
+}
+/// `anyNA(x)`: does a vector, matrix, list or data frame hold a missing value?
+pub(crate) fn bi_any_na(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let found = bi_is_na(e, &a[..1.min(a.len())], env)?.as_logicals()?.contains(&Some(true));
+    Ok(rbool(found))
+}
 pub(crate) fn bi_print(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     // print(x, digits = n): n significant digits for this one print
     let digits = a.iter().find(|x| x.name.as_deref() == Some("digits"))
         .and_then(|x| x.value.scalar_f64().ok().flatten());
+    let bare = a.iter().any(|x| x.name.as_deref() == Some("quote") && matches!(&x.value, RVal::Logical(q, _) if q.first() == Some(&Some(false))));
+    if bare { return r2_types::without_quotes(|| print_value(e, a, env)); }
     match digits {
         Some(d) if d >= 1.0 => r2_types::with_print_digits(d as usize, || print_value(e, a, env)),
         _ => print_value(e, a, env),

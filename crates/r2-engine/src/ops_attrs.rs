@@ -289,6 +289,14 @@ pub(crate) fn shaped_like(test: &RVal, out: RVal) -> RVal {
     with_attrs(out, keep)
 }
 
+/// Functions that take a matrix as numbers, whatever its cells are.
+pub(crate) fn wants_numbers(f: &str) -> bool {
+    matches!(f, "solve" | "det" | "determinant" | "chol" | "chol2inv" | "svd" | "eigen" | "qr" | "crossprod" | "tcrossprod" | "diag"
+        | "cor" | "cov" | "var" | "scale" | "sweep" | "dist" | "kmeans" | "prcomp" | "princomp" | "hclust" | "cmdscale" | "lower.tri" | "upper.tri"
+        | "row" | "col" | "kronecker" | "max.col" | "image" | "heatmap" | "contour" | "persp" | "matplot" | "barplot"
+        | "chisq.test" | "fisher.test" | "mcnemar.test")
+}
+
 /// The arguments with a matrix-shaped first one (a logical matrix, say) made
 /// a `Matrix`, for the functions that take only that.
 pub(crate) fn matrix_first(a: &[EvalArg]) -> Vec<EvalArg> {

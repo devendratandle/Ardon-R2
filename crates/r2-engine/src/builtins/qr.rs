@@ -4,7 +4,7 @@
 use r2_base::qr_ops as ops;
 use r2_types::{EnvRef, EvalArg, R2Err, RVal};
 
-use super::coerce::bi_as_matrix;
+use super::cells::bi_as_matrix;
 use crate::Engine;
 
 /// `a` with its first data-frame argument turned into a matrix, as `as.matrix`.

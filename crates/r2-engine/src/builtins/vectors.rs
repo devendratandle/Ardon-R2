@@ -5,7 +5,6 @@
 //! and an ordinary position in a vector; dropping one shifts every value
 //! after it, which is a wrong answer and not a missing one.
 
-use r2_kernel::smath;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
 use std::sync::Arc;
@@ -92,39 +91,6 @@ pub(crate) fn bi_union(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 pub(crate) fn bi_intersect(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { set_op(e, a, SetOp::Intersect) }
 pub(crate) fn bi_setdiff(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { set_op(e, a, SetOp::Diff) }
 
-/// `outer(X, Y, FUN = "*")`. A matrix holds NA as NaN.
-pub(crate) fn bi_outer(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let xs = e.as_reals(&gv(a, 0))?;
-    let ys = e.as_reals(&gv(a, 1))?;
-    let fun = gn(a, "FUN").or_else(|| if a.len() > 2 && a[2].name.is_none() { Some(gv(a, 2)) } else { None });
-    let (m, n) = (xs.len(), ys.len());
-    let op: Option<char> = match &fun {
-        Some(RVal::Character(cv, _)) => cv.first().and_then(|o| o.as_ref()).and_then(|s| s.chars().next()),
-        None => Some('*'),
-        _ => None,
-    };
-    let mut data = vec![0.0; m * n];
-    for j in 0..n {
-        for i in 0..m {
-            let (x, y) = (xs[i].unwrap_or(f64::NAN), ys[j].unwrap_or(f64::NAN));
-            data[j * m + i] = match op {
-                Some('*') => x * y,
-                Some('+') => x + y,
-                Some('-') => x - y,
-                Some('/') => x / y,
-                // NA^0 and 1^NA are 1, as powf has it
-                Some('^') => smath::pow(x, y),
-                _ => {
-                    // FUN is a function value: apply it element by element.
-                    let arg = |v: Real| EvalArg { name: None, value: RVal::Numeric(vec![v].into(), Attrs::default()) };
-                    let r = e.call_fn(fun.as_ref().unwrap(), &[arg(xs[i]), arg(ys[j])], env)?;
-                    e.scalar_f64(&r)?.unwrap_or(f64::NAN)
-                }
-            };
-        }
-    }
-    Ok(RVal::Matrix(Matrix::new(data, m, n)))
-}
 
 /// `ave(x, ..., FUN = mean)`: each element replaced by `FUN` of its group,
 /// the groups being the combinations of the factors in `...`. `FUN` may

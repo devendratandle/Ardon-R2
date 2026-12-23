@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 574 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 578 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -91,7 +91,11 @@ numeric(n)          Zero numeric vector of length n
 integer(n)          Zero integer vector
 character(n)        Empty-string vector
 logical(n)          FALSE vector
-as.matrix(x)        Coerce data.frame/vector to a matrix
+as.matrix(x)        Coerce data.frame/vector to a matrix (text if any column is text)
+dim(x) <- c(r,c)    Lay a vector out as a matrix; NULL undoes it
+dimnames(x) <- list(r,c)  Name the rows and columns of a matrix
+noquote(x)          Text that prints without quotes
+anyNA(x)            TRUE if x holds a missing value
 as.vector(x)        Strip attributes to a plain vector
 as.list(x)          Coerce to a list (df → list of columns)
 is.function(x)      Test if a function (closure)

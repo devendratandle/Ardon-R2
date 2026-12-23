@@ -80,25 +80,23 @@ fn runtime_err(msg: &str) -> R2Err {
 // Case + slice
 // ─────────────────────────────────────────────────────────────────────
 
-pub fn bi_toupper(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Character(v, _) => Ok(RVal::Character(
-            v.iter().map(|x| x.as_ref().map(|s| Arc::from(s.to_uppercase().as_str()))).collect(),
-            Attrs::default(),
-        )),
-        _ => Err(type_err("toupper needs character")),
-    }
+/// `f` on every string of `v`; names, dim and dimnames stay.
+fn map_text(a: &[EvalArg], f: impl Fn(&str) -> String) -> Result<RVal, R2Err> {
+    let x = gv(a, 0);
+    let kept = match &x {
+        RVal::Character(_, at) => {
+            let mut out = Attrs { names: at.names.clone(), dim: at.dim.clone(), ..Default::default() };
+            if let Some(dn) = at.custom.get("dimnames") { out.custom.insert(Arc::from("dimnames"), dn.clone()); }
+            out
+        }
+        _ => Attrs::default(),
+    };
+    let text = r2_types::factor_labels(&x).ok_or_else(|| type_err("a character vector is needed"))?.0;
+    Ok(RVal::Character(text.iter().map(|s| s.as_ref().map(|s| Arc::from(f(s).as_str()))).collect(), kept))
 }
 
-pub fn bi_tolower(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Character(v, _) => Ok(RVal::Character(
-            v.iter().map(|x| x.as_ref().map(|s| Arc::from(s.to_lowercase().as_str()))).collect(),
-            Attrs::default(),
-        )),
-        _ => Err(type_err("tolower needs character")),
-    }
-}
+pub fn bi_toupper(a: &[EvalArg]) -> Result<RVal, R2Err> { map_text(a, str::to_uppercase) }
+pub fn bi_tolower(a: &[EvalArg]) -> Result<RVal, R2Err> { map_text(a, str::to_lowercase) }
 
 pub fn bi_substr(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // VECTORIZED over the input vector (was first-element-only, so
@@ -462,14 +460,11 @@ pub fn bi_to_string(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(rstr(&to_string_elems(&gv(a, 0)).join(&sep)))
 }
 
+/// `nchar(x, type = "chars")`: characters, or bytes with `type = "bytes"`.
 pub fn bi_nchar(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    match &gv(a, 0) {
-        RVal::Character(v, _) => Ok(RVal::Integer(
-            v.iter().map(|x| x.as_ref().map(|s| s.len() as i32)).collect(),
-            Attrs::default(),
-        )),
-        _ => Err(type_err("nchar needs character")),
-    }
+    let bytes = matches!(gn(a, "type"), Some(RVal::Character(t, _)) if t.first().cloned().flatten().as_deref() == Some("bytes"));
+    let RVal::Character(text, kept) = map_text(a, str::to_string)? else { return Err(type_err("nchar needs character")) };
+    Ok(RVal::Integer(text.iter().map(|x| x.as_ref().map(|s| if bytes { s.len() } else { s.chars().count() } as i32)).collect(), kept))
 }
 
 pub fn bi_trimws(a: &[EvalArg]) -> Result<RVal, R2Err> {

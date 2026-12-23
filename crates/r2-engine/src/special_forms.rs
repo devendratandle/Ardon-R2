@@ -42,7 +42,7 @@ impl Engine {
                 let arg = args.first().map(|a| a.value.clone()).unwrap_or(Expr::NullLit);
                 RVal::Lang(Arc::new(self.bquote_walk(&arg, env)?))
             }
-            "data.frame" => self.nse_data_frame(func, args, env)?,
+            "data.frame" | "cbind" | "rbind" => self.nse_data_frame(func, args, env)?,
             "tryCatch" => self.nse_try_catch(args, env)?,
             // suppressWarnings(expr): run expr, drop the warnings it raised.
             "suppressWarnings" if !args.is_empty() => {
@@ -264,10 +264,18 @@ impl Engine {
     fn nse_data_frame(&mut self, func: &Expr, args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
         let f = self.eval_in(func, env)?;
         let mut ea = Vec::with_capacity(args.len());
+        // only the builtins take a variable's name from the call
+        let builtin = matches!(f, RVal::BuiltinFn(_));
         for a in args {
+            if matches!(a.value, Expr::Dots) {
+                if let Some(RVal::List(dots, _)) = self.lookup_dots(env) {
+                    ea.extend(dots.into_iter().map(|(name, value)| EvalArg { name, value }));
+                }
+                continue;
+            }
             let val = self.eval_in(&a.value, env)?;
             let name = a.name.clone().or_else(|| match &a.value {
-                Expr::Symbol(s) => Some(s.clone()),
+                Expr::Symbol(s) if builtin => Some(s.clone()),
                 _ => None,
             });
             ea.push(EvalArg { name, value: val });

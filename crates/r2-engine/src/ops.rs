@@ -33,9 +33,10 @@ impl Engine {
                     // inner product; else it is a row or a column, whichever fits.
                     let mat = |v: &RVal| -> Result<(Matrix, bool), R2Err> {
                         if let RVal::Matrix(m) = v { return Ok((m.clone(), false)); }
+                        let shape = shape_of(v);
                         let d: Vec<f64> = self.as_reals(v)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
                         let n = d.len();
-                        Ok((Matrix::new(d, n, 1), true))
+                        Ok(match shape { Some(s) => (s.matrix(d), false), None => (Matrix::new(d, n, 1), true) })
                     };
                     let ((a, a_vec), (b, b_vec)) = (mat(lhs)?, mat(rhs)?);
                     let lm = if a_vec && (b_vec || a.nrow == b.nrow) { a.transpose() } else { a };

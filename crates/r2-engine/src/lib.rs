@@ -54,6 +54,7 @@ pub fn __rout(s: &str) { r2_types::out::rout(s); }
 pub fn __rerr(s: &str) { r2_types::out::rerr(s); }
 
 mod builtins;
+use builtins::cells::*;
 use builtins::core::*;
 use builtins::math_extra::*;
 use builtins::env_access::*;
@@ -609,25 +610,7 @@ pub(crate) fn val_to_str(v: &RVal) -> String { match v { RVal::Numeric(v,_) => v
 // ═══════════════════════════════════════════════════════════════════════
 
 // Phase R.4: matrix/tensor/t/crossprod moved to r2-linalg::ops.
-fn bi_matrix(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_base::linalg_ops::bi_matrix(a) }
 fn bi_tensor(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_base::linalg_ops::bi_tensor(a) }
-fn bi_transpose(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    match a.first().map(|x| &x.value) {
-        Some(RVal::DataFrame(_)) => r2_base::linalg_ops::bi_transpose(&[EvalArg { name: None, value: builtins::coerce::bi_as_matrix(e, a, env)? }]),
-        // logical or text cells keep their type
-        Some(v) if !matches!(v, RVal::Matrix(_)) => {
-            let Some(s) = shape_of(v) else { return r2_base::linalg_ops::bi_transpose(a) };
-            let from: Vec<usize> = (0..s.nrow).flat_map(|i| (0..s.ncol).map(move |j| (i, j))).map(|(i, j)| j * s.nrow + i).collect();
-            let at = Shape { nrow: s.ncol, ncol: s.nrow, rows: s.cols, cols: s.rows }.attrs();
-            Ok(match take(v, &from) {
-                RVal::Numeric(x, _) => RVal::Numeric(x, at), RVal::Integer(x, _) => RVal::Integer(x, at),
-                RVal::Logical(x, _) => RVal::Logical(x, at), RVal::Character(x, _) => RVal::Character(x, at),
-                other => other,
-            })
-        }
-        _ => r2_base::linalg_ops::bi_transpose(a),
-    }
-}
 fn bi_crossprod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_base::linalg_ops::bi_crossprod(a) }
 
 // ═══════════════════════════════════════════════════════════════════════

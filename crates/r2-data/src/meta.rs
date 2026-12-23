@@ -165,15 +165,33 @@ fn head_tail(a: &[EvalArg], tail: bool) -> Result<RVal, R2Err> {
         }
         RVal::Matrix(m) => {
             let idx = pick(m.nrow);
+            let row_labels = |names: &Names| labels_of_rows(names, &idx, tail);
             let mut data = Vec::with_capacity(idx.len() * m.ncol);
             for c in 0..m.ncol { for &r in &idx { data.push(m.get(r, c)); } }
             let mut out = Matrix::new(data, idx.len(), m.ncol);
             out.col_names = m.col_names.clone();
-            out.row_names = m.row_names.as_ref().map(|rn| idx.iter().map(|&i| rn[i].clone()).collect());
+            out.row_names = row_labels(&m.row_names);
             RVal::Matrix(out)
+        }
+        other if shape_of(other).is_some() => {
+            let Some(s) = shape_of(other) else { unreachable!() };
+            let idx = pick(s.nrow);
+            let row_labels = |names: &Names| labels_of_rows(names, &idx, tail);
+            let cells: Vec<usize> = (0..s.ncol).flat_map(|j| idx.iter().map(move |i| j * s.nrow + i)).collect();
+            let rows = row_labels(&s.rows);
+            r2_types::with_shape(&take(&r2_types::cells_of(other), &cells), r2_types::Shape { nrow: idx.len(), ncol: s.ncol, rows, cols: s.cols })?
         }
         other => cut(other, &pick(r2_types::rval_length(other))),
     })
+}
+
+/// The names of the rows kept; `tail` gives unnamed ones their number, "[5,]".
+fn labels_of_rows(names: &Names, idx: &[usize], tail: bool) -> Names {
+    match names {
+        Some(n) => Some(idx.iter().map(|&i| n[i].clone()).collect()),
+        None if tail => Some(idx.iter().map(|&i| Arc::from(format!("[{},]", i + 1).as_str())).collect()),
+        None => None,
+    }
 }
 
 /// `x[idx]` for a column or vector, keeping its class (a `Date` stays a

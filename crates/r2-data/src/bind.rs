@@ -9,74 +9,107 @@
 //! the code changes.
 
 use r2_types::*;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 fn rows_differ(a: usize, b: usize) -> R2Err {
     R2Err { msg: format!("arguments imply differing number of rows: {a}, {b}"), kind: ErrKind::Runtime }
 }
 
-/// Coerce an `RVal` to (data, nrows, ncols) in column-major f64 form.
-/// Used by both cbind (vector→1col) and rbind (vector→1row).
-pub(crate) fn coerce_to_columns(v: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
-    match v {
-        RVal::Matrix(m) => Ok((m.data.to_vec(), m.nrow, m.ncol)),
-        RVal::Numeric(vs, _) => {
-            let n = vs.len();
-            let data: Vec<f64> = vs.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-            Ok((data, n, 1))
-        }
-        RVal::Integer(vs, _) => {
-            let n = vs.len();
-            let data: Vec<f64> = vs.iter().map(|x| x.map(|i| i as f64).unwrap_or(f64::NAN)).collect();
-            Ok((data, n, 1))
-        }
-        RVal::Logical(vs, _) => {
-            let n = vs.len();
-            let data: Vec<f64> = vs.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 }).unwrap_or(f64::NAN)).collect();
-            Ok((data, n, 1))
-        }
-        _ => Err(R2Err {
-            msg: format!("cbind/rbind: cannot coerce {} to numeric matrix", v.type_name()),
-            kind: ErrKind::Type,
-        }),
-    }
-}
-
 fn all_dataframes(a: &[EvalArg]) -> bool {
     !a.is_empty() && a.iter().all(|x| matches!(x.value, RVal::DataFrame(_)))
 }
 
-/// The extent `cbind` and `rbind` share. Matrices fix it and must agree on it;
-/// with none, the longest vector does.
-fn shared_extent(a: &[EvalArg], side: &str, of: fn(&Matrix) -> usize) -> Result<usize, R2Err> {
-    let (mut fixed, mut longest) = (None, 0);
-    for (i, arg) in a.iter().enumerate() {
-        match &arg.value {
-            RVal::Null => {}
-            RVal::Matrix(m) => match fixed {
-                None => fixed = Some(of(m)),
-                Some(e) if e != of(m) => return Err(R2Err {
-                    msg: format!("number of {side} of matrices must match (see arg {})", i + 1),
-                    kind: ErrKind::Runtime,
-                }),
-                _ => {}
-            },
-            other => longest = longest.max(coerce_to_columns(other)?.1),
+/// One argument of a matrix `cbind`/`rbind`: its cells, and what it brings of
+/// the shared side and of the side being joined.
+struct Block<'a> { value: RVal, shape: Option<Shape>, name: Option<&'a Arc<str>>, names: Names, arg: usize }
+
+/// The matrix form of `cbind` (`by_col`) and `rbind`: text if any argument is
+/// text, logical if all are, else numbers. Matrices fix the shared extent, and
+/// vectors recycle to it.
+fn bind_cells(a: &[EvalArg], by_col: bool) -> Result<RVal, R2Err> {
+    let fail = |msg: String| Err(R2Err { msg, kind: ErrKind::Runtime });
+    let side = if by_col { "rows" } else { "columns" };
+    let mut blocks = Vec::with_capacity(a.len());
+    for (i, x) in a.iter().enumerate() {
+        if matches!(x.value, RVal::Null) { continue; }
+        // a factor contributes its codes, as in R
+        let value = match &x.value {
+            RVal::Factor(f) => RVal::Integer(f.codes.iter().map(|c| c.map(|c| c as i32 + 1)).collect(), Attrs::default()),
+            v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..) | RVal::Character(..) | RVal::Matrix(_)) => v.clone(),
+            v => return Err(R2Err { msg: format!("cbind/rbind: cannot coerce {} to a matrix", v.type_name()), kind: ErrKind::Type }),
+        };
+        let names = match &value {
+            RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) => at.names.clone(),
+            _ => None,
+        };
+        blocks.push(Block { shape: shape_of(&value), value, name: x.name.as_ref(), names, arg: i + 1 });
+    }
+    if blocks.is_empty() { return Ok(RVal::Null); }
+    let shared = |s: &Shape| if by_col { s.nrow } else { s.ncol };
+    let mut fixed = None;
+    for b in &blocks {
+        let Some(s) = &b.shape else { continue };
+        match fixed {
+            Some(e) if e != shared(s) => return fail(format!("number of {side} of matrices must match (see arg {})", b.arg)),
+            _ => fixed = Some(shared(s)),
         }
     }
-    Ok(fixed.unwrap_or(longest))
-}
-
-/// A vector recycled or cut to `extent`, warning as R does when it does not
-/// divide evenly. An empty vector drops out unless everything is empty.
-fn recycled(v: &RVal, extent: usize, call: &str, side: &str, arg: usize) -> Result<Option<Vec<f64>>, R2Err> {
-    let (d, n, _) = coerce_to_columns(v)?;
-    if n == 0 { return Ok(if extent == 0 { Some(d) } else { None }); }
-    if extent % n != 0 {
-        r2_types::out::rerr(&format!("Warning: {call}: number of {side} of result is not a multiple of vector length (arg {})
-", arg + 1));
+    let extent = fixed.unwrap_or_else(|| blocks.iter().map(|b| rval_length(&b.value)).max().unwrap_or(0));
+    // an empty vector drops out unless everything is empty
+    blocks.retain(|b| b.shape.is_some() || extent == 0 || rval_length(&b.value) > 0);
+    let mut own = None; // names of the shared side: a matrix's, else a vector's
+    let mut joined: Vec<Arc<str>> = Vec::new();
+    let (mut widths, mut any_names) = (Vec::with_capacity(blocks.len()), false);
+    for b in &blocks {
+        let (width, along, across) = match &b.shape {
+            Some(s) if by_col => (s.ncol, s.cols.clone(), s.rows.clone()),
+            Some(s) => (s.nrow, s.rows.clone(), s.cols.clone()),
+            None => {
+                let n = rval_length(&b.value);
+                if n > 0 && extent % n != 0 { r2_types::na::warn(format!("number of {side} of result is not a multiple of vector length (arg {})", b.arg)); }
+                (1, b.name.map(|n| vec![n.clone()]), b.names.clone().filter(|n| n.len() == extent))
+            }
+        };
+        if own.is_none() { own = across; }
+        any_names |= along.is_some();
+        joined.extend(along.unwrap_or_else(|| vec![Arc::from(""); width]));
+        widths.push(width);
     }
-    Ok(Some((0..extent).map(|i| d[i % n]).collect()))
+    let total: usize = widths.iter().sum();
+    let joined = any_names.then_some(joined);
+    let shape = if by_col { Shape { nrow: extent, ncol: total, rows: own, cols: joined } } else { Shape { nrow: total, ncol: extent, rows: joined, cols: own } };
+    macro_rules! laid { ($parts:expr) => {{
+        let parts = $parts;
+        let mut out = Vec::with_capacity(extent * total);
+        if by_col {
+            for (p, w) in parts.iter().zip(&widths) { 
+                if p.len() == extent * w { out.extend_from_slice(p); }
+                else if !p.is_empty() { out.extend((0..extent * w).map(|k| p[k % p.len()].clone())); }
+            }
+        } else {
+            for j in 0..extent {
+                for ((p, w), b) in parts.iter().zip(&widths).zip(&blocks) {
+                    if b.shape.is_some() { out.extend_from_slice(&p[j * w..(j + 1) * w]); } else { out.push(p[j % p.len()].clone()); }
+                }
+            }
+        }
+        out
+    }} }
+    if blocks.iter().any(|b| matches!(b.value, RVal::Character(..))) {
+        let cells: Vec<Character> = laid!(blocks.iter().map(|b| labels_of(&cells_of(&b.value))).collect::<Vec<_>>());
+        return with_shape(&RVal::Character(cells.into(), Attrs::default()), shape);
+    }
+    if blocks.iter().all(|b| matches!(b.value, RVal::Logical(..))) {
+        let cells: Vec<Logical> = laid!(blocks.iter().map(|b| b.value.as_logicals()).collect::<Result<Vec<_>, _>>()?);
+        return with_shape(&RVal::Logical(cells.into(), Attrs::default()), shape);
+    }
+    // numbers go straight from a matrix's own cells
+    let parts: Vec<Cow<[f64]>> = blocks.iter().map(|b| Ok(match &b.value {
+        RVal::Matrix(m) => Cow::Borrowed(&m.data[..]),
+        v => Cow::Owned(v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect()),
+    })).collect::<Result<_, R2Err>>()?;
+    Ok(RVal::Matrix(shape.matrix(laid!(parts))))
 }
 
 /// rbind — stack rows. data.frame path stacks per-column with type checks;
@@ -86,7 +119,7 @@ fn labels_of(v: &RVal) -> Vec<Option<Arc<str>>> {
     match v {
         RVal::Factor(f) => f.codes.iter().map(|c| c.and_then(|k| f.levels.get(k as usize).cloned())).collect(),
         RVal::Character(c, _) => c.to_vec(),
-        other => (0..rval_length(other)).map(|i| Some(Arc::from(take(other, &[i]).to_string().trim_start_matches("[1] ")))).collect(),
+        other => factor_labels(other).map(|(l, _)| l).unwrap_or_default(),
     }
 }
 
@@ -165,29 +198,7 @@ pub fn bi_rbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Ok(RVal::DataFrame(DataFrame { columns, row_names: None }));
     }
 
-    // Matrix path
-    let ncol = shared_extent(a, "columns", |m| m.ncol)?;
-    let mut blocks: Vec<(Vec<f64>, usize, usize)> = Vec::with_capacity(a.len());
-    for (i, arg) in a.iter().enumerate() {
-        match &arg.value {
-            RVal::Null => {}
-            RVal::Matrix(m) => blocks.push((m.data.to_vec(), m.nrow, m.ncol)),
-            other => if let Some(d) = recycled(other, ncol, "rbind", "columns", i)? { blocks.push((d, 1, ncol)); },
-        }
-    }
-    if blocks.is_empty() { return Ok(RVal::Null); }
-    let total_rows: usize = blocks.iter().map(|(_, r, _)| *r).sum();
-    let mut data = vec![0.0; total_rows * ncol];
-    for j in 0..ncol {
-        let mut row_offset = 0;
-        for (b_data, b_nrow, _) in &blocks {
-            for i in 0..*b_nrow {
-                data[j * total_rows + row_offset + i] = b_data[j * b_nrow + i];
-            }
-            row_offset += b_nrow;
-        }
-    }
-    Ok(RVal::Matrix(Matrix::new(data, total_rows, ncol)))
+    bind_cells(a, false)
 }
 
 /// cbind — append columns. data.frame path concatenates columns;
@@ -238,39 +249,7 @@ pub fn bi_cbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Ok(RVal::DataFrame(DataFrame { columns, row_names }));
     }
 
-    // Matrix path
-    let nrow = shared_extent(a, "rows", |m| m.nrow)?;
-    let mut blocks: Vec<(Vec<f64>, usize, usize, Option<Vec<Arc<str>>>)> = Vec::with_capacity(a.len());
-    let mut any_names = false;
-    for (i, arg) in a.iter().enumerate() {
-        let names: Option<Vec<Arc<str>>> = match &arg.value {
-            RVal::Matrix(m) => m.col_names.clone(),
-            _ => arg.name.as_ref().map(|n| vec![n.clone()]),
-        };
-        let (data, ncol) = match &arg.value {
-            RVal::Null => continue,
-            RVal::Matrix(m) => (m.data.to_vec(), m.ncol),
-            other => match recycled(other, nrow, "cbind", "rows", i)? { Some(d) => (d, 1), None => continue },
-        };
-        if names.is_some() { any_names = true; }
-        blocks.push((data, nrow, ncol, names));
-    }
-    if blocks.is_empty() { return Ok(RVal::Null); }
-    let total_cols: usize = blocks.iter().map(|(_, _, c, _)| *c).sum();
-    let mut data = Vec::with_capacity(nrow * total_cols);
-    let mut col_names: Vec<Arc<str>> = Vec::with_capacity(total_cols);
-    for (b_data, _, b_ncol, b_names) in &blocks {
-        data.extend_from_slice(b_data);
-        match b_names {
-            Some(ns) if ns.len() == *b_ncol => col_names.extend(ns.iter().cloned()),
-            _ => for _ in 0..*b_ncol {
-                col_names.push(Arc::from(format!("V{}", col_names.len() + 1).as_str()));
-            }
-        }
-    }
-    let mut m = Matrix::new(data, nrow, total_cols);
-    if any_names { m.col_names = Some(col_names); }
-    Ok(RVal::Matrix(m))
+    bind_cells(a, true)
 }
 
 #[cfg(test)]

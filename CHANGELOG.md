@@ -8,6 +8,31 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Matrices of text and logical cells — 2026-12-23
+
+- **`matrix()` takes text**, and logical data stays logical. `cbind`, `rbind`,
+  `as.matrix`, `t`, `apply`, `sapply`, `outer`, `ifelse`, `head`, `toupper`, `str`
+  and printing work on such matrices, with row and column names kept.
+- **`m[i, j] <- value` works for every cell type**; text put into a numeric matrix
+  turns it into text, as in R. Filling a matrix in a loop is about 3x faster.
+- New: `dim(x) <- `, `dimnames(x) <- `, `noquote()`, `anyNA()`,
+  `print(x, quote = FALSE)`, `drop = FALSE` in `x[i, j, drop = FALSE]`.
+- `sapply`, `vapply` and `apply` build a matrix from results of one length, and
+  `apply` passes extra arguments on and names its results.
+- `matrix()` warns when the data do not fit, as R does. `cbind(x, y)` names its
+  columns after the variables.
+- `matrix`, `cbind`, `rbind` and `apply` by row are 2 to 5x faster on numbers.
+
+**Wrong answers fixed**
+
+- `df[1, "a"]` and `df[rows, "a"]` returned a data frame; they give the values.
+  Date columns stay dates when rows are taken.
+- `x[i, j, drop = FALSE]` was an error and overwrote a variable called `drop`.
+- `as.matrix(df)` dropped text columns and turned factors into codes; `apply(df, 1, f)`
+  skipped text columns.
+- A function such as `function(r) r * 2` lost the names of its argument.
+- `nchar("é")` counted bytes (2); it counts characters (1).
+
 ### Arithmetic, comparisons and functions on data frames — 2026-12-23
 
 - **`df * 2`, `df1 + df2`, `df / rowSums(df)`, `-df`** and every other

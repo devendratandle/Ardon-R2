@@ -56,6 +56,12 @@ impl Engine {
         if args.iter().any(|a| matches!(a.value, RVal::DataFrame(_))) {
             if let Some(r) = self.frame_call(bare, args, env) { return r; }
         }
+        // Numeric linear algebra reads TRUE and FALSE as 1 and 0.
+        let counted: Vec<EvalArg>;
+        let args = if crate::ops_attrs::wants_numbers(bare) && args.iter().any(|a| matches!(a.value, RVal::Logical(..))) {
+            counted = args.iter().map(|a| crate::ops_attrs::matrix_first(std::slice::from_ref(a)).remove(0)).collect();
+            &counted[..]
+        } else { args };
         // Normal resolution through search order
         let Some((f, _pkg)) = self.registry.resolve(name.as_ref()) else {
             return err!(Runtime, "unknown function '{}'", name);

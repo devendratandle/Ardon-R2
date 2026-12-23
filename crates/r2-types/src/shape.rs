@@ -57,6 +57,55 @@ impl Shape {
     }
 }
 
+/// The elements of a matrix or a shaped vector without dim, dimnames or
+/// names. A numeric matrix's NaN is NA, as everywhere in R2.
+pub fn cells_of(v: &RVal) -> RVal {
+    let at = Attrs::default;
+    match v {
+        RVal::Matrix(m) => RVal::Numeric(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<Real>>().into(), at()),
+        RVal::Numeric(x, _) => RVal::Numeric(x.clone(), at()),
+        RVal::Integer(x, _) => RVal::Integer(x.clone(), at()),
+        RVal::Logical(x, _) => RVal::Logical(x.clone(), at()),
+        RVal::Character(x, _) => RVal::Character(x.clone(), at()),
+        RVal::Factor(_) => RVal::Character(factor_labels(v).map(|(l, _)| l).unwrap_or_default().into(), at()),
+        other => other.clone(),
+    }
+}
+
+/// `v` column by column as a matrix of shape `s`: numbers become a `Matrix`,
+/// logical and text cells keep their type.
+pub fn with_shape(v: &RVal, s: Shape) -> Result<RVal, R2Err> {
+    if rval_length(v) != s.nrow * s.ncol {
+        return Err(R2Err { msg: format!("dims [product {}] do not match the length of object [{}]", s.nrow * s.ncol, rval_length(v)), kind: ErrKind::Runtime });
+    }
+    Ok(match cells_of(v) {
+        RVal::Logical(x, _) => RVal::Logical(x, s.attrs()),
+        RVal::Character(x, _) => RVal::Character(x, s.attrs()),
+        other => RVal::Matrix(s.matrix(other.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect())),
+    })
+}
+
+/// The names in one part of a `dimnames` list: NULL is none, numbers their text.
+pub fn dim_labels(v: &RVal, extent: usize, side: usize) -> Result<Names, R2Err> {
+    if rval_length(v) == 0 { return Ok(None); }
+    let labels: Vec<Arc<str>> = factor_labels(v).map(|(l, _)| l).unwrap_or_default().into_iter()
+        .map(|x| x.unwrap_or_else(|| Arc::from("NA"))).collect();
+    if labels.len() != extent {
+        return Err(R2Err { msg: format!("length of 'dimnames' [{side}] not equal to array extent"), kind: ErrKind::Runtime });
+    }
+    Ok(Some(labels))
+}
+
+/// The results of one call per column joined as R's `simplify2array` does:
+/// all of one length k > 1 make a matrix of k rows. None when they do not fit.
+pub fn columns_joined(results: &[RVal], joined: impl Fn() -> Result<RVal, R2Err>, cols: Names) -> Result<Option<RVal>, R2Err> {
+    let atomic = |r: &RVal| matches!(r, RVal::Matrix(_)) || atomic_attrs(r).is_some_and(|a| a.classes().is_empty());
+    let Some(k) = results.first().map(rval_length) else { return Ok(None) };
+    if k < 2 || !results.iter().all(|r| atomic(r) && rval_length(r) == k) { return Ok(None); }
+    let rows = atomic_attrs(&results[0]).and_then(|a| a.names.clone());
+    with_shape(&joined()?, Shape { nrow: k, ncol: results.len(), rows, cols }).map(Some)
+}
+
 /// Logical or text cells laid out as R prints a matrix: row labels to the
 /// left, numbers and logicals to the right of their column, columns wrapped
 /// at 80 characters.
@@ -70,7 +119,7 @@ pub(crate) fn cells_text(cells: &[String], shape: &Shape, left: bool) -> String 
     };
     let labels: Vec<String> = (0..nrow).map(|i| shape.rows.as_ref().map_or_else(|| format!("[{},]", i + 1), |r| r[i].to_string())).collect();
     let heads: Vec<String> = (0..ncol).map(|j| shape.cols.as_ref().map_or_else(|| format!("[,{}]", j + 1), |c| c[j].to_string())).collect();
-    let label_w = labels.iter().map(|l| wide(l)).max().unwrap_or(0);
+    let label_w = labels.iter().map(|l| wide(l)).max().unwrap_or(if shape.rows.is_none() && nrow == 0 { 4 } else { 0 });
     let widths: Vec<usize> = (0..ncol).map(|j| cells[j * nrow..(j + 1) * nrow].iter().map(|c| wide(c)).max().unwrap_or(0).max(wide(&heads[j]))).collect();
     let mut lines = Vec::new();
     let mut from = 0;
@@ -79,7 +128,7 @@ pub(crate) fn cells_text(cells: &[String], shape: &Shape, left: bool) -> String 
         let mut used = label_w;
         while to < ncol && (to == from || used + 1 + widths[to] <= 80) { used += 1 + widths[to]; to += 1; }
         let row = |label: &str, cell: &dyn Fn(usize) -> String| {
-            let mut line = pad(label, label_w, true);
+            let mut line = pad(label, label_w, shape.rows.is_some());
             for j in from..to { line.push(' '); line.push_str(&pad(&cell(j), widths[j], left)); }
             line
         };

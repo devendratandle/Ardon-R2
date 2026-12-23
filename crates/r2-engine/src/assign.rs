@@ -59,6 +59,17 @@ impl Engine {
                 self.assign_dbl_index(&mut obj, &idx, &val)?;
                 self.assign_to(object, obj, superassign, env)
             }
+            // `m[i, j] <- scalar` likewise
+            Expr::Index { object, indices } if !superassign && indices.len() == 2 && indices.iter().all(|i| i.is_some())
+                && matches!(object.as_ref(), Expr::Symbol(_)) => {
+                let Expr::Symbol(name) = object.as_ref() else { unreachable!() };
+                let row = self.eval_in(indices[0].as_ref().unwrap(), env)?;
+                let col = self.eval_in(indices[1].as_ref().unwrap(), env)?;
+                if self.set_cell_in_place(name, &row, &col, &val) { return Ok(()); }
+                let mut obj = self.eval_in(object, env)?;
+                self.assign_matrix_index(&mut obj, Some(&row), Some(&col), &val)?;
+                self.assign_to(object, obj, superassign, env)
+            }
             Expr::Index { object, indices } => {
                 let mut obj = self.eval_in(object, env)?;
                 match indices.len() {
@@ -125,17 +136,7 @@ impl Engine {
     /// be integer or logical). Anything else returns false for the general
     /// path, which gives R's coercions, growth and dispatch.
     fn set_elem_in_place(&mut self, name: &Arc<str>, idx: &RVal, val: &RVal) -> bool {
-        let k = match idx {
-            RVal::Numeric(v, at) if v.len() == 1 && at.names.is_none() => match v[0] {
-                Some(f) if f >= 1.0 && f.is_finite() => f as usize,
-                _ => return false,
-            },
-            RVal::Integer(v, at) if v.len() == 1 && at.names.is_none() => match v[0] {
-                Some(i) if i >= 1 => i as usize,
-                _ => return false,
-            },
-            _ => return false,
-        };
+        let Some(k) = one_position(idx) else { return false };
         let frame = match self.frames.last() { Some(f) => f.clone(), None => self.global_env.clone() };
         if frame.locked { return false; }
         let mut b = match frame.bindings.write() { Ok(b) => b, Err(_) => return false };
@@ -153,7 +154,7 @@ impl Engine {
     }
 
     /// `replace_elems`, with the warning it queues made the engine's.
-    fn replace_warned(&mut self, obj: &RVal, idx: &RVal, val: &RVal) -> Result<RVal, R2Err> {
+    pub(crate) fn replace_warned(&mut self, obj: &RVal, idx: &RVal, val: &RVal) -> Result<RVal, R2Err> {
         let before = self.warnings.len();
         let out = replace_elems(obj, idx, val)?;
         crate::builtins::stats::flush_na_warnings(self);
@@ -165,16 +166,9 @@ impl Engine {
     /// `r2_types::replace_elems`; a matrix replaces within its cells; a
     /// data frame replaces (or adds) whole columns.
     pub(crate) fn assign_index(&mut self, obj: &mut RVal, idx: &RVal, val: &RVal) -> Result<(), R2Err> {
+        // a matrix keeps its shape, and may change type
+        if shape_of(obj).is_some() && !has_class(obj) { return self.replace_cells(obj, idx, val); }
         match obj {
-            RVal::Matrix(m) => {
-                let cells = RVal::Numeric(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<Real>>().into(), Attrs::default());
-                let RVal::Numeric(new, _) = self.replace_warned(&cells, idx, val)? else {
-                    return err!(Runtime, "a numeric matrix can only take numbers");
-                };
-                if new.len() != m.data.len() { return err!(Index, "subscript out of bounds"); }
-                m.data = new.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-                Ok(())
-            }
             RVal::DataFrame(df) => {
                 if crate::ops_frame::assign_masked(df, idx, val)? { return Ok(()); }
                 let names: Vec<Arc<str>> = df.columns.iter().map(|(n, _)| n.clone()).collect();
@@ -201,32 +195,7 @@ impl Engine {
     /// empty subscript (`None`) selects the whole axis. Values recycle
     /// column-major over the selected submatrix (R semantics).
     pub(crate) fn assign_matrix_index(&mut self, obj: &mut RVal, row: Option<&RVal>, col: Option<&RVal>, val: &RVal) -> Result<(), R2Err> {
-        let sel = |axis: Option<&RVal>, n: usize, this: &Self| -> Result<Vec<usize>, R2Err> {
-            match axis {
-                None => Ok((0..n).collect()),
-                Some(RVal::Logical(mask, _)) => Ok(mask.iter().enumerate()
-                    .filter_map(|(i, b)| if *b == Some(true) { Some(i) } else { None }).collect()),
-                Some(idx) => this.resolve_subscript(idx, n),
-            }
-        };
-        if let RVal::Matrix(m) = obj {
-            let new_vals = self.as_reals(val)?;
-            let keep_rows = sel(row, m.nrow, self)?;
-            let keep_cols = sel(col, m.ncol, self)?;
-            if new_vals.is_empty() { return err!(Runtime, "replacement has length zero"); }
-            if (keep_rows.len() * keep_cols.len()) % new_vals.len() != 0 {
-                return err!(Runtime, "number of items to replace is not a multiple of replacement length");
-            }
-            let mut k = 0usize;
-            for &j in &keep_cols {
-                for &i in &keep_rows {
-                    let v = new_vals[k % new_vals.len()];
-                    m.data[j * m.nrow + i] = v.unwrap_or(f64::NAN);
-                    k += 1;
-                }
-            }
-            Ok(())
-        } else if let RVal::DataFrame(df) = obj {
+        if let RVal::DataFrame(df) = obj {
             // `df[i, j] <- v`: each selected column takes its share of `v`
             // (column by column, recycled), rows as in `x[i] <- v`.
             let nrow = df.nrow();
@@ -261,7 +230,7 @@ impl Engine {
             }
             Ok(())
         } else {
-            err!(Runtime, "two-subscript assignment not supported for {}", obj.type_name())
+            self.assign_cells(obj, row, col, val)
         }
     }
 
@@ -352,4 +321,17 @@ fn column_shares(val: &RVal, rows: usize, nrow: usize, cols: usize) -> Result<Op
     if len == rows && cols == 1 { return Ok(Some(vec![val.clone()])); }
     let whole = repeat_to(val, need.max(len));
     Ok(Some((0..cols).map(|k| slice_of(&whole, k * rows, rows)).collect()))
+}
+
+/// One in-range candidate position: a single positive number without names.
+pub(crate) fn one_position(idx: &RVal) -> Option<usize> {
+    match idx {
+        RVal::Numeric(v, at) if v.len() == 1 && at.names.is_none() => v[0].filter(|f| *f >= 1.0 && f.is_finite()).map(|f| f as usize),
+        RVal::Integer(v, at) if v.len() == 1 && at.names.is_none() => v[0].filter(|i| *i >= 1).map(|i| i as usize),
+        _ => None,
+    }
+}
+
+fn has_class(v: &RVal) -> bool {
+    matches!(v, RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) if at.class.is_some())
 }

@@ -59,7 +59,7 @@ pub use matrix::*;
 pub use tensor::*;
 pub use expr::*;
 pub use factor::*;
-pub use shape::{shape_of, Names, Shape};
+pub use shape::{cells_of, columns_joined, dim_labels, shape_of, with_shape, Names, Shape};
 pub use sort::*;
 pub use replace::*;
 pub use numfmt::*;
@@ -460,6 +460,30 @@ pub fn with_print_digits<R>(digits: usize, f: impl FnOnce() -> R) -> R {
 /// The significant digits printing uses: 7, or `n` inside `print(x, digits = n)`.
 pub fn print_digits() -> usize { PRINT_DIGITS.with(|d| d.get()) }
 
+thread_local! {
+    /// Whether printing puts text in quotes: not in `print(x, quote = FALSE)`.
+    static PRINT_QUOTES: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Run `f` with text printed bare, restoring the setting afterwards.
+pub fn without_quotes<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore { fn drop(&mut self) { PRINT_QUOTES.with(|q| q.set(self.0)); } }
+    let _restore = Restore(PRINT_QUOTES.with(|q| q.replace(false)));
+    f()
+}
+
+/// A string as `print` shows it: quoted and escaped, or bare; a missing one
+/// is NA, or <NA> where quotes do not tell it apart from the text "NA".
+fn shown_text(x: &Character) -> String {
+    match (x, PRINT_QUOTES.with(|q| q.get())) {
+        (Some(s), true) => format!("\"{}\"", escape_string(s)),
+        (Some(s), false) => s.to_string(),
+        (None, true) => "NA".into(),
+        (None, false) => "<NA>".into(),
+    }
+}
+
 /// Central numeric formatting: one value as R's formatReal writes it alone
 /// (what `cat()` prints): `digits` (7 unless `with_print_digits`)
 /// significant digits, fixed unless scientific is narrower (1e5 is
@@ -475,7 +499,7 @@ pub fn fmt_num(n: f64) -> String {
 /// Attributes the type itself prints or R2 keeps for its own use.
 const QUIET_ATTRS: [&str; 10] = ["dnn", "tsp", "index", "index.class", "units", "tzone", "match.length", "dimnames", "levels", ALL_CLASSES];
 /// Classes with their own way of printing, so `attr(,"class")` would be noise.
-const PRINTING_CLASSES: [&str; 8] = ["Date", "POSIXct", "difftime", "proc_time", "summaryDefault", "table", "ts", "xts"];
+const PRINTING_CLASSES: [&str; 9] = ["noquote", "Date", "POSIXct", "difftime", "proc_time", "summaryDefault", "table", "ts", "xts"];
 
 /// A list as R prints it: each element under its tag, then a blank line, with the
 /// elements of a nested list tagged `$a$b`.
@@ -524,6 +548,12 @@ impl fmt::Display for RVal {
 
 impl RVal {
     fn fmt_value(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let RVal::Character(x, at) = self {
+            if at.class.as_deref() == Some("noquote") && PRINT_QUOTES.with(|q| q.get()) {
+                let bare = RVal::Character(x.clone(), Attrs { class: None, ..at.clone() });
+                return without_quotes(|| bare.fmt_value(f));
+            }
+        }
         if let Some(text) = dim_text(self) { return write!(f, "{}", text); }
         if let (RVal::Numeric(_, at), Some(hook)) = (self, CLASS_TEXT.get()) {
             if matches!(at.class.as_deref(), Some("Date" | "POSIXct" | "difftime")) {
@@ -588,7 +618,7 @@ impl RVal {
                 write_vec(f, v, |x| match x { Some(n) => format!("{}", n), None => "NA".into() }, false, "integer(0)")
             }
             RVal::Character(v, attrs) => {
-                let cell = |x: &Character| match x { Some(s) => format!("\"{}\"", escape_string(s)), None => "NA".into() };
+                let cell = shown_text;
                 if attrs.names.is_some() {
                     let strs: Vec<String> = v.iter().map(cell).collect();
                     if let Some(r) = write_named(f, attrs, &strs) { return r; }
@@ -641,7 +671,7 @@ impl RVal {
                 // Header
                 write!(f, "{:>w$}", "", w = rn_width)?;
                 for (c, h) in col_headers.iter().enumerate() { write!(f, " {:>w$}", h, w = col_widths[c])?; }
-                writeln!(f)?;
+                if max_rows > 0 { writeln!(f)?; }
                 // Rows
                 // Newlines between rows only: the printer ends the last line.
                 for r in 0..max_rows {
@@ -870,7 +900,7 @@ fn dim_text(v: &RVal) -> Option<String> {
             return Some(RVal::Matrix(shape_of(v)?.matrix(data)).to_string());
         }
         RVal::Logical(x, _) => (x.iter().map(|b| match b { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect(), false),
-        RVal::Character(x, _) => (x.iter().map(|s| match s { Some(s) => format!("\"{}\"", escape_string(s)), None => "NA".into() }).collect(), true),
+        RVal::Character(x, _) => (x.iter().map(shown_text).collect(), true),
         _ => return None,
     };
     Some(shape::cells_text(&cells, &shape_of(v)?, left))

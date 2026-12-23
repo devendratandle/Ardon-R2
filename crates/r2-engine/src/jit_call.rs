@@ -29,6 +29,12 @@ impl Engine {
             return None;
         }
         let h = self.jit_handle(cl)?;
+        // The kernels return bare numbers. Where the result is an element per
+        // element, names, a class or a dim must reach it: interpret those.
+        let reduces = matches!(h.kind(), JitKind::Vector1ToScalar | JitKind::Vector2ToScalar | JitKind::MatVecIterOut);
+        let labelled = |v: &RVal| matches!(v, RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at)
+            if at.names.is_some() || at.class.is_some() || at.dim.is_some() || !at.custom.is_empty());
+        if !reduces && args.iter().any(|a| labelled(&a.value)) { return None; }
         // a compiled body obeys the same rule as an interpreted one:
         // visible unless its last expression is invisible
         self.visible = crate::eval::tail_is_visible(&cl.body);
