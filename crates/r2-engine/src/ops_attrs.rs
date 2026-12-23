@@ -12,26 +12,33 @@ use crate::{err, Engine};
 impl Engine {
     pub(crate) fn binary_op(&mut self, op: BinOp, lhs: &RVal, rhs: &RVal) -> Result<RVal, R2Err> {
         if !self.s3_names.is_empty() {
-            let name = match op {
-                BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/", BinOp::Pow => "^",
-                BinOp::Mod => "%%", BinOp::IntDiv => "%/%", BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<",
-                BinOp::Gt => ">", BinOp::Le => "<=", BinOp::Ge => ">=", BinOp::And => "&", BinOp::Or => "|",
-                _ => "",
-            };
-            if !name.is_empty() {
+            let name = op_name(op);
+            if name != "?" {
                 if let Some(r) = self.operator_method(name, lhs, rhs) { return r; }
             }
         }
         let before = self.warnings.len();
         let out = match time_arith(self, op, lhs, rhs)? {
             Some(timed) => timed,
-            None => { let out = self.binary_values(op, lhs, rhs)?; carry_attrs(op, lhs, rhs, out) }
+            None => if let Some(out) = self.frame_op(op, lhs, rhs)? { out }
+                else if let Some(out) = self.factor_op(op, lhs, rhs)? { out }
+                else { let out = self.binary_values(op, lhs, rhs)?; carry_attrs(op, lhs, rhs, out) },
         };
         self.signal_warning(before)?;
         Ok(out)
     }
 
-    pub(crate) fn unary_op(&self, op: UnOp, v: &RVal) -> Result<RVal, R2Err> {
+    pub(crate) fn unary_op(&mut self, op: UnOp, v: &RVal) -> Result<RVal, R2Err> {
+        match v {
+            RVal::DataFrame(df) => return self.frame_unary(op, df),
+            RVal::Factor(f) => {
+                let before = self.warnings.len();
+                self.warn_factor(match op { UnOp::Neg => "-", UnOp::Pos => "+", UnOp::Not => "!" }, f.ordered);
+                self.signal_warning(before)?;
+                return Ok(RVal::Logical(vec![None; f.codes.len()].into(), Attrs::default()));
+            }
+            _ => {}
+        }
         if let (UnOp::Neg, RVal::Matrix(m)) = (op, v) {
             let mut out = m.map(|x| -x);
             out.row_names = m.row_names.clone();
@@ -41,10 +48,10 @@ impl Engine {
         let out = self.unary_values(op, v)?;
         // `-x` keeps every attribute, `!x` its names and dim.
         let keep = match v {
-            RVal::Matrix(m) => Attrs { dim: Some(vec![m.nrow, m.ncol]), ..Default::default() },
+            RVal::Matrix(_) => shape_attrs(v),
             RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => match op {
                 UnOp::Neg => at.clone(),
-                _ => Attrs { names: at.names.clone(), dim: at.dim.clone(), ..Default::default() },
+                _ => structure(at),
             },
             _ => return Ok(out),
         };
@@ -57,6 +64,16 @@ fn attrs_of(v: &RVal) -> Option<&Attrs> {
         RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) => Some(at),
         _ => None,
     }
+}
+
+/// The dim and dimnames of anything with two dimensions, as attributes.
+fn shape_attrs(v: &RVal) -> Attrs { shape_of(v).map(|s| s.attrs()).unwrap_or_default() }
+
+/// Names, dim and dimnames: what a comparison, `!` or `ifelse` keeps.
+fn structure(at: &Attrs) -> Attrs {
+    let mut out = Attrs { names: at.names.clone(), dim: at.dim.clone(), ..Default::default() };
+    if let Some(dn) = at.custom.get("dimnames") { out.custom.insert(Arc::from("dimnames"), dn.clone()); }
+    out
 }
 
 fn is_plain(at: &Attrs) -> bool {
@@ -75,11 +92,12 @@ fn carry_attrs(op: BinOp, lhs: &RVal, rhs: &RVal, out: RVal) -> RVal {
     for side in [rhs, lhs] {
         if rval_length(side) != n { continue; }
         match side {
-            RVal::Matrix(m) => keep.dim = Some(vec![m.nrow, m.ncol]),
+            RVal::Matrix(_) => { let at = shape_attrs(side); keep.dim = at.dim; if !at.custom.is_empty() { keep.custom.extend(at.custom); } }
             other => if let Some(at) = attrs_of(other) {
                 if is_plain(at) { continue; }
                 if at.names.is_some() { keep.names = at.names.clone(); }
                 if at.dim.is_some() { keep.dim = at.dim.clone(); }
+                if let Some(dn) = at.custom.get("dimnames") { keep.custom.insert(Arc::from("dimnames"), dn.clone()); }
                 if !structural {
                     if at.class.is_some() { keep.set_classes(at.classes()); }
                     for (k, v) in &at.custom { keep.custom.insert(k.clone(), v.clone()); }
@@ -96,9 +114,11 @@ fn carry_attrs(op: BinOp, lhs: &RVal, rhs: &RVal, out: RVal) -> RVal {
 fn with_attrs(out: RVal, keep: Attrs) -> RVal {
     match out {
         RVal::Numeric(v, _) => {
-            if let (Some(&[r, c]), None, true) = (keep.dim.as_deref(), &keep.class, keep.custom.is_empty()) {
+            if let (Some(&[r, c]), None, true) = (keep.dim.as_deref(), &keep.class, keep.custom.keys().all(|k| k.as_ref() == "dimnames")) {
                 if r * c == v.len() && keep.names.is_none() {
-                    return RVal::Matrix(Matrix::new(v.iter().map(|x| x.unwrap_or(f64::NAN)).collect(), r, c));
+                    let data = v.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                    let out = RVal::Numeric(Vec::<Real>::new().into(), keep);
+                    return RVal::Matrix(shape_of(&out).map_or_else(|| Matrix::new(Vec::new(), 0, 0), |s| s.matrix(data)));
                 }
             }
             RVal::Numeric(v, keep)
@@ -133,10 +153,11 @@ fn time_of(v: &RVal) -> Option<Time> {
     }
 }
 
-fn op_name(op: BinOp) -> &'static str {
+pub(crate) fn op_name(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*", BinOp::Div => "/", BinOp::Pow => "^",
-        BinOp::Mod => "%%", BinOp::IntDiv => "%/%", _ => "?",
+        BinOp::Mod => "%%", BinOp::IntDiv => "%/%", BinOp::Eq => "==", BinOp::Ne => "!=", BinOp::Lt => "<",
+        BinOp::Gt => ">", BinOp::Le => "<=", BinOp::Ge => ">=", BinOp::And => "&", BinOp::Or => "|", _ => "?",
     }
 }
 
@@ -258,9 +279,9 @@ pub(crate) fn time_text(v: &RVal) -> Option<ClassText> {
 pub(crate) fn shaped_like(test: &RVal, out: RVal) -> RVal {
     if rval_length(test) != rval_length(&out) { return out; }
     let keep = match test {
-        RVal::Matrix(m) => Attrs { dim: Some(vec![m.nrow, m.ncol]), ..Default::default() },
+        RVal::Matrix(_) => shape_attrs(test),
         other => match attrs_of(other) {
-            Some(at) => Attrs { names: at.names.clone(), dim: at.dim.clone(), ..Default::default() },
+            Some(at) => structure(at),
             None => return out,
         },
     };
@@ -273,12 +294,10 @@ pub(crate) fn shaped_like(test: &RVal, out: RVal) -> RVal {
 pub(crate) fn matrix_first(a: &[EvalArg]) -> Vec<EvalArg> {
     let mut out = a.to_vec();
     if let Some(first) = out.first_mut() {
-        if let Some(at) = attrs_of(&first.value) {
-            if let Some(&[r, c]) = at.dim.as_deref() {
-                if let Ok(v) = first.value.as_reals() {
-                    if v.len() == r * c {
-                        first.value = RVal::Matrix(Matrix::new(v.iter().map(|x| x.unwrap_or(f64::NAN)).collect(), r, c));
-                    }
+        if !matches!(first.value, RVal::Matrix(_)) {
+            if let (Some(s), Ok(v)) = (shape_of(&first.value), first.value.as_reals()) {
+                if v.len() == s.nrow * s.ncol {
+                    first.value = RVal::Matrix(s.matrix(v.iter().map(|x| x.unwrap_or(f64::NAN)).collect()));
                 }
             }
         }

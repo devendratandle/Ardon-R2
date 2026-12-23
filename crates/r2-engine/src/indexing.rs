@@ -1,5 +1,5 @@
 //! Subscripting / extraction methods — `[`, `[[`, `$`, matrix and
-//! data.frame indexing, positive/negative subscript resolution. Extracted
+//! data.frame indexing, positimap(|v| match (v, at) {e/negative subscript resolution. Extracted
 //! from lib.rs as a second `impl Engine` block.
 
 #![allow(clippy::all)]
@@ -7,6 +7,7 @@ use std::sync::Arc;
 use r2_types::*;
 use crate::Engine;
 use crate::err;
+use crate::ops_frame::frame_masked;
 
 impl Engine {
     pub(crate) fn index_obj(&self, obj: &RVal, idx: &[Option<RVal>]) -> Result<RVal, R2Err> {
@@ -38,6 +39,7 @@ impl Engine {
                 // position, or logical mask) and returns a data.frame — R's
                 // `df[cols]` semantics, distinct from `df[[col]]`.
                 if let RVal::DataFrame(df) = obj {
+                    if let Some(cells) = frame_masked(df, i) { return Ok(cells); }
                     return self.df_select_cols(df, i);
                 }
                 return self.index_1d(obj, i);
@@ -55,31 +57,21 @@ impl Engine {
     /// matrix of positions is indexed as a matrix, and the elements at the
     /// positions it keeps are taken, keeping the shape when it stays 2-D.
     fn index_shaped(&self, obj: &RVal, row: &Option<RVal>, col: &Option<RVal>) -> Option<Result<RVal, R2Err>> {
-        let at = match obj {
-            RVal::Logical(_, at) | RVal::Character(_, at) | RVal::Integer(_, at) | RVal::Numeric(_, at) => at,
-            _ => return None,
-        };
-        let &[nrow, ncol] = at.dim.as_deref()? else { return None };
+        let Shape { nrow, ncol, rows, cols } = shape_of(obj)?;
         let mut positions = Matrix::new((0..nrow * ncol).map(|k| k as f64).collect(), nrow, ncol);
         // dimnames let a table be read by label: t["6", "4"]
-        if let Some(RVal::List(dn, _)) = at.custom.get("dimnames") {
-            let side = |k: usize, len: usize| match dn.get(k).map(|x| &x.1) {
-                Some(RVal::Character(s, _)) if s.len() == len => Some(s.iter().map(|x| x.clone().unwrap_or_else(|| Arc::from("NA"))).collect()),
-                _ => None,
-            };
-            positions.row_names = side(0, nrow);
-            positions.col_names = side(1, ncol);
-        }
+        positions.row_names = rows;
+        positions.col_names = cols;
         let picked = match self.index_matrix(&positions, row, col) { Ok(v) => v, Err(e) => return Some(Err(e)) };
-        let (keep, dim) = match &picked {
-            RVal::Matrix(m) => (m.data.iter().map(|k| Some(*k as usize)).collect::<Vec<_>>(), Some(vec![m.nrow, m.ncol])),
-            other => (other.as_reals().ok()?.iter().map(|k| k.map(|k| k as usize)).collect(), None),
+        let (keep, at) = match &picked {
+            RVal::Matrix(m) => (m.data.iter().map(|k| Some(*k as usize)).collect::<Vec<_>>(), shape_of(&picked).map(|s| s.attrs())),
+            other => (other.as_reals().ok()?.iter().map(|k| k.map(|k| k as usize)).collect(), match other { RVal::Numeric(_, at) if at.names.is_some() => Some(Attrs { names: at.names.clone(), ..Default::default() }), _ => None }),
         };
-        Some(select(obj, &keep).map(|v| match (v, dim) {
-            (RVal::Logical(x, _), Some(d)) => RVal::Logical(x, Attrs { dim: Some(d), ..Default::default() }),
-            (RVal::Character(x, _), Some(d)) => RVal::Character(x, Attrs { dim: Some(d), ..Default::default() }),
-            (RVal::Integer(x, _), Some(d)) => RVal::Integer(x, Attrs { dim: Some(d), ..Default::default() }),
-            (RVal::Numeric(x, _), Some(d)) => RVal::Numeric(x, Attrs { dim: Some(d), ..Default::default() }),
+        Some(select(obj, &keep).map(|v| match (v, at) {
+            (RVal::Logical(x, _), Some(d)) => RVal::Logical(x, d),
+            (RVal::Character(x, _), Some(d)) => RVal::Character(x, d),
+            (RVal::Integer(x, _), Some(d)) => RVal::Integer(x, d),
+            (RVal::Numeric(x, _), Some(d)) => RVal::Numeric(x, d),
             (v, _) => v,
         }))
     }

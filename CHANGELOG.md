@@ -8,6 +8,30 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Arithmetic, comparisons and functions on data frames — 2026-12-23
+
+- **`df * 2`, `df1 + df2`, `df / rowSums(df)`, `-df`** and every other
+  arithmetic operator work column by column and give a data frame. `df > 2`,
+  `df == "x"`, `df & TRUE` and `!df` give a logical matrix with the column names
+  (and the row names, when the data frame has its own). All were errors.
+- `sqrt(df)`, `round(df, 1)`, `log(df)`, `cumsum(df)` and the rest of R's Math
+  functions work by column; `sum`, `prod`, `max`, `min`, `range`, `any` and `all`
+  take a data frame.
+- `df[df > 2]` picks cells and `df[is.na(df)] <- 0` replaces them.
+- Logical matrices keep and print row and column names, and work in `colSums`,
+  `rowSums`, `colMeans`, `t`, `nrow`, `ncol`, `colnames`, `as.data.frame` and
+  `m["row", ]`. `t(m)` keeps the names of any matrix; `t(df)` works.
+
+**Wrong answers fixed**
+
+- `log(8, 2)` ignored a base given by position and returned `log(8)`; it is 3.
+- `is.na(df)` was a single `FALSE`, so `df[is.na(df)] <- 0` did nothing.
+- A factor in arithmetic used its codes: `factor("u") * 2` was 2. It is now NA
+  with R's warning. An ordered factor compared by the alphabet; it now compares
+  by its levels.
+- `cbind(df, z = 1)` made a column of one row, and printing it stopped R2. A
+  length that fits is repeated, any other is an error; a matrix adds its columns.
+
 ### Vectors of different lengths recycle as in R — 2026-12-23
 
 - **`(1:15) + 1:4` gives R's answer and warning.** It stopped with an error, as

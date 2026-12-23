@@ -53,6 +53,9 @@ impl Engine {
             | "invisible" | "is.list" | "identical" | "stop" | "warning") {
             if let Some(r) = self.builtin_method(bare, args, env) { return r; }
         }
+        if args.iter().any(|a| matches!(a.value, RVal::DataFrame(_))) {
+            if let Some(r) = self.frame_call(bare, args, env) { return r; }
+        }
         // Normal resolution through search order
         let Some((f, _pkg)) = self.registry.resolve(name.as_ref()) else {
             return err!(Runtime, "unknown function '{}'", name);

@@ -484,27 +484,36 @@ pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
 // Phase K.2: log dispatches to specialized kernel ops when base matches a
 // well-known constant (e, 2, 10) for max efficiency. Other bases route
 // through Ln + a scalar-divide step (still kernel-dispatched).
+/// `log(x, base = exp(1))`: the base by name or as the second argument, one
+/// for all of `x` or recycled along it.
 pub(crate) fn bi_log(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let base = gn(a,"base").and_then(|v| e.scalar_f64(&v).ok().flatten()).unwrap_or(std::f64::consts::E);
-    for (b, op) in [(std::f64::consts::E, r2_kernel::MapOp::Ln), (2.0, r2_kernel::MapOp::Log2),
-                    (10.0, r2_kernel::MapOp::Log10)] {
-        if (base - b).abs() < 1e-12 { return super::core::math1(e, &a[..1.min(a.len())], op); }
+    use r2_kernel::MapOp;
+    let mut unnamed = a.iter().filter(|v| !matches!(v.name.as_deref(), Some("x" | "base"))).map(|v| &v.value);
+    let x = gn(a, "x").or_else(|| unnamed.next().cloned()).unwrap_or(RVal::Null);
+    let base = gn(a, "base").or_else(|| unnamed.next().cloned());
+    let arg = [EvalArg { name: None, value: x }];
+    let Some(base) = base else { return super::core::math1(e, &arg, MapOp::Ln) };
+    let base = e.as_reals(&base)?;
+    match base[..] {
+        [Some(b)] if b == std::f64::consts::E => return super::core::math1(e, &arg, MapOp::Ln),
+        [Some(b)] if b == 2.0 => return super::core::math1(e, &arg, MapOp::Log2),
+        [Some(b)] if b == 10.0 => return super::core::math1(e, &arg, MapOp::Log10),
+        _ => {}
     }
-    let v = e.as_reals(&gv(a,0))?;
-    let result = if (base - std::f64::consts::E).abs() < 1e-12 {
-        r2_kernel::map(r2_kernel::MapOp::Ln, &v)
-    } else if (base - 2.0).abs() < 1e-12 {
-        r2_kernel::map(r2_kernel::MapOp::Log2, &v)
-    } else if (base - 10.0).abs() < 1e-12 {
-        r2_kernel::map(r2_kernel::MapOp::Log10, &v)
-    } else {
-        // Arbitrary base: Ln then divide. Two passes; specialized base
-        // ops above are the common case.
-        let lns = r2_kernel::map(r2_kernel::MapOp::Ln, &v);
-        let lb = smath::ln(base);
-        lns.into_iter().map(|x| x.map(|n| n / lb)).collect()
-    };
-    Ok(math1_wrap(&gv(a,0), result))
+    let v = e.as_reals(&arg[0].value)?;
+    let n = e.recycled_len(v.len(), base.len())?;
+    let one = |x: f64, b: f64| if b == 10.0 { smath::log10(x) } else if b == 2.0 { smath::log2(x) } else { smath::ln(x) / smath::ln(b) };
+    let mut fresh_nan = false;
+    let out: Vec<Real> = (0..n).map(|i| {
+        let (x, b) = (v[i % v.len()]?, base[i % base.len()]?);
+        let y = one(x, b);
+        fresh_nan |= y.is_nan() && !x.is_nan() && !b.is_nan();
+        Some(y)
+    }).collect();
+    if fresh_nan { e.warnings.push("Warning: In log() : NaNs produced".into()); }
+    // the longer argument's names and shape, x's first
+    let like = if v.len() == n { arg[0].value.clone() } else { RVal::Null };
+    Ok(math1_wrap(&like, out))
 }
 pub(crate) fn bi_exp(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     super::core::math1(e, a, r2_kernel::MapOp::Exp)

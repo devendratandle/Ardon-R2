@@ -274,7 +274,13 @@ fn numeric_columns(e: &mut Engine, v: &RVal) -> Result<(usize, Vec<Vec<Option<f6
             let rn = df.row_names.clone().unwrap_or_else(|| (1..=n).map(|i| Arc::from(i.to_string().as_str())).collect());
             Ok((n, cols, Some(rn), Some(df.columns.iter().map(|(k, _)| k.clone()).collect())))
         }
-        _ => err!(Runtime, "'x' must be an array of at least two dimensions"),
+        other => match shape_of(other) {
+            Some(s) if !matches!(other, RVal::Character(..)) => {
+                let v = e.as_reals(other)?;
+                Ok((s.nrow, (0..s.ncol).map(|j| v[j * s.nrow..(j + 1) * s.nrow].to_vec()).collect(), s.rows, s.cols))
+            }
+            _ => err!(Runtime, "'x' must be an array of at least two dimensions"),
+        },
     }
 }
 

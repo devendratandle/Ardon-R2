@@ -43,6 +43,7 @@ mod matrix;
 mod tensor;
 mod expr;
 mod factor;
+mod shape;
 mod sort;
 pub mod intern;
 pub mod na;
@@ -58,6 +59,7 @@ pub use matrix::*;
 pub use tensor::*;
 pub use expr::*;
 pub use factor::*;
+pub use shape::{shape_of, Names, Shape};
 pub use sort::*;
 pub use replace::*;
 pub use numfmt::*;
@@ -865,30 +867,13 @@ fn dim_text(v: &RVal) -> Option<String> {
     let (cells, left): (Vec<String>, bool) = match v {
         RVal::Numeric(..) | RVal::Integer(..) => {
             let data = v.as_reals().ok()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-            return Some(RVal::Matrix(Matrix::new(data, nrow, ncol)).to_string());
+            return Some(RVal::Matrix(shape_of(v)?.matrix(data)).to_string());
         }
         RVal::Logical(x, _) => (x.iter().map(|b| match b { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect(), false),
         RVal::Character(x, _) => (x.iter().map(|s| match s { Some(s) => format!("\"{}\"", escape_string(s)), None => "NA".into() }).collect(), true),
         _ => return None,
     };
-    let label_w = format!("[{},]", nrow).len();
-    let mut out = format!("{:w$}", "", w = label_w);
-    let widths: Vec<usize> = (0..ncol).map(|j| {
-        let head = format!("[,{}]", j + 1).len();
-        cells[j * nrow..(j + 1) * nrow].iter().map(|c| c.len()).max().unwrap_or(0).max(head)
-    }).collect();
-    for (j, w) in widths.iter().enumerate() {
-        let head = format!("[,{}]", j + 1);
-        if left { out.push_str(&format!(" {:<w$}", head, w = w)); } else { out.push_str(&format!(" {:>w$}", head, w = w)); }
-    }
-    for i in 0..nrow {
-        out.push_str(&format!("\n{:>w$}", format!("[{},]", i + 1), w = label_w));
-        for (j, w) in widths.iter().enumerate() {
-            let c = &cells[j * nrow + i];
-            if left { out.push_str(&format!(" {:<w$}", c, w = w)); } else { out.push_str(&format!(" {:>w$}", c, w = w)); }
-        }
-    }
-    Some(out)
+    Some(shape::cells_text(&cells, &shape_of(v)?, left))
 }
 
 /// An unnamed vector as R's print.default writes it: every element padded

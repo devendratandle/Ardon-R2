@@ -3,7 +3,7 @@
 //! `nrow`, `ncol`, `dim`, `colnames`, `rownames`, `is.data.frame`,
 //! `as.data.frame`, `head`, `tail`. Pure functions over `RVal`.
 
-use r2_types::{Attrs, DataFrame, ErrKind, EvalArg, Matrix, R2Err, RVal, Real};
+use r2_types::{shape_of, take, Attrs, DataFrame, ErrKind, EvalArg, Matrix, Names, R2Err, RVal, Real};
 use std::sync::Arc;
 
 #[inline]
@@ -27,11 +27,15 @@ fn rbool(b: bool) -> RVal {
     RVal::Logical(vec![Some(b)].into(), Attrs::default())
 }
 
+fn names_or_null(names: Names) -> RVal {
+    names.map_or(RVal::Null, |n| RVal::Character(n.into_iter().map(Some).collect(), Attrs::default()))
+}
+
 pub fn bi_nrow(a: &[EvalArg]) -> Result<RVal, R2Err> {
     match &first_arg(a) {
         RVal::DataFrame(df) => Ok(rint(df.nrow() as i32)),
         RVal::Matrix(m) => Ok(rint(m.nrow as i32)),
-        _ => Ok(RVal::Null),
+        other => Ok(shape_of(other).map_or(RVal::Null, |s| rint(s.nrow as i32))),
     }
 }
 
@@ -39,7 +43,7 @@ pub fn bi_ncol(a: &[EvalArg]) -> Result<RVal, R2Err> {
     match &first_arg(a) {
         RVal::DataFrame(df) => Ok(rint(df.ncol() as i32)),
         RVal::Matrix(m) => Ok(rint(m.ncol as i32)),
-        _ => Ok(RVal::Null),
+        other => Ok(shape_of(other).map_or(RVal::Null, |s| rint(s.ncol as i32))),
     }
 }
 
@@ -67,11 +71,7 @@ pub fn bi_colnames(a: &[EvalArg]) -> Result<RVal, R2Err> {
             df.columns.iter().map(|(n, _)| Some(n.clone())).collect(),
             Attrs::default(),
         )),
-        RVal::Matrix(m) => Ok(match &m.col_names {
-            Some(cn) => RVal::Character(cn.iter().map(|n| Some(n.clone())).collect(), Attrs::default()),
-            None => RVal::Null,
-        }),
-        _ => Ok(RVal::Null),
+        other => Ok(names_or_null(shape_of(other).and_then(|s| s.cols))),
     }
 }
 
@@ -86,13 +86,9 @@ pub fn bi_rownames(a: &[EvalArg]) -> Result<RVal, R2Err> {
         },
         // R returns NULL for an unnamed matrix (no "1","2",… synthesis,
         // unlike data frames).
-        RVal::Matrix(m) => Ok(match &m.row_names {
-            Some(rn) => RVal::Character(rn.iter().map(|n| Some(n.clone())).collect(), Attrs::default()),
-            None => RVal::Null,
-        }),
         // a table result (anova) keeps its row names with it
         RVal::TypeInstance(inst) => Ok(inst.fields.get(".rownames").cloned().unwrap_or(RVal::Null)),
-        _ => Ok(RVal::Null),
+        other => Ok(names_or_null(shape_of(other).and_then(|s| s.rows))),
     }
 }
 
@@ -121,10 +117,20 @@ pub fn bi_as_data_frame(a: &[EvalArg]) -> Result<RVal, R2Err> {
             }).collect();
             Ok(RVal::DataFrame(DataFrame { columns, row_names: None }))
         }
-        other => Err(R2Err {
+        other => {
+            if let Some(s) = shape_of(other) {
+                // logical or text cells: a column keeps their type
+                let columns = (0..s.ncol).map(|j| {
+                    let name = s.cols.as_ref().map_or_else(|| Arc::from(format!("V{}", j + 1).as_str()), |c| c[j].clone());
+                    (name, take(other, &(j * s.nrow..(j + 1) * s.nrow).collect::<Vec<_>>()))
+                }).collect();
+                return Ok(RVal::DataFrame(DataFrame { columns, row_names: s.rows }));
+            }
+            Err(R2Err {
             msg: format!("cannot coerce {} to data.frame", other.type_name()),
             kind: ErrKind::Runtime,
-        }),
+        })
+        }
     }
 }
 

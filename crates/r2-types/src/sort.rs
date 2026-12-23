@@ -250,6 +250,18 @@ pub fn take(v: &RVal, idx: &[usize]) -> RVal {
     }
 }
 
+/// `take`, keeping the class too: a Date column stays a Date.
+pub fn take_classed(v: &RVal, idx: &[usize]) -> RVal {
+    let mut out = take(v, idx);
+    if let (RVal::Numeric(_, from) | RVal::Integer(_, from) | RVal::Logical(_, from) | RVal::Character(_, from),
+            RVal::Numeric(_, to) | RVal::Integer(_, to) | RVal::Logical(_, to) | RVal::Character(_, to)) = (v, &mut out) {
+        to.class = from.class.clone();
+        to.custom = from.custom.clone();
+        to.custom.remove("dimnames");
+    }
+    out
+}
+
 /// Exact identity of one element for `unique` / `duplicated` / `match`:
 /// NA and NaN are distinct values, `0 == -0`, and doubles compare by value
 /// (R uses no tolerance).

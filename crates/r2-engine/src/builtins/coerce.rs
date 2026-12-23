@@ -47,6 +47,7 @@ pub(crate) fn bi_as_matrix(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
             }
             let mut m = Matrix::new(data, nrow, ncol);
             m.col_names = Some(names);
+            m.row_names = df.row_names.clone();
             Ok(RVal::Matrix(m))
         }
         other => {

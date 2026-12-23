@@ -11,6 +11,10 @@
 use r2_types::*;
 use std::sync::Arc;
 
+fn rows_differ(a: usize, b: usize) -> R2Err {
+    R2Err { msg: format!("arguments imply differing number of rows: {a}, {b}"), kind: ErrKind::Runtime }
+}
+
 /// Coerce an `RVal` to (data, nrows, ncols) in column-major f64 form.
 /// Used by both cbind (vector→1col) and rbind (vector→1row).
 pub(crate) fn coerce_to_columns(v: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
@@ -205,21 +209,33 @@ pub fn bi_cbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
             match &arg.value {
                 RVal::DataFrame(df) => {
                     if df.nrow() != nrow {
-                        return Err(R2Err {
-                            msg: format!("cbind: row count mismatch ({} vs {})", nrow, df.nrow()),
-                            kind: ErrKind::Runtime,
-                        });
+                        return Err(rows_differ(nrow, df.nrow()));
                     }
                     columns.extend(df.columns.clone());
+                }
+                RVal::Null => {}
+                RVal::Matrix(m) => {
+                    if m.nrow != nrow { return Err(rows_differ(nrow, m.nrow)); }
+                    for j in 0..m.ncol {
+                        let name = m.col_names.as_ref().map_or_else(|| Arc::from((j + 1).to_string().as_str()), |c| c[j].clone());
+                        let col: Vec<Real> = m.data[j * nrow..(j + 1) * nrow].iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect();
+                        columns.push((name, RVal::Numeric(col.into(), Attrs::default())));
+                    }
                 }
                 other => {
                     let name = arg.name.clone()
                         .unwrap_or_else(|| Arc::from(format!("V{}", columns.len() + 1).as_str()));
-                    columns.push((name, other.clone()));
+                    // a length that fits the rows repeats; any other is an error
+                    let len = rval_length(other);
+                    let column = if len == nrow { other.clone() }
+                        else if len == 0 || nrow % len != 0 { return Err(rows_differ(nrow, len)) }
+                        else { take_classed(other, &(0..nrow).map(|i| i % len).collect::<Vec<_>>()) };
+                    columns.push((name, column));
                 }
             }
         }
-        return Ok(RVal::DataFrame(DataFrame { columns, row_names: None }));
+        let row_names = a.iter().find_map(|x| match &x.value { RVal::DataFrame(d) => d.row_names.clone(), _ => None });
+        return Ok(RVal::DataFrame(DataFrame { columns, row_names }));
     }
 
     // Matrix path

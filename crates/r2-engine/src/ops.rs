@@ -4,7 +4,7 @@
 
 use r2_kernel::smath;
 use r2_types::*;
-use crate::Engine;
+use crate::{err, Engine};
 
 impl Engine {
     /// A side of a string comparison as shared strings: a character vector is
@@ -311,6 +311,9 @@ impl Engine {
             return Ok(RVal::Logical(out.into(), Attrs::default()));
         }
 
+        if matches!(lhs, RVal::Character(..)) || matches!(rhs, RVal::Character(..)) {
+            return err!(Runtime, "non-numeric argument to binary operator");
+        }
         let l = self.as_reals(lhs)?; let r = self.as_reals(rhs)?;
         let (ll, rl) = (l.len(), r.len());
         // a zero-length operand gives a zero-length result, as in R

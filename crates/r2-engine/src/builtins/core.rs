@@ -164,7 +164,9 @@ pub(crate) fn bi_class(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 pub(crate) fn bi_is_na(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // R: is.na(NaN) is TRUE, and the predicate is elementwise on every
     // atomic type (not just doubles).
-    match &gv(a,0) {
+    let x = gv(a,0);
+    let out = match &x {
+        RVal::DataFrame(df) => return Ok(crate::ops_frame::frame_is_na(df)),
         RVal::Numeric(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(match x { None => true, Some(d) => d.is_nan() })).collect(), Attrs::default())),
         RVal::Integer(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_none())).collect(), Attrs::default())),
         RVal::Logical(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_none())).collect(), Attrs::default())),
@@ -174,7 +176,9 @@ pub(crate) fn bi_is_na(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
         RVal::Matrix(m) => Ok(RVal::Logical(m.data.iter().map(|x| Some(x.is_nan())).collect::<Vec<Logical>>().into(),
             Attrs { dim: Some(vec![m.nrow, m.ncol]), ..Default::default() })),
         _ => Ok(rbool(false)),
-    }
+    };
+    // names, dim and dimnames stay
+    out.map(|o| crate::ops_attrs::shaped_like(&x, o))
 }
 pub(crate) fn bi_is_nan(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // R: is.nan(NA) is FALSE (NA is not NaN); FALSE elementwise for

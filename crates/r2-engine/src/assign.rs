@@ -176,6 +176,7 @@ impl Engine {
                 Ok(())
             }
             RVal::DataFrame(df) => {
+                if crate::ops_frame::assign_masked(df, idx, val)? { return Ok(()); }
                 let names: Vec<Arc<str>> = df.columns.iter().map(|(n, _)| n.clone()).collect();
                 let (pos, new_names) = assign_positions(idx, names.len(), Some(&names))?;
                 let nrow = df.nrow();

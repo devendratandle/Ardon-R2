@@ -89,7 +89,10 @@ impl Matrix {
     pub fn transpose(&self) -> Matrix {
         let mut result = vec![0.0; self.nrow * self.ncol];
         r2_linalg::dtranspose(self.nrow, self.ncol, &self.data, &mut result).unwrap();
-        Matrix::new(result, self.ncol, self.nrow)
+        let mut t = Matrix::new(result, self.ncol, self.nrow);
+        t.row_names = self.col_names.clone();
+        t.col_names = self.row_names.clone();
+        t
     }
 
     /// Matrix multiply: self (m x k) * other (k x n) -> (m x n)

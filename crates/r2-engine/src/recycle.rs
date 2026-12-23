@@ -24,7 +24,7 @@ fn dims(v: &RVal) -> Option<Dims<'_>> {
 }
 
 /// The values of `v` without its dimensions, as R's `c(v)` gives them.
-fn without_dims(v: &RVal) -> Result<RVal, R2Err> {
+pub(crate) fn without_dims(v: &RVal) -> Result<RVal, R2Err> {
     Ok(match v {
         RVal::Matrix(_) => RVal::Numeric(v.as_reals()?.into(), Attrs::default()),
         RVal::Numeric(x, _) => RVal::Numeric(x.clone(), Attrs::default()),
@@ -102,27 +102,16 @@ pub(crate) fn is_column(v: &RVal) -> bool {
     matches!(v, RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..) | RVal::Character(..) | RVal::Factor(_))
 }
 
-/// The elements `idx` of a column, keeping its class (a Date stays a Date).
-fn pick(v: &RVal, idx: &[usize]) -> RVal {
-    let mut out = take(v, idx);
-    if let (RVal::Numeric(_, from) | RVal::Integer(_, from) | RVal::Logical(_, from) | RVal::Character(_, from),
-            RVal::Numeric(_, to) | RVal::Integer(_, to) | RVal::Logical(_, to) | RVal::Character(_, to)) = (v, &mut out) {
-        to.class = from.class.clone();
-        to.custom = from.custom.clone();
-    }
-    out
-}
-
 /// `v` repeated to `n` elements.
 pub(crate) fn repeat_to(v: &RVal, n: usize) -> RVal {
     let len = rval_length(v);
     if len == n || len == 0 { return v.clone(); }
-    pick(v, &(0..n).map(|i| i % len).collect::<Vec<_>>())
+    take_classed(v, &(0..n).map(|i| i % len).collect::<Vec<_>>())
 }
 
 /// The `n` elements of `v` from `start`.
 pub(crate) fn slice_of(v: &RVal, start: usize, n: usize) -> RVal {
-    pick(v, &(start..start + n).collect::<Vec<_>>())
+    take_classed(v, &(start..start + n).collect::<Vec<_>>())
 }
 
 /// `val` as a column of `n` rows, as `d$x <- val` stores it: a length that
