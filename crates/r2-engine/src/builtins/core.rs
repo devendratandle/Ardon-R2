@@ -482,12 +482,15 @@ pub(crate) fn p_extreme(e: &mut Engine, a: &[EvalArg], want_max: bool) -> Result
         }
         vecs.push(e.as_reals(&arg.value)?);
     }
-    let n = vecs.iter().map(|v| v.len()).max().unwrap_or(0);
+    let mut n = vecs.iter().map(|v| v.len()).max().unwrap_or(0);
+    if vecs.iter().any(|v| v.is_empty()) { n = 0; }
+    if vecs.iter().any(|v| !v.is_empty() && n % v.len() != 0) {
+        e.warnings.push("Warning: an argument will be fractionally recycled".into());
+    }
     // Without na.rm, an NA (or NaN) anywhere in a position makes it NA (NaN).
     let out: Vec<Option<f64>> = (0..n).map(|i| {
         let mut acc: Option<f64> = None;
         for v in &vecs {
-            if v.is_empty() { continue; }
             match v[i % v.len()] {
                 None if !na_rm => return None,
                 Some(x) if x.is_nan() && !na_rm => return Some(f64::NAN),

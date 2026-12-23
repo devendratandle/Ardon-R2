@@ -1005,7 +1005,10 @@ impl RVal {
     pub fn as_logicals(&self) -> Result<Vec<Logical>, R2Err> {
         match self {
             RVal::Logical(v, _) => Ok(v.as_vec().clone()),
-            RVal::Numeric(v, _) => Ok(v.iter().map(|x| x.map(|n| n != 0.0)).collect()),
+            RVal::Numeric(v, _) => Ok(v.iter().map(|x| x.filter(|n| !n.is_nan()).map(|n| n != 0.0)).collect()),
+            RVal::Integer(v, _) => Ok(v.iter().map(|x| x.map(|n| n != 0)).collect()),
+            RVal::Matrix(m) => Ok(m.data.iter().map(|&n| if n.is_nan() { None } else { Some(n != 0.0) }).collect()),
+            RVal::Null => Ok(Vec::new()),
             _ => Err(R2Err {
                 msg: format!("cannot coerce {} to logical", self.type_name()),
                 kind: ErrKind::Type,

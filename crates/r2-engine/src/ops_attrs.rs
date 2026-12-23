@@ -22,9 +22,13 @@ impl Engine {
                 if let Some(r) = self.operator_method(name, lhs, rhs) { return r; }
             }
         }
-        if let Some(r) = time_arith(self, op, lhs, rhs)? { return Ok(r); }
-        let out = self.binary_values(op, lhs, rhs)?;
-        Ok(carry_attrs(op, lhs, rhs, out))
+        let before = self.warnings.len();
+        let out = match time_arith(self, op, lhs, rhs)? {
+            Some(timed) => timed,
+            None => { let out = self.binary_values(op, lhs, rhs)?; carry_attrs(op, lhs, rhs, out) }
+        };
+        self.signal_warning(before)?;
+        Ok(out)
     }
 
     pub(crate) fn unary_op(&self, op: UnOp, v: &RVal) -> Result<RVal, R2Err> {
@@ -151,10 +155,9 @@ pub(crate) fn difftime_in(secs: Vec<Option<f64>>, units: &str) -> RVal {
     RVal::Numeric(secs.into_iter().map(|x| x.map(|s| s / per)).collect(), at)
 }
 
-fn recycle(e: &Engine, l: &RVal, r: &RVal, f: impl Fn(f64, f64) -> f64) -> Result<Vec<Option<f64>>, R2Err> {
+fn recycle(e: &mut Engine, l: &RVal, r: &RVal, f: impl Fn(f64, f64) -> f64) -> Result<Vec<Option<f64>>, R2Err> {
     let (a, b) = (e.as_reals(l)?, e.as_reals(r)?);
-    if a.is_empty() || b.is_empty() { return Ok(Vec::new()); }
-    let n = a.len().max(b.len());
+    let n = e.recycled_len(a.len(), b.len())?;
     Ok((0..n).map(|i| match (a[i % a.len()], b[i % b.len()]) { (Some(x), Some(y)) => Some(f(x, y)), _ => None }).collect())
 }
 
@@ -165,7 +168,7 @@ fn timed(values: Vec<Option<f64>>, like: &RVal) -> RVal {
     RVal::Numeric(values.into(), at)
 }
 
-fn time_arith(e: &Engine, op: BinOp, l: &RVal, r: &RVal) -> Result<Option<RVal>, R2Err> {
+fn time_arith(e: &mut Engine, op: BinOp, l: &RVal, r: &RVal) -> Result<Option<RVal>, R2Err> {
     let (tl, tr) = (time_of(l), time_of(r));
     if tl.is_none() && tr.is_none() { return Ok(None); }
     if matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge

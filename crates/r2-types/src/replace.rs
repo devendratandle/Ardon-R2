@@ -130,6 +130,7 @@ pub fn replace_elems(obj: &RVal, idx: &RVal, val: &RVal) -> Result<RVal, R2Err> 
     let (pos, new_names) = assign_positions(idx, n, names.as_deref())?;
     let vlen = rval_length(val);
     if pos.is_empty() { return Ok(obj.clone()); }
+    if vlen > 0 && pos.len() % vlen != 0 { crate::na::warn("number of items to replace is not a multiple of replacement length"); }
 
     match obj {
         RVal::List(items, at) => {

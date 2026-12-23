@@ -166,9 +166,8 @@ answer `class()` more simply than in R:
 - **Warnings as conditions.** `tryCatch(expr, warning = function(w) ...)`
   stops `expr` at the first warning a function raises (`warning()`,
   `log(-1)`, `as.numeric("x")`, ...) and calls the handler, as R does.
-  Not yet: `withCallingHandlers` (not available at all), warnings raised
-  by an operator itself (a recycling-length warning from `+`), and R's
-  top-level layout (`Warning message:` /
+  Not yet: `withCallingHandlers` (not available at all), and R's top-level
+  layout (`Warning message:` /
   `In log(-1) :`); R2 prints one line, `Warning: In log() : ...`.
 
 ## Statistics

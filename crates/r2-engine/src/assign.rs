@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use r2_types::*;
 use crate::Engine;
+use crate::recycle::{column_of, is_column, repeat_to, slice_of};
 use crate::err;
 
 impl Engine {
@@ -151,6 +152,15 @@ impl Engine {
         }
     }
 
+    /// `replace_elems`, with the warning it queues made the engine's.
+    fn replace_warned(&mut self, obj: &RVal, idx: &RVal, val: &RVal) -> Result<RVal, R2Err> {
+        let before = self.warnings.len();
+        let out = replace_elems(obj, idx, val)?;
+        crate::builtins::stats::flush_na_warnings(self);
+        self.signal_warning(before)?;
+        Ok(out)
+    }
+
     /// `obj[idx] <- val`. Vectors, factors and lists follow
     /// `r2_types::replace_elems`; a matrix replaces within its cells; a
     /// data frame replaces (or adds) whole columns.
@@ -158,7 +168,7 @@ impl Engine {
         match obj {
             RVal::Matrix(m) => {
                 let cells = RVal::Numeric(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<Real>>().into(), Attrs::default());
-                let RVal::Numeric(new, _) = replace_elems(&cells, idx, val)? else {
+                let RVal::Numeric(new, _) = self.replace_warned(&cells, idx, val)? else {
                     return err!(Runtime, "a numeric matrix can only take numbers");
                 };
                 if new.len() != m.data.len() { return err!(Index, "subscript out of bounds"); }
@@ -169,11 +179,12 @@ impl Engine {
                 let names: Vec<Arc<str>> = df.columns.iter().map(|(n, _)| n.clone()).collect();
                 let (pos, new_names) = assign_positions(idx, names.len(), Some(&names))?;
                 let nrow = df.nrow();
+                let share = if df.columns.is_empty() { None } else { column_shares(val, nrow, nrow, pos.len())? };
                 for (k, &p) in pos.iter().enumerate() {
                     let col = match val {
                         RVal::DataFrame(src) => src.columns[k % src.columns.len().max(1)].1.clone(),
                         RVal::List(items, _) => items[k % items.len().max(1)].1.clone(),
-                        other => recycle(other, nrow),
+                        other => share.as_ref().map_or_else(|| other.clone(), |s| s[k].clone()),
                     };
                     if p < df.columns.len() { df.columns[p].1 = col; }
                     else if let Some((_, nm)) = new_names.iter().find(|(q, _)| *q == p) { df.columns.push((nm.clone(), col)); }
@@ -181,7 +192,7 @@ impl Engine {
                 }
                 Ok(())
             }
-            _ => { *obj = replace_elems(obj, idx, val)?; Ok(()) }
+            _ => { *obj = self.replace_warned(obj, idx, val)?; Ok(()) }
         }
     }
 
@@ -202,6 +213,9 @@ impl Engine {
             let keep_rows = sel(row, m.nrow, self)?;
             let keep_cols = sel(col, m.ncol, self)?;
             if new_vals.is_empty() { return err!(Runtime, "replacement has length zero"); }
+            if (keep_rows.len() * keep_cols.len()) % new_vals.len() != 0 {
+                return err!(Runtime, "number of items to replace is not a multiple of replacement length");
+            }
             let mut k = 0usize;
             for &j in &keep_cols {
                 for &i in &keep_rows {
@@ -227,14 +241,14 @@ impl Engine {
             let row_idx = RVal::Numeric(rows.iter().map(|r| Some((*r + 1) as f64)).collect::<Vec<Real>>().into(), Attrs::default());
             let vlen = rval_length(val);
             if vlen == 0 { return err!(Runtime, "replacement has length zero"); }
+            let shares = if rows.is_empty() { None } else { column_shares(val, rows.len(), nrow, cols.len())? };
             for (k, &p) in cols.iter().enumerate() {
-                let share: Vec<usize> = (0..rows.len()).map(|r| (k * rows.len() + r) % vlen).collect();
                 // a data frame or a list gives each column its own element,
                 // as `d[1, ] <- list(5, "b", "z")` does
                 let chunk = match val {
                     RVal::DataFrame(src) => src.columns[k % src.columns.len().max(1)].1.clone(),
                     RVal::List(items, _) => items[k % items.len()].1.clone(),
-                    other => take(other, &share),
+                    other => shares.as_ref().map_or_else(|| other.clone(), |s| s[k].clone()),
                 };
                 let slot = if p < df.columns.len() { p } else {
                     let nm = new_cols.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone())
@@ -295,7 +309,7 @@ impl Engine {
                     if let Some(p) = pos { df.columns.remove(p); }
                     return Ok(());
                 }
-                let col = if df.columns.is_empty() { val.clone() } else { recycle(val, df.nrow()) };
+                let col = if df.columns.is_empty() { val.clone() } else { column_of(val, df.nrow())? };
                 match pos {
                     Some(p) => df.columns[p].1 = col,
                     None => df.columns.push((Arc::from(field), col)),
@@ -321,10 +335,20 @@ impl Engine {
     }
 }
 
-/// A length-1 atomic value repeated to `n` elements (R recycles a scalar
-/// assigned to a data-frame column); anything else unchanged.
-fn recycle(v: &RVal, n: usize) -> RVal {
-    if n > 1 && rval_length(v) == 1 && matches!(v, RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..) | RVal::Character(..) | RVal::Factor(_)) {
-        take(v, &vec![0; n])
-    } else { v.clone() }
+/// An atomic value shared out over `cols` whole or partial columns of `rows`
+/// rows each, column by column and recycled, as `d[i, j] <- v` stores it. A
+/// length that does not fill them evenly is an error. `None` for a list or a
+/// data frame, which gives each column its own element.
+fn column_shares(val: &RVal, rows: usize, nrow: usize, cols: usize) -> Result<Option<Vec<RVal>>, R2Err> {
+    if !is_column(val) { return Ok(None); }
+    let (len, need) = (rval_length(val), rows * cols);
+    if cols == 1 && (len == 0 || len > rows || rows % len != 0) && len != rows {
+        return err!(Runtime, "replacement has {len} {}, data has {nrow}", if len == 1 { "row" } else { "rows" });
+    }
+    if len == 0 || (len < need && need % len != 0) {
+        return err!(Runtime, "replacement has {len} {}, need {need}", if len == 1 { "item" } else { "items" });
+    }
+    if len == rows && cols == 1 { return Ok(Some(vec![val.clone()])); }
+    let whole = repeat_to(val, need.max(len));
+    Ok(Some((0..cols).map(|k| slice_of(&whole, k * rows, rows)).collect()))
 }

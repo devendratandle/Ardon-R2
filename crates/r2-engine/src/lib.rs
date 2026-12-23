@@ -90,6 +90,7 @@ mod registry_tables;
 mod packages;
 mod ops;
 mod ops_attrs;  // what operators carry besides values: names, dim, date arithmetic
+mod recycle;        // operand lengths and shapes: what recycles, warns or stops
 mod eval;
 mod indexing;
 mod assign;
@@ -360,7 +361,7 @@ impl Engine {
         });
         let global = Env::new_child(base.clone(), Some(".GlobalEnv"));
         let mut e = Engine {
-            global_env: global, policy: Policy::allow_all(), mode: ErrorMode::Strict, visible: true,
+            global_env: global, policy: Policy::allow_all(), mode: ErrorMode::Lenient, visible: true,
             registry: FunctionRegistry::new(),
             lib_paths: {
                 let mut paths = vec![];

@@ -600,7 +600,7 @@ Sys.getenv(var)     Environment variable
 Sys.sleep(n)        Pause n seconds
 system.time(expr)   Time an expression
 capture.output(...)  Run expressions; return what they print as a character vector
-strict() / lenient()   Error mode: strict stops on the first error (default); lenient reports and continues
+strict() / lenient()   strict: an operator stops when operand lengths do not fit; lenient (default): it recycles and warns, as R
 clear() / cls() / clr()   Clear the console
 .libPaths()         Package library search directories
 .Internal(name, ...)   Call an engine primitive directly (crossprod, matmul, solve, ...)

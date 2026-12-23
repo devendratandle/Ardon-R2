@@ -5,7 +5,6 @@
 use r2_kernel::smath;
 use r2_types::*;
 use crate::Engine;
-use crate::err;
 
 impl Engine {
     /// A side of a string comparison as shared strings: a character vector is
@@ -45,6 +44,10 @@ impl Engine {
                 }
             };
         }
+        // Shapes that decide the result by themselves: recycle.rs.
+        if !matches!(op, BinOp::AndShort | BinOp::OrShort | BinOp::Colon | BinOp::Tilde) {
+            if let Some(done) = self.shape_rules(op, lhs, rhs)? { return Ok(done); }
+        }
         // Element-wise arithmetic with a MATRIX operand keeps R's dims:
         // Matrix ⊙ Matrix (conformable), Matrix ⊙ vector/scalar (recycled
         // over the column-major data). Previously matrices were coerced to
@@ -52,12 +55,6 @@ impl Engine {
         // CI where the interpreter (not the JIT) runs these shapes.
         if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow) {
             let mat_dims = match (lhs, rhs) {
-                (RVal::Matrix(a), RVal::Matrix(b)) => {
-                    if a.nrow != b.nrow || a.ncol != b.ncol {
-                        return err!(Runtime, "non-conformable arrays ({}x{} vs {}x{})", a.nrow, a.ncol, b.nrow, b.ncol);
-                    }
-                    Some((a.nrow, a.ncol))
-                }
                 (RVal::Matrix(a), _) | (_, RVal::Matrix(a)) => Some((a.nrow, a.ncol)),
                 _ => None,
             };
@@ -72,10 +69,7 @@ impl Engine {
                 let lv = to_data(self, lhs)?;
                 let rv = to_data(self, rhs)?;
                 let n = nr * nc;
-                if lv.is_empty() || rv.is_empty() || lv.len().max(rv.len()) != n {
-                    return err!(Runtime, "dims [product {}] do not match the length of object [{}]",
-                                n, lv.len().max(rv.len()).max(1));
-                }
+                if n > 0 { self.recycled_len(lv.len(), rv.len())?; }
                 let mut out = Vec::with_capacity(n);
                 for i in 0..n {
                     let a = lv[i % lv.len()];
@@ -127,14 +121,7 @@ impl Engine {
             if ll == 0 || rl == 0 {
                 return Ok(RVal::Logical(Vec::<Logical>::new().into(), Attrs::default()));
             }
-            if ll != rl && ll != 1 && rl != 1 {
-                if self.mode == ErrorMode::Strict {
-                    return err!(Runtime, "logical vectors length {} vs {} mismatch", ll, rl);
-                } else {
-                    self.warnings.push(format!("Warning: recycling logical {} and {}", ll, rl));
-                }
-            }
-            let len = ll.max(rl);
+            let len = self.recycled_len(ll, rl)?;
             let out: Vec<Logical> = (0..len).map(|i| {
                 let a = l[i % ll];
                 let b = r[i % rl];
@@ -228,6 +215,19 @@ impl Engine {
                         .map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
                     return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
                 }
+                // A shorter vector recycled over a longer one: laid out to the
+                // full length, then the same dense kernel.
+                let (la, lb) = (a.len_fast(), b.len_fast());
+                if la != lb && la.min(lb) >= 2 && la.max(lb) >= 64 {
+                    let (ac, bc) = (a.columnar(), b.columnar());
+                    if ac.is_dense() && bc.is_dense() {
+                        let n = self.recycled_len(la, lb)?;
+                        let fill = |v: &[f64]| -> Vec<f64> { v.iter().copied().cycle().take(n).collect() };
+                        let out = if la < lb { r2_kernel::binary_dense(kernel_op(op), &fill(ac.values()), bc.values()) }
+                            else { r2_kernel::binary_dense(kernel_op(op), ac.values(), &fill(bc.values())) };
+                        return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
+                    }
+                }
                 // Scalar-vector recycling: vector OP scalar via binary_scalar.
                 // Only safe when the scalar is not NA — propagate-NA path
                 // falls back to the slow path below.
@@ -298,7 +298,7 @@ impl Engine {
                 };
                 return Ok(RVal::Logical(out.into(), Attrs::default()));
             }
-            let len = ll.max(rl);
+            let len = self.recycled_len(ll, rl)?;
             let out: Vec<Logical> = (0..len).map(|i| match (&ls[i % ll], &rs[i % rl]) {
                 (Some(a), Some(b)) => Some(match op {
                     // equality: the same pooled pointer first; order: R's collation
@@ -313,12 +313,8 @@ impl Engine {
 
         let l = self.as_reals(lhs)?; let r = self.as_reals(rhs)?;
         let (ll, rl) = (l.len(), r.len());
-        // R recycles silently when the longer length is a multiple of the
-        // shorter (c(1,2,3,4) + c(10,20) is legal); only a fractional
-        // recycle is worth flagging.
-        if ll != rl && ll != 1 && rl != 1 && ll.max(rl) % ll.min(rl).max(1) != 0 { if self.mode == ErrorMode::Strict { return err!(Runtime, "vectors length {} vs {} mismatch", ll, rl); } else { self.warnings.push(format!("Warning: recycling {} and {}", ll, rl)); } }
         // a zero-length operand gives a zero-length result, as in R
-        let len = if ll == 0 || rl == 0 { 0 } else { ll.max(rl) };
+        let len = self.recycled_len(ll, rl)?;
         match op {
             BinOp::Eq|BinOp::Ne|BinOp::Lt|BinOp::Gt|BinOp::Le|BinOp::Ge => {
                 let r: Vec<Logical> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => if a.is_nan() || b.is_nan() { None } else { Some(match op { BinOp::Eq => a==b, BinOp::Ne => a!=b, BinOp::Lt => a<b, BinOp::Gt => a>b, BinOp::Le => a<=b, BinOp::Ge => a>=b, _ => false }) }, _ => None } }).collect();

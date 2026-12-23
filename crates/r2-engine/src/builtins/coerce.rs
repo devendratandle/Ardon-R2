@@ -10,6 +10,7 @@ use r2_types::*;
 use super::core::*;
 use crate::{gv, gn, val_to_str, Engine};
 use crate::err;
+use crate::recycle::{is_column, repeat_to};
 
 // ── Tier-3 constructors / coercions / predicates ───────────────────
 
@@ -561,15 +562,18 @@ pub(crate) fn bi_df(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R
     // said 3 while `g` held a single element — every row-wise operation
     // then read past the end of it and silently produced NA.
     //
-    // R recycles only when the length divides evenly (and warns otherwise);
-    // a non-dividing length is left alone here rather than half-filled, so
-    // the ragged column stays visible instead of being quietly padded.
-    let nrow = cols.iter().map(|(_, c)| r2_types::rval_length(c)).max().unwrap_or(0);
+    // R recycles only a length that divides the rows evenly; any other is an
+    // error, so that no column is ever shorter than the frame.
+    let lens: Vec<usize> = cols.iter().filter(|(_, c)| !matches!(c, RVal::Null)).map(|(_, c)| r2_types::rval_length(c)).collect();
+    let nrow = lens.iter().copied().max().unwrap_or(0);
+    if cols.iter().all(|(_, c)| is_column(c) || matches!(c, RVal::Null)) && lens.iter().any(|&n| n == 0 && nrow > 0 || n > 0 && nrow % n != 0) {
+        let mut seen: Vec<usize> = Vec::new();
+        for n in lens { if !seen.contains(&n) { seen.push(n); } }
+        return err!(Runtime, "arguments imply differing number of rows: {}", seen.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "));
+    }
     for (_, c) in cols.iter_mut() {
         let len = r2_types::rval_length(c);
-        if len > 0 && len < nrow && nrow % len == 0 {
-            *c = recycle_col(c, nrow);
-        }
+        if is_column(c) && len > 0 && len < nrow && nrow % len == 0 { *c = repeat_to(c, nrow); }
     }
     // stringsAsFactors = TRUE: character columns become factors (sorted
     // levels, as factor() gives them).
@@ -585,25 +589,6 @@ pub(crate) fn bi_df(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R
     Ok(RVal::DataFrame(DataFrame { columns: cols, row_names }))
 }
 
-/// Repeat a column's elements until it is `n` long, keeping its type.
-fn recycle_col(col: &RVal, n: usize) -> RVal {
-    macro_rules! rep {
-        ($v:expr) => { (0..n).map(|i| $v[i % $v.len()]).collect() };
-    }
-    match col {
-        RVal::Numeric(v, a) => RVal::Numeric(rep!(v), a.clone()),
-        RVal::Integer(v, a) => RVal::Integer(rep!(v), a.clone()),
-        RVal::Logical(v, a) => RVal::Logical(rep!(v), a.clone()),
-        RVal::Character(v, a) => RVal::Character(
-            (0..n).map(|i| v[i % v.len()].clone()).collect(), a.clone()),
-        RVal::Factor(f) => RVal::Factor(r2_types::Factor {
-            codes: (0..n).map(|i| f.codes[i % f.codes.len()]).collect(),
-            levels: f.levels.clone(),
-            ordered: f.ordered,
-        }),
-        _ => col.clone(),
-    }
-}
 pub(crate) fn bi_list(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { Ok(RVal::list(a.iter().map(|x| (x.name.clone(), x.value.clone())).collect())) }
 
 /// `list.meta(lst)` — introspect a list's per-component shape.

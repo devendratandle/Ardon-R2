@@ -8,6 +8,25 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Vectors of different lengths recycle as in R — 2026-12-23
+
+- **`(1:15) + 1:4` gives R's answer and warning.** It stopped with an error, as
+  did every arithmetic and comparison operator when the longer length is not a
+  multiple of the shorter one, and `&` and `|` whenever the lengths differed at
+  all. `tryCatch(warning = )` and `suppressWarnings()` see the warning.
+- **Wrong answers fixed.** Comparing two matrices of different shapes gave a
+  result; it is now R's error, "non-conformable arrays". `d$b <- 1:2` on a data
+  frame of 3 rows, `d["b"] <-`, `d[["b"]] <-` and `data.frame(a = 1:3, b = 1:2)`
+  built a frame with a short column; a length that fits is repeated and any
+  other is an error, as in R. `m[1, ] <- v` stops when `v` does not fit.
+- `x[1:3] <- 1:2`, `pmax()` and `pmin()` warn as R does; `pmax(1:3, numeric(0))`
+  is empty.
+- `&` and `|` take integers, matrices and `NULL`; `NaN & TRUE` is `NA`.
+  Arithmetic and comparisons with `NULL` give an empty vector (`NULL == 1` was
+  an error).
+- `strict()` is no longer the default: call it to make an operator stop where R
+  warns about lengths. `lenient()` goes back.
+
 ### sum() and mean() with na.rm = TRUE are fast again — 2026-12-23
 
 - v0.4.3 made `sum(x, na.rm = TRUE)` and `mean(x, na.rm = TRUE)` 8 to 15 times

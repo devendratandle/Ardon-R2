@@ -20,11 +20,7 @@ impl Engine {
             RVal::BuiltinFn(name) => {
                 let before = self.warnings.len();
                 let r = self.call_builtin(name, args, env);
-                if r.is_ok() && self.warnings.len() > before {
-                    let w = self.warnings[before].clone();
-                    self.warnings.truncate(before);
-                    return Err(R2Err { msg: warning_message(&w), kind: ErrKind::Warning });
-                }
+                if r.is_ok() { self.signal_warning(before)?; }
                 r
             }
             RVal::Closure(cl) => self.call_closure(cl, args),
@@ -217,7 +213,7 @@ pub(crate) fn as_deferred(v: &RVal) -> Option<R2Err> {
 
 /// The message of a stored warning line: "Warning: In f() : text" or
 /// "Warning: text" gives "text", as conditionMessage(w) does.
-fn warning_message(line: &str) -> String {
+pub(crate) fn warning_message(line: &str) -> String {
     let s = line.strip_prefix("Warning: ").unwrap_or(line);
     match s.strip_prefix("In ").and_then(|r| r.split_once(" : ")) {
         Some((_, msg)) => msg.to_string(),
