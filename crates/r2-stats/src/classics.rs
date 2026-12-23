@@ -10,7 +10,8 @@
 use r2_kernel::smath;
 use r2_types::{EvalArg, R2Err, RVal, Real};
 
-use crate::betagamma::{ln1mexp, map_recycled, pbeta_log_tails};
+use crate::betagamma::{ln1mexp, map_recycled, map_recycled_with};
+use crate::betatail::{pbeta_log_tails, BetaTails};
 use crate::dist::{flag, phi, phi_upper, pnorm_log_tails, qnorm_approx};
 use crate::families::{d_out, discrete_q, is_whole, ln_db, p_in, pv, reached, reject_ncp, tail};
 use crate::htest::{bd0, ln_dpois_raw, pgamma_log_tails, qt, stirlerr};
@@ -262,29 +263,32 @@ pub fn bi_dt(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// underflow.
 pub fn bi_pt(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
-    map_recycled(a, &df_param(a, "pt")?, move |t, p| {
+    // I_y(1/2, n/2) at y = t^2 / (n + t^2) is P(|T| <= |t|)
+    let setup = |p: &[f64]| (p[0] > 0.0 && p[0].is_finite()).then(|| BetaTails::new(0.5, p[0] / 2.0));
+    map_recycled_with(a, &df_param(a, "pt")?, setup, move |t, p, beta| {
         let n = p[0];
         if t.is_nan() || n.is_nan() || n <= 0.0 { return f64::NAN; }
         if !t.is_finite() {
             return if t < 0.0 { tail(f64::NEG_INFINITY, 0.0, lower, logp) } else { tail(0.0, f64::NEG_INFINITY, lower, logp) };
         }
-        if !n.is_finite() {
+        let Some(beta) = beta else {
             let (lp, lq) = pnorm_log_tails(t);
             return tail(lp, lq, lower, logp);
-        }
-        let t2 = t * t;
-        // (ln P(T below |t|), ln P(T above |t|))
-        let (big, small) = if t2 < 1.0 {
-            // the middle: P(|T| <= |t|) = I_y(1/2, n/2), y = t^2 / (n + t^2)
-            let (li, lq) = pbeta_log_tails(t2 / (n + t2), n / (n + t2), 0.5, n / 2.0);
-            (smath::log1p(smath::exp(li)) - LN_2, lq - LN_2)
-        } else {
-            // the tail: P(|T| > |t|) = I_x(n/2, 1/2), x = n / (n + t^2)
-            let li = pbeta_log_tails(n / (n + t2), t2 / (n + t2), n / 2.0, 0.5).0 - LN_2;
-            (ln1mexp(li), li)
         };
-        let (lp, lq) = if t >= 0.0 { (big, small) } else { (small, big) };
-        tail(lp, lq, lower, logp)
+        let t2 = t * t;
+        let (y, x) = (t2 / (n + t2), n / (n + t2));
+        // is the wanted side the one that holds the centre?
+        let big = (t >= 0.0) == lower;
+        if t2 < 1.0 {
+            // the middle, where neither side is small
+            let half = 0.5 * smath::exp(beta.lower(y, x));
+            let v = if big { 0.5 + half } else { 0.5 - half };
+            return if logp { smath::ln(v) } else { v };
+        }
+        // the tail: P(|T| > |t|), halved
+        let small = beta.upper(y, x) - LN_2;
+        let l = if big { ln1mexp(small) } else { small };
+        if logp { l } else { smath::exp(l) }
     })
 }
 
@@ -310,7 +314,8 @@ pub fn bi_pf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     reject_ncp(a, "pf", 3, "F")?;
     let params = vec![pv(a, "pf", "df1", 1, None)?, pv(a, "pf", "df2", 2, None)?];
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
-    map_recycled(a, &params, move |q, p| {
+    let setup = |p: &[f64]| p.iter().all(|&v| v > 0.0 && v.is_finite()).then(|| BetaTails::new(p[0] / 2.0, p[1] / 2.0));
+    map_recycled_with(a, &params, setup, move |q, p, beta| {
         let (m, n) = (p[0], p[1]);
         if q.is_nan() || m.is_nan() || n.is_nan() || m <= 0.0 || n <= 0.0 { return f64::NAN; }
         if q <= 0.0 { return tail(f64::NEG_INFINITY, 0.0, lower, logp); }
@@ -328,8 +333,9 @@ pub fn bi_pf(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let (lp, lq) = pgamma_log_tails(n / 2.0, n / q / 2.0);
             return tail(lq, lp, lower, logp);
         }
-        let den = m * q + n;
-        let (lp, lq) = pbeta_log_tails(m * q / den, n / den, m / 2.0, n / 2.0);
-        tail(lp, lq, lower, logp)
+        let Some(beta) = beta else { return f64::NAN };
+        let (x, y) = (m * q / (m * q + n), n / (m * q + n));
+        let l = if lower { beta.lower(x, y) } else { beta.upper(x, y) };
+        if logp { l } else { smath::exp(l) }
     })
 }

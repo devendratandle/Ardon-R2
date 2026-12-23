@@ -76,7 +76,7 @@ pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     if x <= 0.0 { return 0.0; }
     if x >= 1.0 { return 1.0; }
     if a <= 0.0 || b <= 0.0 { return f64::NAN; }
-    smath::exp(crate::betagamma::pbeta_log_tails(x, 1.0 - x, a, b).0)
+    smath::exp(crate::betatail::pbeta_log_tails(x, 1.0 - x, a, b).0)
 }
 
 /// Upper-tail probability of the F distribution: `P(F > f)` for

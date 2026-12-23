@@ -420,7 +420,7 @@ mod tests {
     //! no correct generator should reach by chance, and the discrete ones by
     //! their means.
     use super::*;
-    use crate::betagamma::pbeta_log_tails;
+    use crate::betatail::pbeta_log_tails;
     use crate::htest::{chi_sq_cdf, pgamma_log_tails, t_cdf};
 
     fn arg(v: f64) -> EvalArg { EvalArg { name: None, value: RVal::Numeric(vec![Some(v)].into(), Attrs::default()) } }

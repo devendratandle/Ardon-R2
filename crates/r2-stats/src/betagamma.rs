@@ -12,10 +12,11 @@
 use r2_kernel::smath;
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
+use crate::betatail::BetaTails;
 use crate::dist::{first, flag, param_vec};
 use crate::htest::{bd0, chi_sq_quantile, dgamma, ln_gamma, pgamma_log_tails, stirlerr};
 
-const LN_2PI: f64 = 1.837_877_066_409_345_483_56;
+pub(crate) const LN_2PI: f64 = 1.837_877_066_409_345_483_56;
 const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_741_78;
 
 /// `ln(1 - e^l)` for `l <= 0`, without cancellation.
@@ -75,96 +76,6 @@ fn ln_dbeta_xy(x: f64, y: f64, a: f64, b: f64) -> f64 {
     }
 }
 
-/// `ln Gamma(b + a) - ln Gamma(b)` for `0 < a <= 1`, without subtracting two
-/// large numbers: `b` is raised past 15 by the recurrence, then the difference
-/// is taken inside Stirling's formula, term by term.
-fn lgamma_diff(b: f64, a: f64) -> f64 {
-    let (mut bb, mut shift) = (b, 0.0);
-    while bb < 15.0 {
-        shift += smath::log1p(a / bb);
-        bb += 1.0;
-    }
-    (bb - 0.5) * smath::log1p(a / bb) + a * (smath::ln(bb + a) - 1.0) + stirlerr(bb + a) - stirlerr(bb) - shift
-}
-
-/// `ln I_x(a, b)` for `a <= 1` by the power series
-/// `I_x = x^a / (a B(a, b)) * (1 + a sum_j (1-b)_j / j! x^j / (a + j))`.
-///
-/// With a small shape `I_x` is close to 1 and its complement is the answer
-/// wanted, so `ln I_x` needs its small value exactly. Every piece here is
-/// itself small, where the continued fraction's prefactor reaches it by
-/// cancelling terms near `ln(1/a)`.
-fn ln_ix_small_shape(x: f64, a: f64, b: f64) -> f64 {
-    let (mut c, mut sum) = (1.0f64, 0.0f64);
-    for j in 1..1_000_000 {
-        let j = j as f64;
-        c *= (j - b) / j * x;
-        let t = c / (a + j);
-        sum += t;
-        if t.abs() <= 1e-18 * sum.abs() { break; }
-    }
-    // ln(a B(a, b)) = ln Gamma(1 + a) + ln Gamma(b) - ln Gamma(a + b)
-    let ln_ab = lgamma_diff(1.0, a) - lgamma_diff(b, a);
-    (a * smath::ln(x) - ln_ab + smath::log1p(a * sum)).min(0.0)
-}
-
-/// Lentz's continued fraction for the incomplete beta (Numerical Recipes
-/// §6.4). The caller keeps `x` in the fast-converging region. It takes
-/// O(sqrt(max(a, b))) terms near the mode; the cap is far past that, not a
-/// cutoff.
-fn betacf(a: f64, b: f64, x: f64) -> f64 {
-    const FPMIN: f64 = 1e-300;
-    let (qab, qap, qam) = (a + b, a + 1.0, a - 1.0);
-    let mut c = 1.0;
-    let mut d = 1.0 - qab * x / qap;
-    if d.abs() < FPMIN { d = FPMIN; }
-    d = 1.0 / d;
-    let mut h = d;
-    for m in 1..2_000_000 {
-        let m = m as f64;
-        let m2 = 2.0 * m;
-        let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN { d = FPMIN; }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN { c = FPMIN; }
-        d = 1.0 / d;
-        h *= d * c;
-        let aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN { d = FPMIN; }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN { c = FPMIN; }
-        d = 1.0 / d;
-        let del = d * c;
-        h *= del;
-        if (del - 1.0).abs() < 1e-16 { break; }
-    }
-    h
-}
-
-/// Both tails of the regularised incomplete beta on the log scale,
-/// `(ln I_x(a, b), ln(1 - I_x(a, b)))`, with `y = 1 - x` given separately so a
-/// caller who has it exactly (the F family) keeps its digits.
-pub fn pbeta_log_tails(x: f64, y: f64, a: f64, b: f64) -> (f64, f64) {
-    if x <= 0.0 { return (f64::NEG_INFINITY, 0.0); }
-    if y <= 0.0 { return (0.0, f64::NEG_INFINITY); }
-    if x < (a + 1.0) / (a + b + 2.0) {
-        let li = if a <= 1.0 { ln_ix_small_shape(x, a, b) }
-            else { (ln_prefactor(x, y, a, b) - smath::ln(a) + smath::ln(betacf(a, b, x))).min(0.0) };
-        (li, ln1mexp(li))
-    } else {
-        let lq = if b <= 1.0 { ln_ix_small_shape(y, b, a) }
-            else { (ln_prefactor(x, y, a, b) - smath::ln(b) + smath::ln(betacf(b, a, y))).min(0.0) };
-        (ln1mexp(lq), lq)
-    }
-}
-
-/// `ln(x^a y^b / B(a, b))`, as `dbinom_raw(a, b, x, y) * a b / (a + b)`.
-fn ln_prefactor(x: f64, y: f64, a: f64, b: f64) -> f64 {
-    ln_dbinom_raw(a, b, x, y) + smath::ln(a * b / (a + b))
-}
-
 /// One step of the search for a quantile: Newton while it stays in the
 /// bracket, else bisection, geometric when the bracket spans decades, and a
 /// large fixed jump from a bracket that still starts at 0 (halving from 1
@@ -182,8 +93,8 @@ fn next_guess(newton: f64, lo: f64, hi: f64) -> f64 {
 /// above, so a root within 1e-50 of either end keeps its digits.
 fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
     if lp == f64::NEG_INFINITY { return (0.0, 1.0); }
-    let lb = lbeta(a, b);
-    let i_half = pbeta_log_tails(0.5, 0.5, a, b).0;
+    let (lb, tails) = (lbeta(a, b), BetaTails::new(a, b));
+    let i_half = tails.lower(0.5, 0.5);
     if i_half >= lp {
         // I_x ~ x^a / (a B(a, b)) as x -> 0. When that underflows the true
         // quantile is below the smallest double, and 0 is the right answer.
@@ -192,7 +103,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
         let (mut lo, mut hi) = (0.0f64, 0.5f64);
         let mut x = if start < 0.5 { start } else { 0.25 };
         for _ in 0..500 {
-            let li = pbeta_log_tails(x, 1.0 - x, a, b).0;
+            let li = tails.lower(x, 1.0 - x);
             let f = li - lp;
             if f == 0.0 { break; }
             if f < 0.0 { lo = x; } else { hi = x; }
@@ -209,7 +120,7 @@ fn qbeta_small_tail(lp: f64, a: f64, b: f64) -> (f64, f64) {
         let (mut lo, mut hi) = (0.0f64, 0.5f64);
         let mut y = if start < 0.5 { start } else { 0.25 };
         for _ in 0..500 {
-            let li = pbeta_log_tails(1.0 - y, y, a, b).0;
+            let li = tails.lower(1.0 - y, y);
             let f = li - lp;
             if f == 0.0 { break; }
             if f > 0.0 { lo = y; } else { hi = y; }
@@ -255,6 +166,13 @@ pub(crate) fn missing(f: &str, name: &str) -> R2Err {
 /// Map the first argument and the parameters together, every one recycled to
 /// the longest, as R does; NA in any of them gives NA.
 pub(crate) fn map_recycled(a: &[EvalArg], params: &[Vec<Real>], f: impl Fn(f64, &[f64]) -> f64 + Sync) -> Result<RVal, R2Err> {
+    map_recycled_with(a, params, |_| (), |x, p, _| f(x, p))
+}
+
+/// [`map_recycled`] for a function with constants worth keeping: `setup` makes
+/// them from the parameters, again only when the parameters change.
+pub(crate) fn map_recycled_with<S: Sync>(a: &[EvalArg], params: &[Vec<Real>], setup: impl Fn(&[f64]) -> S,
+                                         f: impl Fn(f64, &[f64], &S) -> f64 + Sync) -> Result<RVal, R2Err> {
     // The common shape, `dnorm(x, 0, 1)`: a double vector with no NA and
     // one value per parameter. Run on the dense buffer, in parallel, with no
     // Option boxing and no copy of the argument.
@@ -263,7 +181,8 @@ pub(crate) fn map_recycled(a: &[EvalArg], params: &[Vec<Real>], f: impl Fn(f64, 
             let c = v.columnar();
             if c.is_dense() && !c.is_empty() {
                 let pv: Vec<f64> = params.iter().map(|p| p[0].unwrap()).collect();
-                let out = r2_kernel::map_dense_fn(c.values(), |xv| f(xv, &pv));
+                let s = setup(&pv);
+                let out = r2_kernel::map_dense_fn(c.values(), |xv| f(xv, &pv, &s));
                 return Ok(RVal::Numeric(r2_types::Reals::from_dense_f64(out), Attrs::default()));
             }
         }
@@ -273,11 +192,15 @@ pub(crate) fn map_recycled(a: &[EvalArg], params: &[Vec<Real>], f: impl Fn(f64, 
         return Ok(RVal::Numeric(Vec::<Real>::new().into(), Attrs::default()));
     }
     let n = params.iter().map(Vec::len).max().unwrap_or(0).max(x.len());
-    let mut p = vec![0.0; params.len()];
+    let mut p = vec![0.0f64; params.len()];
+    let mut kept: Option<S> = None;
     let out: Vec<Real> = (0..n).map(|i| {
         let xv = x[i % x.len()]?;
-        for (slot, v) in p.iter_mut().zip(params) { *slot = v[i % v.len()]?; }
-        Some(f(xv, &p))
+        for (slot, v) in p.iter_mut().zip(params) {
+            let new = v[i % v.len()]?;
+            if new.to_bits() != slot.to_bits() { *slot = new; kept = None; }
+        }
+        Some(f(xv, &p, kept.get_or_insert_with(|| setup(&p))))
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
@@ -396,9 +319,14 @@ pub fn bi_dbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_pbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = beta_params(a, "pbeta")?;
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
-    map_recycled(a, &params, move |q, p| {
+    let setup = |p: &[f64]| p.iter().all(|&v| v > 0.0 && v.is_finite()).then(|| BetaTails::new(p[0], p[1]));
+    map_recycled_with(a, &params, setup, move |q, p, beta| {
         let (s1, s2) = (p[0], p[1]);
         if q.is_nan() || bad_shapes(s1, s2) { return f64::NAN; }
+        if let (Some(beta), true) = (beta, q > 0.0 && q < 1.0) {
+            let l = if lower { beta.lower(q, 1.0 - q) } else { beta.upper(q, 1.0 - q) };
+            return if logp { l } else { smath::exp(l) };
+        }
         let (zero, half) = (f64::NEG_INFINITY, -std::f64::consts::LN_2);
         let (lp, lq) = if q <= 0.0 { (zero, 0.0) }
             else if q >= 1.0 { (0.0, zero) }
@@ -407,7 +335,7 @@ pub fn bi_pbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 Some(BetaLimit::AtOne) => (zero, 0.0),
                 Some(BetaLimit::AtHalf) => if q < 0.5 { (zero, 0.0) } else { (0.0, zero) },
                 Some(BetaLimit::BothEnds) => (half, half),
-                None => pbeta_log_tails(q, 1.0 - q, s1, s2),
+                None => return f64::NAN, // finite positive shapes, done above
             } };
         let l = if lower { lp } else { lq };
         if logp { l } else { smath::exp(l) }
@@ -446,6 +374,8 @@ mod tests {
     const SHAPES: [f64; 8] = [0.1, 0.5, 1.0, 1.5, 2.0, 7.5, 40.0, 1000.0];
 
     fn rel(a: f64, b: f64) -> f64 { if a == b { 0.0 } else { ((a - b) / b).abs() } }
+    use crate::betatail::pbeta_log_tails;
+
     fn tails(x: f64, a: f64, b: f64) -> (f64, f64) {
         let (l, u) = pbeta_log_tails(x, 1.0 - x, a, b);
         (smath::exp(l), smath::exp(u))

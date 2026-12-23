@@ -8,6 +8,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### pt(), pbeta() and pf() are faster and keep more digits — 2026-12-23
+
+- Time per value in ns, 1 million values, AMD 6-core laptop. `pt` was the one
+  distribution function slower than R on one core.
+
+  | | R 4.6.2 | R2 before, one core | R2 now, one core | R2 now, all cores |
+  |---|---|---|---|---|
+  | `pt(x, 10)` | 315 | 382 | 153 | 30 |
+  | `pt(x, 100)` | 289 | 485 | 236 | 58 |
+  | `pt(x, 2)` | 120 | 454 | 111 | 27 |
+  | `pbeta(x, 0.5, 5)` | 281 | 322 | 160 | 37 |
+  | `pf(x, 3, 20)` | 589 | 392 | 226 | 52 |
+
+- `pt` with a large `df` lost up to three digits near the 5% point; the largest
+  difference from R at `df = 10000` went from 7e-13 to 2e-13.
+
 ### Every random generator gives R's numbers, faster — 2026-12-23
 
 - After `set.seed(k)`, `rpois`, `rbinom`, `rgamma`, `rbeta`, `rchisq`, `rt`,

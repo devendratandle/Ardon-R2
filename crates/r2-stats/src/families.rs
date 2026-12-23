@@ -8,7 +8,8 @@
 use r2_kernel::smath;
 use r2_types::{ErrKind, EvalArg, R2Err, RVal, Real};
 
-use crate::betagamma::{ln1mexp, ln_dbinom_raw, map_recycled, missing, pbeta_log_tails, qbeta_xy};
+use crate::betagamma::{ln1mexp, ln_dbinom_raw, map_recycled, missing, qbeta_xy};
+use crate::betatail::pbeta_log_tails;
 use crate::dist::{flag, param_vec, phi_upper, pnorm_log_tails, qnorm_approx};
 use crate::htest::chi_sq_quantile;
 

@@ -47,6 +47,7 @@ pub fn __rerr(s: &str) { r2_types::out::rerr(s); }
 
 pub mod dist;
 pub mod betagamma;
+pub(crate) mod betatail;
 pub mod classics;
 pub mod families;
 pub mod rfamilies;
