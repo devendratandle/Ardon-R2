@@ -14,7 +14,8 @@ use crate::betagamma::{ln1mexp, map_recycled, map_recycled_with};
 use crate::betatail::{pbeta_log_tails, BetaTails};
 use crate::dist::{flag, phi, phi_upper, pnorm_log_tails, qnorm_approx};
 use crate::families::{d_out, discrete_q, is_whole, ln_db, p_in, pv, reached, reject_ncp, tail};
-use crate::htest::{bd0, ln_dpois_raw, pgamma_log_tails, qt, stirlerr};
+use crate::htest::{bd0, ln_dpois_raw, pgamma_log_tails, stirlerr};
+use crate::tquantile::TQuantile;
 
 const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_741_78;
 const LN_2: f64 = std::f64::consts::LN_2;
@@ -295,14 +296,22 @@ pub fn bi_pt(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `qt(p, df, ncp, lower.tail = TRUE, log.p = FALSE)`.
 pub fn bi_qt(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
-    map_recycled(a, &df_param(a, "qt")?, move |pr, p| {
+    map_recycled_with(a, &df_param(a, "qt")?, |p| TQuantile::new(p[0]), move |pr, p, q| {
         let n = p[0];
         if n.is_nan() || n <= 0.0 { return f64::NAN; }
         let Some((l, u)) = p_in(pr, lower, logp) else { return f64::NAN };
         if l == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
         if u == f64::NEG_INFINITY { return f64::INFINITY; }
-        if !n.is_finite() { return if l <= u { qnorm_approx(smath::exp(l)) } else { -qnorm_approx(smath::exp(u)) }; }
-        if l <= u { qt(smath::exp(l), n) } else { -qt(smath::exp(u), n) }
+        // the smaller of the two sides, as given where it was given
+        let below = l <= u;
+        let small = match logp {
+            true => smath::exp(l.min(u)),
+            false if below == lower => pr,
+            false => 1.0 - pr,
+        };
+        // t is as far above 0 as that side is small
+        let t = match q { Some(q) => q.upper(small, l.min(u)), None => -qnorm_approx(small) };
+        if below { -t } else { t }
     })
 }
 

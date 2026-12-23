@@ -8,6 +8,33 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### sum() and mean() with na.rm = TRUE are fast again — 2026-12-23
+
+- v0.4.3 made `sum(x, na.rm = TRUE)` and `mean(x, na.rm = TRUE)` 8 to 15 times
+  slower than v0.4.2 when `x` holds NA. Both work in place again. Results are
+  the same to the last bit. Time in ms, 1 million values, 1% NA, AMD 6-core
+  laptop; R and R2 both use one core here:
+
+  | | R 4.6.2 | R2 v0.4.2 | R2 v0.4.3 | R2 now |
+  |---|---|---|---|---|
+  | `sum(x, na.rm = TRUE)` | 1.5 | 0.4 | 5.4-5.8 | 0.6-0.7 |
+  | `mean(x, na.rm = TRUE)` | 10 | 0.7 | 6.2-6.6 | 0.7-0.9 |
+
+### qt() is about 50 times faster — 2026-12-23
+
+- It starts from Hill's approximation, as R does, and corrects it against the
+  exact tail, usually once or twice; it was 12 times slower than R on one core.
+  Time per value in ns, 400,000 values, AMD 6-core laptop:
+
+  | | R 4.6.2 | R2 before, one core | R2 now, one core | R2 now, all cores |
+  |---|---|---|---|---|
+  | `qt(p, 5)` | 1250 | 15,400 | 300 | 80 |
+  | `qt(p, 50)` | 1040 | 13,700 | 300 | 80 |
+  | `qt(p, 1.5)` | 2050 | 22,900 | 435 | 120 |
+
+- Far in the tail it follows the closed form to 13 digits, where R 4.6.2 keeps
+  about 9 (`qt(1e-300, 5)`), or 2 (`qt(1e-292, 1.5)`).
+
 ### pt(), pbeta() and pf() are faster and keep more digits — 2026-12-23
 
 - Time per value in ns, 1 million values, AMD 6-core laptop. `pt` was the one

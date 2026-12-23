@@ -95,46 +95,6 @@ pub fn f_sf(f: f64, df1: f64, df2: f64) -> f64 {
     incomplete_beta(df2 / 2.0, df1 / 2.0, x)
 }
 
-/// Student-t quantile, lower tail: exact 0 at p = 1/2, symmetry above it,
-/// an expanding bracket (df = 1 puts qt(1e-10) near −3.2e9, far past any
-/// fixed interval), bisection, then Newton steps on `t_cdf` / `t_density`
-/// to full double precision. The old fixed [−50, 50] bisection clipped the
-/// far tail and stopped at ~1e-8.
-pub fn qt(p: f64, df: f64) -> f64 {
-    if p.is_nan() || df.is_nan() || !(0.0..=1.0).contains(&p) { return f64::NAN; }
-    if p == 0.0 { return f64::NEG_INFINITY; }
-    if p == 1.0 { return f64::INFINITY; }
-    if p == 0.5 { return 0.0; }
-    if p > 0.5 { return -qt(1.0 - p, df); }
-    let (mut lo, mut hi) = (-1.0_f64, 0.0_f64);
-    while t_cdf(lo, df) > p {
-        hi = lo;
-        lo *= 2.0;
-        if lo < -1e300 { return f64::NEG_INFINITY; }
-    }
-    for _ in 0..200 {
-        let mid = 0.5 * (lo + hi);
-        if t_cdf(mid, df) < p { lo = mid; } else { hi = mid; }
-        if hi - lo <= 1e-12 * hi.abs().max(1e-300) { break; }
-    }
-    let mut x = 0.5 * (lo + hi);
-    for _ in 0..8 {
-        let d = t_density(x, df);
-        if !(d > 0.0) { break; }
-        let step = (t_cdf(x, df) - p) / d;
-        x -= step;
-        if step.abs() <= 4e-16 * x.abs() { break; }
-    }
-    x
-}
-
-/// The Student-t density, in log form so large `df` and far tails do not
-/// overflow before they cancel.
-pub fn t_density(t: f64, df: f64) -> f64 {
-    let lc = ln_gamma((df + 1.0) / 2.0) - ln_gamma(df / 2.0) - 0.5 * smath::ln(df * std::f64::consts::PI);
-    smath::exp(lc - (df + 1.0) / 2.0 * smath::log1p(t * t / df))
-}
-
 /// Student-t CDF from the regularised incomplete beta, choosing the
 /// identity whose value is the SMALL probability, so neither side cancels
 /// (`incomplete_beta` gives only I, not its complement, as R's bratio does):

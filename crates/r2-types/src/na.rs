@@ -64,9 +64,6 @@ pub fn data_args(args: &[EvalArg]) -> Vec<&EvalArg> {
     args.iter().filter(|a| a.name.as_deref() != Some("na.rm")).collect()
 }
 
-#[inline]
-fn bit(bits: &[u8], i: usize) -> bool { (bits[i / 8] >> (i % 8)) & 1 == 1 }
-
 /// The missing value a slice holds, NA first: `Some(None)` if any entry is
 /// NA, `Some(Some(NaN))` if none is NA but one is NaN, `None` if neither.
 /// `bits` is the columnar validity bitmap (`None` = all present).
@@ -85,16 +82,41 @@ pub fn clean_columnar<'a>(values: &'a [f64], bits: Option<&[u8]>, nulls: usize, 
             None => Clean::Values(Cow::Borrowed(values)),
         },
         Na::Remove => {
-            let has_nan = values.iter().any(|x| x.is_nan());
-            match bits.filter(|_| nulls > 0) {
-                None if !has_nan => Clean::Values(Cow::Borrowed(values)),
-                None => Clean::Values(Cow::Owned(values.iter().copied().filter(|x| !x.is_nan()).collect())),
-                Some(b) => Clean::Values(Cow::Owned(
-                    values.iter().enumerate().filter(|(i, x)| bit(b, *i) && !x.is_nan()).map(|(_, x)| *x).collect(),
-                )),
-            }
+            let bits = bits.filter(|_| nulls > 0);
+            if bits.is_none() && !values.iter().any(|x| x.is_nan()) { return Clean::Values(Cow::Borrowed(values)); }
+            Clean::Values(Cow::Owned(present(values, bits)))
         }
     }
+}
+
+/// The values that are neither NA nor NaN, in order.
+fn present(values: &[f64], bits: Option<&[u8]>) -> Vec<f64> {
+    let mut out = match bits { Some(b) => valid(values, b), None => values.to_vec() };
+    if out.iter().fold(false, |n, x| n | x.is_nan()) { out.retain(|x| !x.is_nan()); }
+    out
+}
+
+/// The values that are not NA, in order, a byte of the bitmap (eight values)
+/// at a time: a run of full bytes is copied in one go.
+fn valid(values: &[f64], bits: &[u8]) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::with_capacity(values.len());
+    let groups = values.len().div_ceil(8);
+    let mut g = 0;
+    while g < groups {
+        let run = bits[g..groups].iter().take_while(|b| **b == 0xff).count();
+        out.extend_from_slice(&values[g * 8..((g + run) * 8).min(values.len())]);
+        g += run;
+        if g == groups { break; }
+        let group = &values[g * 8..(g * 8 + 8).min(values.len())];
+        let (mut kept, mut k) = ([0.0; 8], 0);
+        for (i, &x) in group.iter().enumerate() {
+            kept[k] = x;
+            k += ((bits[g] >> i) & 1) as usize;
+        }
+        out.extend_from_slice(&kept[..k]);
+        g += 1;
+    }
+    out
 }
 
 /// Reduce the columnar form with `f`, paying nothing for the NA rules on the
@@ -287,6 +309,26 @@ mod tests {
         assert_eq!(vals(clean_columnar(&v, Some(&bits), 1, Na::Remove)), vec![1.0, 2.0]);
         assert_eq!(miss(clean_columnar(&v, Some(&bits), 1, Na::Keep)), None);
         assert!(matches!(clean_columnar(&[1.0, 2.0], None, 0, Na::Remove), Clean::Values(Cow::Borrowed(_))));
+    }
+
+    /// Dropping eight at a time keeps what dropping one at a time keeps, at
+    /// every length around a group and with NA and NaN in any place.
+    #[test]
+    fn dropping_in_groups_keeps_every_present_value() {
+        for n in 0..40usize {
+            for pattern in 0..60usize {
+                let kind = |i: usize| (i * 7 + pattern * 5 + i * i * pattern) % 11;
+                let opts: Vec<Real> = (0..n).map(|i| match kind(i) {
+                    0 => None,
+                    1 if pattern % 2 == 0 => Some(f64::NAN),
+                    _ => Some(i as f64),
+                }).collect();
+                let want: Vec<f64> = opts.iter().flatten().copied().filter(|x| !x.is_nan()).collect();
+                let col = r2_arrow::ColumnarF64::from_options(opts);
+                let Clean::Values(got) = clean_columnar(col.values(), col.valid_bits(), col.null_count(), Na::Remove) else { panic!("missing") };
+                assert_eq!(got.as_ref(), &want[..], "n {n} pattern {pattern}");
+            }
+        }
     }
 
     #[test]

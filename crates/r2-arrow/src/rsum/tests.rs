@@ -92,3 +92,29 @@ fn masked_sum_matches_filtered() {
     let kept: Vec<f64> = (0..n).filter(|&i| (bits[i / 8] >> (i % 8)) & 1 == 1).map(|i| xs[i]).collect();
     assert_eq!(sum_valid(&xs, &bits), sum(&kept));
 }
+
+/// The masked mean equals the mean of the values present, to the bit, at
+/// lengths around its buffer and with no value present.
+#[test]
+fn masked_mean_matches_filtered() {
+    for n in [1usize, 7, 8, 9, 2047, 2048, 2049, 5000, 20_011] {
+        for gap in [2usize, 17, 1000, usize::MAX] {
+            let xs: Vec<f64> = (0..n).map(|i| ((i * 7919) % 1000) as f64 * 0.37e-3 + 1e8 * ((i % 3) as f64 - 1.0)).collect();
+            let mut bits = vec![0u8; n.div_ceil(8)];
+            for i in 0..n { if i % gap != 1 { bits[i / 8] |= 1 << (i % 8); } }
+            let kept: Vec<f64> = (0..n).filter(|i| i % gap != 1).map(|i| xs[i]).collect();
+            assert_eq!(mean_valid(&xs, &bits).to_bits(), mean(&kept).to_bits(), "n {n} gap {gap}");
+        }
+    }
+    // values of every size and sign, many short vectors
+    let mut state = 1u64;
+    let mut next = || { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); state >> 11 };
+    for round in 0..20_000 {
+        let n = 3 + (next() % 60) as usize;
+        let xs: Vec<f64> = (0..n).map(|_| (next() as f64 - 4.5e15) * 2f64.powi((next() % 40) as i32 - 60)).collect();
+        let bits: Vec<u8> = (0..n.div_ceil(8)).map(|_| next() as u8 | 1).collect();
+        let kept: Vec<f64> = (0..n).filter(|&i| (bits[i / 8] >> (i % 8)) & 1 == 1).map(|i| xs[i]).collect();
+        assert_eq!(mean_valid(&xs, &bits).to_bits(), mean(&kept).to_bits(), "round {round}");
+    }
+    assert!(mean_valid(&[1.0, 2.0], &[0]).is_nan());
+}

@@ -48,6 +48,7 @@ pub fn __rerr(s: &str) { r2_types::out::rerr(s); }
 pub mod dist;
 pub mod betagamma;
 pub(crate) mod betatail;
+pub(crate) mod tquantile;
 pub mod classics;
 pub mod families;
 pub mod rfamilies;
@@ -247,10 +248,28 @@ fn one(r: Result<f64, Real>) -> RVal { num(r.map(Some).unwrap_or_else(|m| m)) }
 /// var/sd/median: any missing value (NA or NaN) makes the result NA, as in R.
 fn one_na(r: Result<Real, Real>) -> RVal { num(r.unwrap_or(None)) }
 
-pub fn bi_sum(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::sum, nan)?)) }
+/// One vector with NA to drop, reduced in place under its bitmap by `f`. A
+/// NaN among the values shows in the result; then (and for any other call)
+/// this is None and the general way decides.
+fn in_place(args: &[EvalArg], f: impl Fn(&[f64], &[u8]) -> f64) -> Result<Option<RVal>, R2Err> {
+    use r2_types::na::{self, Na};
+    if na::na_rm(args)? != Na::Remove { return Ok(None); }
+    let [data] = na::data_args(args)[..] else { return Ok(None) };
+    let RVal::Numeric(v, _) = &data.value else { return Ok(None) };
+    let col = v.columnar();
+    let Some(bits) = col.valid_bits().filter(|_| col.null_count() > 0) else { return Ok(None) };
+    let r = f(col.values(), bits);
+    Ok((!r.is_nan()).then(|| num(Some(r))))
+}
+
+pub fn bi_sum(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(r) = in_place(args, r2_arrow::rsum::sum_valid)? { return Ok(r); }
+    Ok(one(on_clean(args, true, r2_arrow::rsum::sum, nan)?))
+}
 pub fn bi_prod(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::prod, nan)?)) }
 pub fn bi_mean(args: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some(t) = robust::trim_arg(args)? { return robust::trimmed_mean(args, t); }
+    if let Some(r) = in_place(args, r2_arrow::rsum::mean_valid)? { return Ok(r); }
     Ok(one(on_clean(args, false, |x| if x.is_empty() { f64::NAN } else { r2_arrow::rsum::mean(x) }, |m| m.is_nan())?))
 }
 pub fn bi_min(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, |x| extreme(x, false), nan)?)) }

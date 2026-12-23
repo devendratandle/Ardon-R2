@@ -106,6 +106,17 @@ pub fn mean(xs: &[f64]) -> f64 {
     s + correction(xs, s).value() / n
 }
 
+/// R's `mean(x, na.rm = TRUE)` over Arrow storage, in place. One pass: the
+/// sum keeps its rounding errors, so its quotient is already the rounded
+/// mean that R's second pass is there to reach.
+pub fn mean_valid(xs: &[f64], bits: &[u8]) -> f64 {
+    let whole = xs.len() / 8;
+    let mut n: usize = bits[..whole].iter().map(|b| b.count_ones() as usize).sum();
+    n += (whole * 8..xs.len()).filter(|i| (bits[i / 8] >> (i % 8)) & 1 == 1).count();
+    if n == 0 { return f64::NAN; }
+    simd::sum2_masked(xs, bits).div(n as f64)
+}
+
 /// R's correction pass, sum(x - s), for one slice: each x - s is split
 /// exactly into its rounded difference and that rounding's error, and both
 /// are accumulated. Merge several slices' results with [`Acc::merge`].
