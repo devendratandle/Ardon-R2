@@ -1,5 +1,7 @@
 # Vectorised stats calls on 1M doubles, best of 3. Runs in R and in r2:
 # `Rscript benchmarks/stats_bench.R` / `r2 benchmarks/stats_bench.R`.
+# R runs these on one core. For a core-to-core comparison run r2 with the
+# environment variable RAYON_NUM_THREADS=1, and quote both r2 figures.
 set.seed(1)
 n <- 1e6
 x <- runif(n, -4, 4)

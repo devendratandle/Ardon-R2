@@ -1,49 +1,24 @@
 //! Random variates for the families in `crate::betagamma` and `crate::families`,
 //! as R's `r` functions: `n` (or `length(n)` when it is a vector), every
-//! parameter recycled, and NaN for invalid parameters. `runif`, `rnorm`,
-//! `rexp`, `rpois`, `rbinom`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` (and `sample`) give R's
-//! exact numbers after `set.seed`; the others draw from R's uniform stream
-//! with their own algorithms, so the distribution is R's but the numbers are
-//! not. A test holds each to its exact CDF.
+//! parameter recycled, and NaN for invalid parameters. All follow R's
+//! algorithms, so they give R's numbers after `set.seed`. A test holds each
+//! to its exact CDF.
 
 use r2_kernel::smath;
-use r2_types::{Attrs, ErrKind, EvalArg, Integer, R2Err, RVal, Real};
+use r2_types::{Attrs, ErrKind, EvalArg, Integer, R2Err, RVal};
 
 use crate::betagamma::missing;
-use crate::dist::{first, param_vec};
-use crate::dist::qnorm_approx;
+use crate::dist::param_vec;
 use crate::mt::norm_prob;
+use crate::rcontinuous::{Beta, Gamma};
 use crate::rcounts::{Binomial, Poisson};
-use crate::rng::{check_alloc, hold_stream, next_random};
-
-/// A uniform variate strictly inside (0, 1).
-fn u01() -> f64 { next_random() } // R's unif_rand: already strictly inside (0, 1)
-
-/// A standard normal variate: R's norm_rand (inversion).
-pub(crate) fn rnorm1() -> f64 {
-    crate::mt::norm_rand()
-}
-
-/// `ln G` for `G ~ Gamma(shape, 1)`: Marsaglia and Tsang's squeeze method, with
-/// `G(a) = G(a + 1) U^(1/a)` below shape 1. On the log scale because a small
-/// shape's variates underflow, and `rbeta` needs their ratio all the same.
-fn ln_rgamma(shape: f64) -> f64 {
-    if shape < 1.0 { return ln_rgamma(shape + 1.0) + smath::ln(u01()) / shape; }
-    let d = shape - 1.0 / 3.0;
-    let c = 1.0 / (9.0 * d).sqrt();
-    loop {
-        let z = rnorm1();
-        let v = 1.0 + c * z;
-        if v <= 0.0 { continue; }
-        let v3 = v * v * v;
-        if smath::ln(u01()) < 0.5 * z * z + d - d * v3 + d * smath::ln(v3) { return smath::ln(d) + smath::ln(v3); }
-    }
-}
+use crate::rhyper::Hyper;
+use crate::rng::{check_alloc, with_stream, Stream};
 
 /// One Poisson variate, for a mean that changes from draw to draw.
-pub(crate) fn rpois1(mean: f64) -> f64 {
+fn rpois1(mean: f64, r: &mut Stream) -> f64 {
     if !mean.is_finite() || mean < 0.0 { return f64::NAN; }
-    Poisson::new(mean).draw()
+    Poisson::new(mean).draw(r)
 }
 
 /// How many variates: `n`, or the length of `n` when it is a vector, as R.
@@ -58,67 +33,104 @@ fn count(a: &[EvalArg], f: &str) -> Result<usize, R2Err> {
 
 /// The parameter at position `i + 1` for each `(name, default)`. A parameter with
 /// no default is required.
-fn gen_params(a: &[EvalArg], f: &str, spec: &[(&str, Option<f64>)]) -> Result<Vec<Vec<Real>>, R2Err> {
-    let mut out = Vec::with_capacity(spec.len());
-    for (i, (name, d)) in spec.iter().enumerate() {
-        let v = match (param_vec(a, name, i + 1)?, d) {
-            (Some(v), _) => v,
-            (None, Some(d)) => vec![Some(*d)],
-            (None, None) => return Err(missing(f, name)),
-        };
-        if v.is_empty() { return Err(R2Err { msg: format!("{f}: invalid arguments"), kind: ErrKind::Runtime }); }
-        out.push(v);
-    }
-    Ok(out)
+fn gen_params(a: &[EvalArg], f: &str, spec: &[(&str, Option<f64>)]) -> Result<Vec<Vec<f64>>, R2Err> {
+    spec.iter().enumerate().map(|(i, (name, d))| match (param(a, f, name, Some(i + 1))?, d) {
+        (Some(v), _) => Ok(v),
+        (None, Some(d)) => Ok(vec![*d]),
+        (None, None) => Err(missing(f, name)),
+    }).collect()
+}
+
+/// A parameter by name, or by position when it has one: NA as NaN, which is
+/// what a generator returns for it. Plain doubles, half the size of `Real`.
+fn param(a: &[EvalArg], f: &str, name: &str, pos: Option<usize>) -> Result<Option<Vec<f64>>, R2Err> {
+    let named = a.iter().find(|x| x.name.as_deref() == Some(name));
+    let Some(arg) = named.or_else(|| a.iter().filter(|x| x.name.is_none()).nth(pos?)) else { return Ok(None) };
+    let v: Vec<f64> = match &arg.value {
+        RVal::Numeric(v, _) if v.columnar().is_dense() => v.columnar().values().to_vec(),
+        v => v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
+    };
+    if v.is_empty() { return Err(R2Err { msg: format!("{f}: invalid arguments"), kind: ErrKind::Runtime }); }
+    Ok(Some(v))
 }
 
 /// Draw `n` values, every parameter recycled; NA in a parameter gives NaN.
-fn draw(n: usize, params: &[Vec<Real>], f: impl Fn(&[f64]) -> f64) -> Vec<f64> {
-    draw_with(n, params, |_| (), |_, p| f(p))
+fn draw(n: usize, params: &[Vec<f64>], f: impl Fn(&[f64], &mut Stream) -> f64) -> Vec<f64> {
+    draw_with(n, params, |p| [p[0], *p.get(1).unwrap_or(&0.0)], |p, r| f(p, r))
 }
 
 /// [`draw`] for a generator with constants worth keeping: `setup` makes them
 /// from the parameters, again only when the parameters change.
-fn draw_with<S>(n: usize, params: &[Vec<Real>], setup: impl Fn(&[f64]) -> S, mut step: impl FnMut(&mut S, &[f64]) -> f64) -> Vec<f64> {
+fn draw_with<S>(n: usize, params: &[Vec<f64>], setup: impl Fn(&[f64]) -> S, step: impl Fn(&mut S, &mut Stream) -> f64) -> Vec<f64> {
     let make = |p: &[f64]| if p.iter().any(|x| x.is_nan()) { None } else { Some(setup(p)) };
-    let mut p: Vec<f64> = params.iter().map(|v| v[0].unwrap_or(f64::NAN)).collect();
+    let mut p: Vec<f64> = params.iter().map(|v| v[0]).collect();
     let mut s = make(&p);
     let varies = params.iter().any(|v| v.len() > 1);
-    hold_stream(|| (0..n).map(|i| {
+    with_stream(|r| (0..n).map(|i| {
         if varies {
             let mut changed = false;
             for (slot, v) in p.iter_mut().zip(params) {
-                let new = v[i % v.len()].unwrap_or(f64::NAN);
+                let new = v[if i < v.len() { i } else { i % v.len() }];
                 changed |= new.to_bits() != slot.to_bits();
                 *slot = new;
             }
             if changed { s = make(&p); }
         }
-        s.as_mut().map_or(f64::NAN, |s| step(s, &p))
+        s.as_mut().map_or(f64::NAN, |s| step(s, r))
     }).collect())
 }
 
-/// A generator by inversion, with two parameters: `prob` makes the one
-/// probability a value needs and `quantile` maps it. `fixed` gives the value of
-/// parameters for which R draws nothing. The stream is read first, in order,
-/// and the mapping then runs in parallel; the numbers are the same.
-fn invert(n: usize, params: &[Vec<Real>], prob: fn() -> f64, fixed: impl Fn(&[f64]) -> Option<f64> + Sync,
-          quantile: impl Fn(f64, &[f64]) -> f64 + Sync) -> Vec<f64> {
-    let fixed = |p: &[f64; 2]| if p[0].is_nan() || p[1].is_nan() { Some(f64::NAN) } else { fixed(p) };
-    let value = |v: &[Real], i: usize| v[if i < v.len() { i } else { i % v.len() }].unwrap_or(f64::NAN);
+/// What a generator by inversion starts from: one uniform, or one standard
+/// normal (two uniforms).
+#[derive(Clone, Copy, PartialEq)]
+enum Base { Uniform, Normal }
+
+/// A generator by inversion, with two parameters: `finish` maps one [`Base`]
+/// value. `fixed` gives the value of parameters for which R draws nothing.
+/// The stream is read in blocks, in order, and each block is then mapped in
+/// parallel; the numbers are those of one draw after another.
+fn invert(n: usize, params: &[Vec<f64>], base: Base, fixed: impl Fn(&[f64]) -> Option<f64>,
+          finish: impl Fn(f64, &[f64]) -> f64 + Sync) -> Vec<f64> {
+    let fixed = |p: &[f64]| if p[0].is_nan() || p[1].is_nan() { Some(f64::NAN) } else { fixed(p) };
+    let value = |v: &[f64], i: usize| v[if i < v.len() { i } else { i % v.len() }];
     let (a, b) = (&params[0][..], &params[1][..]);
-    if a.len() == 1 && b.len() == 1 {
-        let p = [value(a, 0), value(b, 0)];
-        if let Some(v) = fixed(&p) { return vec![v; n]; }
-        let u: Vec<f64> = hold_stream(|| (0..n).map(|_| prob()).collect());
-        return r2_kernel::map_dense_fn(&u, |u| quantile(u, &p));
-    }
     let at = |i: usize| [value(a, i), value(b, i)];
-    let u: Vec<f64> = hold_stream(|| (0..n).map(|i| if fixed(&at(i)).is_some() { 0.0 } else { prob() }).collect());
-    r2_kernel::map_dense_indexed(&u, |i, u| {
-        let p = at(i);
-        fixed(&p).unwrap_or_else(|| quantile(u, &p))
-    })
+    let constant = a.len() == 1 && b.len() == 1;
+    if constant {
+        if let Some(v) = fixed(&at(0)) { return vec![v; n]; }
+    } else if (0..n).any(|i| fixed(&at(i)).is_some()) {
+        // some positions draw nothing: one after another
+        return draw(n, params, |p, r| fixed(p).unwrap_or_else(|| {
+            finish(match base { Base::Uniform => r.unif(), Base::Normal => r.norm() }, p)
+        }));
+    }
+    /// Values per block: the uniforms stay in the shared cache.
+    const BLOCK: usize = 1 << 17;
+    let each = if base == Base::Normal { 2 } else { 1 };
+    let p0 = at(0);
+    let mut u = vec![0.0; each * n.min(BLOCK)];
+    let mut out = vec![0.0; n];
+    for (c, out) in out.chunks_mut(BLOCK).enumerate() {
+        let u = &mut u[..each * out.len()];
+        with_stream(|r| r.fill(u));
+        let u = &*u;
+        r2_kernel::fill_pieces(out, |from, o| {
+            let u = &u[each * from..][..each * o.len()];
+            match base {
+                Base::Uniform => o.copy_from_slice(u),
+                Base::Normal => {
+                    for (o, u) in o.iter_mut().zip(u.chunks_exact(2)) { *o = norm_prob(u[0], u[1]); }
+                    crate::dist::qnorm_slice(o);
+                }
+            }
+            if constant {
+                for o in o { *o = finish(*o, &p0); }
+            } else {
+                for (i, o) in o.iter_mut().enumerate() { *o = finish(*o, &at(c * BLOCK + from + i)); }
+            }
+        });
+    }
+    out
 }
 
 fn numeric(v: Vec<f64>) -> RVal { RVal::Numeric(r2_types::Reals::from_dense_f64(v), Attrs::default()) }
@@ -133,20 +145,17 @@ fn integers(v: Vec<f64>) -> RVal {
 }
 
 /// Scale from `rate` or `scale`; both given must agree.
-fn gamma_scale(a: &[EvalArg], f: &str) -> Result<Vec<Real>, R2Err> {
-    let rate = param_vec(a, "rate", 2)?;
-    let scale = param_vec(a, "scale", 3)?;
+fn gamma_scale(a: &[EvalArg], f: &str) -> Result<Vec<f64>, R2Err> {
+    let rate = param(a, f, "rate", Some(2))?;
+    let scale = param(a, f, "scale", Some(3))?;
     Ok(match (rate, scale) {
-        (None, None) => vec![Some(1.0)],
+        (None, None) => vec![1.0],
         (None, Some(s)) => s,
-        (Some(r), None) => r.iter().map(|v| v.map(|x| 1.0 / x)).collect(),
+        (Some(r), None) => r.iter().map(|x| 1.0 / x).collect(),
         (Some(r), Some(s)) => {
-            for i in 0..r.len().max(s.len()).min(r.len() * s.len()) {
-                if let (Some(rv), Some(sv)) = (r[i % r.len()], s[i % s.len()]) {
-                    if (rv * sv - 1.0).abs() >= 1e-15 {
-                        return Err(R2Err { msg: format!("{f}: specify 'rate' or 'scale' but not both"), kind: ErrKind::Runtime });
-                    }
-                }
+            // an NA in either compares as neither equal nor different
+            if (0..r.len().max(s.len())).any(|i| (r[i % r.len()] * s[i % s.len()] - 1.0).abs() >= 1e-15) {
+                return Err(R2Err { msg: format!("{f}: specify 'rate' or 'scale' but not both"), kind: ErrKind::Runtime });
             }
             s
         }
@@ -159,7 +168,7 @@ pub fn bi_rnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rnorm")?;
     let params = gen_params(a, "rnorm", &[("mean", Some(0.0)), ("sd", Some(1.0))])?;
     check_alloc(n, 8)?;
-    Ok(numeric(invert(n, &params, norm_prob, fixed_norm, |u, p| p[0] + p[1] * qnorm_approx(u))))
+    Ok(numeric(invert(n, &params, Base::Normal, fixed_norm, |z, p| p[0] + p[1] * z)))
 }
 
 /// R's rnorm(mu, sigma) draws nothing when sigma is 0 or mu infinite, so the
@@ -177,11 +186,12 @@ pub fn bi_runif(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "runif", &[("min", Some(0.0)), ("max", Some(1.0))])?;
     check_alloc(n, 8)?;
     // R's runif: no draw when min == max.
-    Ok(numeric(draw(n, &params, |p| {
-        if !p[0].is_finite() || !p[1].is_finite() || p[1] < p[0] { f64::NAN }
-        else if p[0] == p[1] { p[0] }
-        else { p[0] + (p[1] - p[0]) * u01() }
-    })))
+    let fixed = |p: &[f64]| {
+        if !p[0].is_finite() || !p[1].is_finite() || p[1] < p[0] { Some(f64::NAN) }
+        else if p[0] == p[1] { Some(p[0]) }
+        else { None }
+    };
+    Ok(numeric(invert(n, &params, Base::Uniform, fixed, |u, p| p[0] + (p[1] - p[0]) * u)))
 }
 
 /// `rexp(n, rate = 1)`, recycled.
@@ -191,10 +201,10 @@ pub fn bi_rexp(a: &[EvalArg]) -> Result<RVal, R2Err> {
     check_alloc(n, 8)?;
     // R: rexp(n, rate) is scale * exp_rand() with scale = 1/rate; rate = Inf
     // gives 0 without a draw.
-    Ok(numeric(draw(n, &params, |p| {
+    Ok(numeric(draw(n, &params, |p, r| {
         let scale = 1.0 / p[0];
         if !scale.is_finite() || scale <= 0.0 { if scale == 0.0 { 0.0 } else { f64::NAN } }
-        else { scale * crate::mt::exp_rand() }
+        else { scale * r.exp() }
     })))
 }
 
@@ -210,12 +220,12 @@ pub fn bi_rbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         else if size >= i32::MAX as f64 && pb > 0.0 && pb < 1.0 { Rb::Quantile(size, pb) }
         else { Rb::Sampler(Binomial::new(size, pb)) }
     };
-    Ok(integers(draw_with(n, &params, setup, |s, _| match s {
+    Ok(integers(draw_with(n, &params, setup, |s, r| match s {
         Rb::Invalid => f64::NAN,
-        Rb::Sampler(b) => b.draw(),
+        Rb::Sampler(b) => b.draw(r),
         // R: qbinom(unif_rand(), size, prob, lower.tail = FALSE)
         Rb::Quantile(size, pb) => {
-            let u = u01();
+            let u = r.unif();
             crate::classics::qbinom_tails(smath::log1p(-u), smath::ln(u), *size, *pb)
         }
     })))
@@ -227,29 +237,29 @@ pub fn bi_rpois(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rpois", &[("lambda", None)])?;
     check_alloc(n, 4)?;
     let setup = |p: &[f64]| (p[0].is_finite() && p[0] >= 0.0).then(|| Poisson::new(p[0]));
-    Ok(integers(draw_with(n, &params, setup, |s, _| s.as_mut().map_or(f64::NAN, Poisson::draw))))
+    Ok(integers(draw_with(n, &params, setup, |s, r| s.as_mut().map_or(f64::NAN, |s| s.draw(r)))))
 }
 
 /// `rgamma(n, shape, rate = 1, scale = 1/rate)`.
 pub fn bi_rgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rgamma")?;
-    let shape = param_vec(a, "shape", 1)?.ok_or_else(|| missing("rgamma", "shape"))?;
+    let shape = param(a, "rgamma", "shape", Some(1))?.ok_or_else(|| missing("rgamma", "shape"))?;
     let scale = gamma_scale(a, "rgamma")?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &[shape, scale], |p| {
-        if p[0] < 0.0 || p[1] <= 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { smath::exp(ln_rgamma(p[0])) * p[1] }
-    })))
+    Ok(numeric(draw_with(n, &[shape, scale], |p| Gamma::new(p[0], p[1]), |g, r| g.draw(r))))
 }
 
-/// `rbeta(n, shape1, shape2)`, as the ratio of two gammas taken on the log
-/// scale, so small shapes (mass near 0 and 1) do not divide 0 by 0.
+/// `rbeta(n, shape1, shape2)`.
 pub fn bi_rbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rbeta")?;
     let params = gen_params(a, "rbeta", &[("shape1", None), ("shape2", None)])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| {
-        if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { 1.0 / (1.0 + smath::exp(ln_rgamma(p[1]) - ln_rgamma(p[0]))) }
-    })))
+    Ok(numeric(draw_with(n, &params, |p| Beta::new(p[0], p[1]), |b, r| b.draw(r))))
+}
+
+/// R's rchisq: a gamma of shape df/2 and scale 2; an infinite df gives NaN.
+fn chisq(df: f64) -> Gamma {
+    if df.is_finite() && df >= 0.0 { Gamma::new(df / 2.0, 2.0) } else { Gamma::new(f64::NAN, 2.0) }
 }
 
 /// `rchisq(n, df)`.
@@ -257,7 +267,7 @@ pub fn bi_rchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rchisq")?;
     let params = gen_params(a, "rchisq", &[("df", None)])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| if p[0] < 0.0 { f64::NAN } else if p[0] == 0.0 { 0.0 } else { 2.0 * smath::exp(ln_rgamma(p[0] / 2.0)) })))
+    Ok(numeric(draw_with(n, &params, |p| chisq(p[0]), |g, r| g.draw(r))))
 }
 
 /// `rt(n, df)`.
@@ -265,10 +275,10 @@ pub fn bi_rt(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rt")?;
     let params = gen_params(a, "rt", &[("df", None)])?;
     check_alloc(n, 8)?;
-    Ok(numeric(draw(n, &params, |p| {
-        if p[0] <= 0.0 { return f64::NAN; }
-        if !p[0].is_finite() { return rnorm1(); }
-        rnorm1() / (2.0 * smath::exp(ln_rgamma(p[0] / 2.0)) / p[0]).sqrt()
+    Ok(numeric(draw_with(n, &params, |p| (p[0], chisq(p[0])), |(df, g), r| {
+        if *df <= 0.0 { return f64::NAN; }
+        let z = r.norm();
+        if df.is_infinite() { z } else { z / (g.draw(r) / *df).sqrt() }
     })))
 }
 
@@ -278,8 +288,12 @@ pub fn bi_rf_dist(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rf")?;
     let params = gen_params(a, "rf", &[("df1", None), ("df2", None)])?;
     check_alloc(n, 8)?;
-    let chi = |d: f64| if d.is_finite() { 2.0 * smath::exp(ln_rgamma(d / 2.0)) / d } else { 1.0 };
-    Ok(numeric(draw(n, &params, |p| if p[0] <= 0.0 || p[1] <= 0.0 { f64::NAN } else { chi(p[0]) / chi(p[1]) })))
+    // chi-squared over its df, which is 1 for an infinite df
+    let mean = |(df, g): &(f64, Gamma), r: &mut Stream| if df.is_infinite() { 1.0 } else { g.draw(r) / df };
+    let setup = |p: &[f64]| (p[0] > 0.0 && p[1] > 0.0).then(|| [(p[0], chisq(p[0])), (p[1], chisq(p[1]))]);
+    Ok(numeric(draw_with(n, &params, setup, |s, r| {
+        s.as_ref().map_or(f64::NAN, |[a, b]| { let num = mean(a, r); num / mean(b, r) })
+    })))
 }
 
 /// Whether arguments to `rf` mean R's F generator: `df1` by name, or `n` and
@@ -300,7 +314,7 @@ pub fn bi_rweibull(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let bad = !p[0].is_finite() || !p[1].is_finite() || p[0] <= 0.0 || p[1] <= 0.0;
         bad.then(|| if p[1] == 0.0 { 0.0 } else { f64::NAN })
     };
-    Ok(numeric(invert(n, &params, u01, fixed, |u, p| p[1] * smath::pow(-smath::ln(u), 1.0 / p[0]))))
+    Ok(numeric(invert(n, &params, Base::Uniform, fixed, |u, p| p[1] * smath::pow(-smath::ln(u), 1.0 / p[0]))))
 }
 
 /// `rlnorm(n, meanlog = 0, sdlog = 1)`.
@@ -309,7 +323,7 @@ pub fn bi_rlnorm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rlnorm", &[("meanlog", Some(0.0)), ("sdlog", Some(1.0))])?;
     check_alloc(n, 8)?;
     let fixed = |p: &[f64]| fixed_norm(p).map(smath::exp);
-    Ok(numeric(invert(n, &params, norm_prob, fixed, |u, p| smath::exp(p[0] + p[1] * qnorm_approx(u)))))
+    Ok(numeric(invert(n, &params, Base::Normal, fixed, |z, p| smath::exp(p[0] + p[1] * z))))
 }
 
 /// `rcauchy(n, location = 0, scale = 1)`.
@@ -318,7 +332,7 @@ pub fn bi_rcauchy(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gen_params(a, "rcauchy", &[("location", Some(0.0)), ("scale", Some(1.0))])?;
     check_alloc(n, 8)?;
     // The parameters for which nothing is drawn are rnorm's.
-    Ok(numeric(invert(n, &params, u01, fixed_norm, |u, p| p[0] + p[1] * smath::tan(std::f64::consts::PI * u))))
+    Ok(numeric(invert(n, &params, Base::Uniform, fixed_norm, |u, p| p[0] + p[1] * smath::tan(std::f64::consts::PI * u))))
 }
 
 /// `rlogis(n, location = 0, scale = 1)`.
@@ -329,47 +343,44 @@ pub fn bi_rlogis(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let fixed = |p: &[f64]| {
         if !p[1].is_finite() { Some(f64::NAN) } else if p[1] == 0.0 || !p[0].is_finite() { Some(p[0]) } else { None }
     };
-    Ok(numeric(invert(n, &params, u01, fixed, |u, p| p[0] + p[1] * smath::ln(u / (1.0 - u)))))
+    Ok(numeric(invert(n, &params, Base::Uniform, fixed, |u, p| p[0] + p[1] * smath::ln(u / (1.0 - u)))))
 }
 
-/// `rgeom(n, prob)`.
+/// `rgeom(n, prob)`: Poisson counts with an exponential mean, as R.
 pub fn bi_rgeom(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rgeom")?;
     let params = gen_params(a, "rgeom", &[("prob", None)])?;
     check_alloc(n, 4)?;
-    Ok(integers(draw(n, &params, |p| {
+    Ok(integers(draw(n, &params, |p, r| {
         if p[0] <= 0.0 || p[0] > 1.0 { return f64::NAN; }
-        if p[0] == 1.0 { return 0.0; }
-        (smath::ln(u01()) / smath::log1p(-p[0])).floor()
+        let mean = r.exp() * ((1.0 - p[0]) / p[0]);
+        rpois1(mean, r)
     })))
 }
 
 /// `rnbinom(n, size, prob, mu)`: Poisson counts with a gamma mean.
 pub fn bi_rnbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let n = count(a, "rnbinom")?;
-    let size = param_vec(a, "size", 1)?.ok_or_else(|| missing("rnbinom", "size"))?;
-    let prob = param_vec(a, "prob", 2)?;
-    let mu = crate::dist::named_vec(a, "mu")?;
+    let size = param(a, "rnbinom", "size", Some(1))?.ok_or_else(|| missing("rnbinom", "size"))?;
+    let prob = param(a, "rnbinom", "prob", Some(2))?;
+    let mu = param(a, "rnbinom", "mu", None)?;
     check_alloc(n, 4)?;
+    // R: an infinite size becomes the largest that half fits
+    let shape = |size: f64| if size.is_infinite() { f64::MAX / 2.0 } else { size };
+    let counts = |params: [Vec<f64>; 2], scale: &dyn Fn(f64, f64) -> Option<f64>| draw_with(n, &params,
+        |p| (p[0] > 0.0).then(|| scale(shape(p[0]), p[1]).map(|sc| Gamma::new(shape(p[0]), sc))).flatten(),
+        |g, r| g.as_ref().map_or(f64::NAN, |g| { let mean = g.draw(r); rpois1(mean, r) }));
     match (prob, mu) {
         (Some(_), Some(_)) => Err(R2Err { msg: "rnbinom: 'prob' and 'mu' both specified".into(), kind: ErrKind::Runtime }),
-        (Some(p), None) => Ok(integers(draw(n, &[size, p], |q| {
-            let (s, pb) = (q[0], q[1]);
-            if s < 0.0 || pb <= 0.0 || pb > 1.0 { return f64::NAN; }
-            if pb == 1.0 || s == 0.0 { return 0.0; }
-            rpois1(smath::exp(ln_rgamma(s)) * (1.0 - pb) / pb)
-        }))),
-        (None, Some(m)) => Ok(integers(draw(n, &[size, m], |q| {
-            let (s, mean) = (q[0], q[1]);
-            if s < 0.0 || mean < 0.0 { return f64::NAN; }
-            if mean == 0.0 || s == 0.0 { return 0.0; }
-            rpois1(smath::exp(ln_rgamma(s)) * mean / s)
-        }))),
+        // prob = 1 and mu = 0 make the scale 0: a mean of 0, and no draw
+        (Some(p), None) => Ok(integers(counts([size, p], &|_, pb| (pb > 0.0 && pb <= 1.0).then(|| (1.0 - pb) / pb)))),
+        // with `mu` R returns doubles
+        (None, Some(m)) => Ok(numeric(counts([size, m], &|s, mean| (mean.is_finite() && mean >= 0.0).then(|| mean / s)))),
         (None, None) => Err(missing("rnbinom", "prob")),
     }
 }
 
-/// `rhyper(nn, m, n, k)`, by inversion of a uniform draw.
+/// `rhyper(nn, m, n, k)`.
 pub fn bi_rhyper(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let nn = {
         let v = param_vec(a, "nn", 0)?.ok_or_else(|| missing("rhyper", "nn"))?;
@@ -382,12 +393,24 @@ pub fn bi_rhyper(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     let params = gen_params(a, "rhyper", &[("m", None), ("n", None), ("k", None)])?;
     check_alloc(nn, 4)?;
-    let _ = first(a);
-    Ok(integers(draw(nn, &params, |p| {
-        let (m, n, k) = (p[0], p[1], p[2]);
-        if m < 0.0 || n < 0.0 || k < 0.0 || k > m + n { return f64::NAN; }
-        let u = u01();
-        crate::families::qhyper_tails(smath::ln(u), smath::log1p(-u), m.round(), n.round(), k.round())
+    enum Rh { Invalid, Sampler(Hyper), One(Binomial), Quantile(f64, f64, f64) }
+    let setup = |p: &[f64]| {
+        let (m, n, k) = (p[0].round_ties_even(), p[1].round_ties_even(), p[2].round_ties_even());
+        if !(m + n + k).is_finite() || m < 0.0 || n < 0.0 || k < 0.0 || k > m + n { return Rh::Invalid; }
+        let big = i32::MAX as f64;
+        if m < big && n < big && k < big { Rh::Sampler(Hyper::new(m as i32, n as i32, k as i32)) }
+        else if k == 1.0 { Rh::One(Binomial::new(1.0, m / (m + n))) }
+        else { Rh::Quantile(m, n, k) }
+    };
+    Ok(integers(draw_with(nn, &params, setup, |s, r| match s {
+        Rh::Invalid => f64::NAN,
+        Rh::Sampler(h) => h.draw(r),
+        Rh::One(b) => b.draw(r),
+        // R: qhyper(unif_rand(), m, n, k, lower.tail = FALSE)
+        Rh::Quantile(m, n, k) => {
+            let u = r.unif();
+            crate::families::qhyper_tails(smath::log1p(-u), smath::ln(u), *m, *n, *k)
+        }
     })))
 }
 
@@ -474,7 +497,7 @@ mod tests {
     fn large_poisson_means_are_not_capped() {
         let _s = crate::rng::SeededStream::new(1);
         for m in [29.0, 31.0, 1000.0, 1e6] {
-            let v: Vec<f64> = (0..50_000).map(|_| rpois1(m)).collect();
+            let v: Vec<f64> = with_stream(|r| (0..50_000).map(|_| rpois1(m, r)).collect());
             moments(&v, m, m, "rpois1");
         }
     }
@@ -511,6 +534,16 @@ mod tests {
         assert!(reals(&bi_rbeta(&args(&[1.0, -1.0, 2.0])).unwrap())[0].is_nan());
         let vec_n = EvalArg { name: None, value: RVal::Numeric(vec![Some(9.0), Some(9.0), Some(9.0)].into(), Attrs::default()) };
         assert_eq!(reals(&bi_rt(&[vec_n, arg(5.0)]).unwrap()).len(), 3, "a vector n means its length");
+    }
+
+    /// Not a panic, also for the parameters read one by one.
+    #[test]
+    fn an_empty_parameter_is_an_error() {
+        let none = || EvalArg { name: None, value: RVal::Numeric(Vec::new().into(), Attrs::default()) };
+        assert!(bi_rnorm(&[arg(2.0), none()]).is_err());
+        assert!(bi_rgamma(&[arg(2.0), none()]).is_err());
+        assert!(bi_rgamma(&[arg(2.0), arg(1.0), none()]).is_err());
+        assert!(bi_rnbinom(&[arg(2.0), none(), arg(0.5)]).is_err());
     }
 
     #[test]

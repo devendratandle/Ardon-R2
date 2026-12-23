@@ -5,8 +5,7 @@
 
 use r2_kernel::smath;
 
-use crate::mt::{exp_rand, norm_rand};
-use crate::rng::next_random as unif_rand;
+use crate::rng::Stream;
 
 const M_1_SQRT_2PI: f64 = 0.398_942_280_401_432_677_94;
 
@@ -47,12 +46,12 @@ impl Poisson {
         })
     }
 
-    pub(crate) fn draw(&mut self) -> f64 {
+    pub(crate) fn draw(&mut self, r: &mut Stream) -> f64 {
         match self {
             Poisson::Zero => 0.0,
-            Poisson::Normal(g) => g.draw(),
+            Poisson::Normal(g) => g.draw(r),
             Poisson::Table { p0, p, q, mu, m, len, pp } => loop {
-                let u = unif_rand();
+                let u = r.unif();
                 if u <= *p0 { return 0.0; }
                 if *len > 0 {
                     let from = if u > 0.458 { (*len).min(*m) } else { 1 };
@@ -73,21 +72,21 @@ impl Poisson {
 }
 
 impl PoissonNormal {
-    fn draw(&self) -> f64 {
-        let g = self.mu + self.s * norm_rand();
+    fn draw(&self, r: &mut Stream) -> f64 {
+        let g = self.mu + self.s * r.norm();
         if g >= 0.0 {
             let pois = g.floor();
             if pois >= self.big_l { return pois; }
             let short = self.mu - pois;
-            let u = unif_rand();
+            let u = r.unif();
             if self.d * u >= short * short * short { return pois; }
             let (px, py, fx, fy) = self.densities(pois);
             if fy - u * fy <= py * smath::exp(px - fx) { return pois; }
         }
         // Double-exponential (Laplace) rejection.
         loop {
-            let e = exp_rand();
-            let u = 2.0 * unif_rand() - 1.0;
+            let e = r.exp();
+            let u = 2.0 * r.unif() - 1.0;
             let t = 1.8 + e.copysign(u);
             if t <= -0.6744 { continue; }
             let pois = (self.mu + self.s * t).floor();
@@ -154,18 +153,18 @@ impl Binomial {
         Binomial { n, flip: pp > 0.5, p, q, g: r * (size + 1.0), r, method }
     }
 
-    pub(crate) fn draw(&self) -> f64 {
+    pub(crate) fn draw(&self, r: &mut Stream) -> f64 {
         let ix = match &self.method {
             BinomialMethod::Constant(v) => return *v,
-            BinomialMethod::Inversion { qn } => self.invert(*qn),
-            BinomialMethod::Btpe(b) => self.btpe(b),
+            BinomialMethod::Inversion { qn } => self.invert(*qn, r),
+            BinomialMethod::Btpe(b) => self.btpe(b, r),
         };
         (if self.flip { self.n - ix } else { ix }) as f64
     }
 
-    fn invert(&self, qn: f64) -> i32 {
+    fn invert(&self, qn: f64, r: &mut Stream) -> i32 {
         loop {
-            let (mut ix, mut f, mut u) = (0, qn, unif_rand());
+            let (mut ix, mut f, mut u) = (0, qn, r.unif());
             loop {
                 if u < f { return ix; }
                 if ix > 110 { break; }
@@ -176,10 +175,10 @@ impl Binomial {
         }
     }
 
-    fn btpe(&self, b: &Btpe) -> i32 {
+    fn btpe(&self, b: &Btpe, r: &mut Stream) -> i32 {
         loop {
-            let u = unif_rand() * b.p4;
-            let mut v = unif_rand();
+            let u = r.unif() * b.p4;
+            let mut v = r.unif();
             if u <= b.p1 { return (b.xm - b.p1 * v + u) as i32; } // triangle
             let ix;
             if u <= b.p2 { // parallelogram
@@ -259,7 +258,7 @@ mod tests {
         let _s = crate::rng::SeededStream::new(1);
         let b = Binomial::new(1e9, 0.4);
         let n = 200_000;
-        let far = (0..n).filter(|_| (b.draw() - 4e8).abs() > 46_341.0).count();
+        let far = crate::rng::with_stream(|r| (0..n).filter(|_| (b.draw(r) - 4e8).abs() > 46_341.0).count());
         let share = far as f64 / n as f64;
         assert!((share - 0.002_777_6).abs() < 6e-4, "{share}"); // exact value from pbinom
     }

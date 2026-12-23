@@ -8,24 +8,41 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
-### rpois() and rbinom() give R's numbers; every generator is faster — 2026-12-23
+### Every random generator gives R's numbers, faster — 2026-12-23
 
-- After `set.seed(k)`, `rpois` and `rbinom` now draw the numbers R draws. They
-  had the right distribution but their own numbers, so **a seeded script that
-  uses either gets different numbers than in v0.4.3**, now the same as in R.
+- After `set.seed(k)`, `rpois`, `rbinom`, `rgamma`, `rbeta`, `rchisq`, `rt`,
+  `rf`, `rgeom`, `rnbinom` and `rhyper` now draw the numbers R draws, as
+  `runif`, `rnorm` and the others already did. They had the right distribution
+  but their own numbers, so **a seeded script that uses any of them gets
+  different numbers than in v0.4.3**, now the same as in R.
   `rbinom` with a `size` that is not a whole number gives NA, as R.
 - A count above the integer range (`rpois(3, 1e10)`) is returned as a double,
   as R does; it was NA.
 - `rbinom` keeps the right distribution at very large sizes, where R 4.6.2
   returns about three times too many far-tail values
   (`docs/KNOWN_LIMITATIONS.md`).
-- Time per value on a 6-core laptop, 2 million values, before / now / R 4.6.2,
-  in ns: `runif` 21 / 9 / 15, `rnorm` 42 / 21 / 45, `rpois(4)` 98 / 29 / 30,
-  `rbinom(10)` 183 / 32 / 60, `rbinom(200)` 3586 / 71 / 95, `rlnorm`
-  52 / 23 / 70, `rweibull` 29 / 11 / 60, `rlogis` 24 / 11 / 40, `rcauchy`
-  40 / 12 / 30. The other generators take 0.6 to 0.9 of their old time. With a
-  different parameter for every value, `rnorm` is level with R (30 ns) and
-  `rpois` and `rbinom` are still 1.3 to 1.4 times slower than R.
+- Time per value in ns, 2 million values, AMD 6-core laptop. R uses one core,
+  so R2 is shown on one core too (`RAYON_NUM_THREADS=1`). Where the last two
+  columns agree, more cores do not help: a value uses a varying share of the
+  random stream, so the next one cannot start before it is done.
+
+  | | R 4.6.2 | R2, one core | R2, all cores |
+  |---|---|---|---|
+  | `runif` | 10 | 4.3 | 4.2 |
+  | `rnorm` | 45 | 16 | 7.4 |
+  | `rexp` | 30 | 24 | 24 |
+  | `rlnorm` | 75 | 22 | 8.3 |
+  | `rweibull` | 55 | 16 | 5.6 |
+  | `rgamma(shape = 2)` | 90 | 58 | 58 |
+  | `rbeta(2, 3)` | 140 | 57 | 57 |
+  | `rt(5)` | 140 | 76 | 76 |
+  | `rpois(4)` | 30 | 26 | 26 |
+  | `rbinom(200, 0.4)` | 95 | 63 | 64 |
+  | `rhyper(60, 80, 50)` | 155 | 65 | 65 |
+
+- With a different parameter for every value, `rnorm` takes 29 ns on one core
+  against R's 45, `rpois` is level with R, and `rbinom` is still slower
+  (86 against 70 ns).
 - `format(x, trim = TRUE)` drops the padding of numbers and logicals; the
   argument was ignored.
 

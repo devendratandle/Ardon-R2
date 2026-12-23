@@ -140,18 +140,16 @@ pub fn map_dense_fn<F: Fn(f64) -> f64 + Sync>(x: &[f64], f: F) -> Vec<f64> {
     out
 }
 
-/// `f(i, x[i])` over a dense buffer, for a map whose parameters vary with the
-/// position. The Oracle picks serial or parallel, as for [`map_dense_fn`].
-pub fn map_dense_indexed<F: Fn(usize, f64) -> f64 + Sync>(x: &[f64], f: F) -> Vec<f64> {
-    let mut out = vec![0.0f64; x.len()];
-    let run = |at: usize, i: &[f64], o: &mut [f64]| for (k, (o, &v)) in o.iter_mut().zip(i).enumerate() { *o = f(at + k, v); };
-    match r2_oracle::dispatch(Op::PerElementMap, Shape::n(x.len())) {
-        Backend::Serial => run(0, x, &mut out),
-        Backend::Gpu | Backend::Rayon => out.par_chunks_mut(DENSE_CHUNK)
-            .zip(x.par_chunks(DENSE_CHUNK)).enumerate()
-            .for_each(|(c, (o, i))| run(c * DENSE_CHUNK, i, o)),
+/// `f(start, piece)` over the pieces of `out`, `start` the position of the
+/// piece's first element: for a map whose inputs vary with the position. The
+/// Oracle picks serial or parallel, as for [`map_dense_fn`].
+pub fn fill_pieces<F: Fn(usize, &mut [f64]) + Sync>(out: &mut [f64], f: F) {
+    /// Small enough that the caller's per-piece scratch stays in the L1 cache.
+    const PIECE: usize = 1 << 11;
+    match r2_oracle::dispatch(Op::PerElementMap, Shape::n(out.len())) {
+        Backend::Serial => for (c, o) in out.chunks_mut(PIECE).enumerate() { f(c * PIECE, o); },
+        Backend::Gpu | Backend::Rayon => out.par_chunks_mut(PIECE).enumerate().for_each(|(c, o)| f(c * PIECE, o)),
     }
-    out
 }
 
 /// `atan2(y, x)` over two dense buffers of equal length.

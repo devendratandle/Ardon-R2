@@ -60,6 +60,8 @@ pub mod anova_lm;
 pub mod rng;
 pub mod mt;
 pub(crate) mod rcounts;
+pub(crate) mod rcontinuous;
+pub(crate) mod rhyper;
 pub mod sample;
 pub mod terms;
 pub mod strata;

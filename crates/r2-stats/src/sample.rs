@@ -9,7 +9,7 @@
 //! same distribution but not R's stream.
 
 use crate::mt::unif_index;
-use crate::rng::next_random as unif_rand;
+use crate::rng::{with_stream, Stream};
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal};
 
 fn err(msg: &str) -> R2Err { R2Err { msg: format!("sample: {msg}"), kind: ErrKind::Runtime } }
@@ -61,16 +61,16 @@ fn revsort(p: &mut [f64], perm: &mut [usize]) {
 }
 
 /// 0-based indices into a population of `n`.
-fn indices(n: usize, k: usize, replace: bool, prob: Option<Vec<f64>>) -> Result<Vec<usize>, R2Err> {
+fn indices(n: usize, k: usize, replace: bool, prob: Option<Vec<f64>>, r: &mut Stream) -> Result<Vec<usize>, R2Err> {
     let Some(mut p) = prob else {
         if !replace && k > n { return Err(err("cannot take a sample larger than the population when 'replace = FALSE'")); }
         if replace || k < 2 {
-            return Ok((0..k).map(|_| unif_index(n as f64) as usize).collect());
+            return Ok((0..k).map(|_| unif_index(n as f64, r) as usize).collect());
         }
         let mut x: Vec<usize> = (0..n).collect();
         let mut m = n;
         return Ok((0..k).map(|_| {
-            let j = unif_index(m as f64) as usize;
+            let j = unif_index(m as f64, r) as usize;
             let v = x[j];
             m -= 1;
             x[j] = x[m];
@@ -89,7 +89,7 @@ fn indices(n: usize, k: usize, replace: bool, prob: Option<Vec<f64>>) -> Result<
     if replace {
         for i in 1..n { p[i] += p[i - 1]; }
         return Ok((0..k).map(|_| {
-            let u = unif_rand();
+            let u = r.unif();
             let j = (0..n - 1).find(|&j| u <= p[j]).unwrap_or(n - 1);
             perm[j]
         }).collect());
@@ -98,7 +98,7 @@ fn indices(n: usize, k: usize, replace: bool, prob: Option<Vec<f64>>) -> Result<
     let mut n1 = n - 1;
     let mut out = Vec::with_capacity(k);
     for _ in 0..k {
-        let rt = total * unif_rand();
+        let rt = total * r.unif();
         let mut mass = 0.0;
         let mut j = 0;
         while j < n1 {
@@ -154,7 +154,7 @@ pub fn bi_sample(a: &[EvalArg]) -> Result<RVal, R2Err> {
         Some(v) => Some(v.as_reals()?.iter().map(|p| p.unwrap_or(f64::NAN)).collect()),
     };
     if n == 0 && size > 0 { return Err(err("cannot take a sample larger than the population when 'replace = FALSE'")); }
-    let idx = crate::rng::hold_stream(|| indices(n, size, replace, prob))?;
+    let idx = with_stream(|r| indices(n, size, replace, prob, r))?;
     if int_pop.is_some() {
         return Ok(RVal::Integer(idx.iter().map(|&i| Some(i as i32 + 1)).collect::<Vec<_>>().into(), Attrs::default()));
     }

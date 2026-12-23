@@ -179,6 +179,45 @@ pub fn phi(x: f64) -> f64 { pnorm_both(x).0 }
 #[inline]
 pub fn phi_upper(x: f64) -> f64 { pnorm_both(x).1 }
 
+/// AS241's central region, `q = p - 1/2` within 0.425 of 0.
+#[inline(always)]
+fn qnorm_central(q: f64) -> f64 {
+    let r = 0.180625 - q * q;
+    let num = ((((((2509.0809287301226727_f64 * r + 33430.575583588128105) * r
+        + 67265.770927008700853) * r + 45921.953931549871457) * r
+        + 13731.693765509461125) * r + 1971.5909503065514427) * r
+        + 133.14166789178437745) * r + 3.387132872796366608;
+    let den = ((((((5226.495278852854561_f64 * r + 28729.085735721942674) * r
+        + 39307.89580009271061) * r + 21213.794301586595867) * r
+        + 5394.1960214247511077) * r + 687.1870074920579083) * r
+        + 42.313330701600911252) * r + 1.0;
+    q * num / den
+}
+
+/// [`qnorm_approx`] over a slice, in place. The central region, 85% of a
+/// uniform input, runs several at a time; the rest one by one. No fused
+/// multiply-add, so the bits are the scalar function's on every machine.
+pub(crate) fn qnorm_slice(p: &mut [f64]) {
+    #[inline(always)]
+    fn run(p: &mut [f64]) {
+        for c in p.chunks_mut(8) {
+            let mut z = [0.0; 8];
+            for (z, &p) in z.iter_mut().zip(c.iter()) { *z = qnorm_central(p - 0.5); }
+            for (p, &z) in c.iter_mut().zip(&z) {
+                *p = if (*p - 0.5).abs() <= 0.425 { z } else { qnorm_approx(*p) };
+            }
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        fn avx2(p: &mut [f64]) { run(p) }
+        // SAFETY: called only when the CPU has AVX2.
+        if std::arch::is_x86_feature_detected!("avx2") { return unsafe { avx2(p) }; }
+    }
+    run(p)
+}
+
 /// Inverse standard-normal CDF via **Wichura's algorithm AS241**
 /// (`PPND16`) — the same rational approximation R uses. Accurate to
 /// ~1e-15 across the whole open interval (0, 1), including the tails.
@@ -188,19 +227,7 @@ pub fn qnorm_approx(p: f64) -> f64 {
     if p >= 1.0 { return f64::INFINITY; }
 
     let q = p - 0.5;
-    if q.abs() <= 0.425 {
-        // Central region.
-        let r = 0.180625 - q * q;
-        let num = ((((((2509.0809287301226727_f64 * r + 33430.575583588128105) * r
-            + 67265.770927008700853) * r + 45921.953931549871457) * r
-            + 13731.693765509461125) * r + 1971.5909503065514427) * r
-            + 133.14166789178437745) * r + 3.387132872796366608;
-        let den = ((((((5226.495278852854561_f64 * r + 28729.085735721942674) * r
-            + 39307.89580009271061) * r + 21213.794301586595867) * r
-            + 5394.1960214247511077) * r + 687.1870074920579083) * r
-            + 42.313330701600911252) * r + 1.0;
-        return q * num / den;
-    }
+    if q.abs() <= 0.425 { return qnorm_central(q); }
 
     // Tail regions.
     let mut r = if q < 0.0 { p } else { 1.0 - p };

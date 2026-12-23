@@ -78,18 +78,54 @@ impl Drop for SeededStream {
 /// A uniform in (0, 1): R's unif_rand on the session stream, or the
 /// worker's own stream inside parallel apply.
 pub fn next_random() -> f64 {
-    if let Some(s) = WORKER_SEED.with(|c| c.get()) {
-        let new = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        WORKER_SEED.with(|c| c.set(Some(new)));
-        return ((new >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+    if let Some(mut s) = WORKER_SEED.with(|c| c.get()) {
+        let u = worker_unif(&mut s);
+        WORKER_SEED.with(|c| c.set(Some(s)));
+        return u;
     }
     crate::mt::unif_rand()
 }
 
-/// Run a generator's loop holding the session stream (`mt::hold`). A worker
-/// draws from its own stream and must not make the others wait.
-pub(crate) fn hold_stream<R>(f: impl FnOnce() -> R) -> R {
-    if WORKER_SEED.with(|c| c.get()).is_some() { f() } else { crate::mt::hold(f) }
+fn worker_unif(s: &mut u64) -> f64 {
+    *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    ((*s >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+}
+
+/// The stream a generator draws from, in hand for its whole loop: the
+/// session's, or the worker's own inside parallel apply.
+pub(crate) enum Stream<'a> { Session(&'a mut crate::mt::Mt), Worker(u64) }
+
+impl Stream<'_> {
+    /// R's unif_rand.
+    #[inline]
+    pub(crate) fn unif(&mut self) -> f64 {
+        match self { Stream::Session(m) => m.unif(), Stream::Worker(s) => worker_unif(s) }
+    }
+    /// R's norm_rand.
+    pub(crate) fn norm(&mut self) -> f64 { crate::mt::norm_from(|| self.unif()) }
+    /// R's exp_rand.
+    pub(crate) fn exp(&mut self) -> f64 { crate::mt::exp_from(|| self.unif()) }
+    /// The next `out.len()` uniforms.
+    pub(crate) fn fill(&mut self, out: &mut [f64]) {
+        match self {
+            Stream::Session(m) => m.fill(out),
+            Stream::Worker(s) => for o in out { *o = worker_unif(s); },
+        }
+    }
+}
+
+/// Run `f`, a generator's loop, with the stream in hand: one lock for the
+/// whole vector, where a lock for each draw cost more than the draw. Other
+/// threads wait for the session's stream meanwhile, so `f` must draw only
+/// through its argument and must not start parallel work.
+pub(crate) fn with_stream<R>(f: impl FnOnce(&mut Stream) -> R) -> R {
+    let Some(s) = WORKER_SEED.with(|c| c.get()) else {
+        return crate::mt::with(|m| f(&mut Stream::Session(m)));
+    };
+    let mut st = Stream::Worker(s);
+    let r = f(&mut st);
+    if let Stream::Worker(s) = st { WORKER_SEED.with(|c| c.set(Some(s))); }
+    r
 }
 
 /// Advance a CALLER-OWNED seed (no shared state). Use in parallel sections

@@ -7,7 +7,7 @@
 //! sexp}.c (GPL-2 or later).
 
 use r2_kernel::smath;
-use crate::rng::next_random;
+use crate::rng::Stream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -73,6 +73,18 @@ impl Mt {
         x
     }
 
+    /// The next `out.len()` draws, copied a block at a time.
+    pub(crate) fn fill(&mut self, mut out: &mut [f64]) {
+        while !out.is_empty() {
+            if self.mti >= N { self.regenerate(); }
+            let k = out.len().min(N - self.mti);
+            let (now, rest) = out.split_at_mut(k);
+            now.copy_from_slice(&self.out[self.mti..self.mti + k]);
+            self.mti += k;
+            out = rest;
+        }
+    }
+
     /// A 64-bit digest of the state, for callers that seed their own
     /// streams from R2's (random forests, parallel workers).
     fn digest(&self) -> u64 {
@@ -93,7 +105,8 @@ fn peek<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
     f(g.get_or_insert_with(|| Mt::from_seed(12345)))
 }
 
-fn with<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
+/// An R-level draw: `f` with the session's stream locked.
+pub(crate) fn with<R>(f: impl FnOnce(&mut Mt) -> R) -> R {
     VERSION.fetch_add(1, Ordering::Relaxed);
     peek(f)
 }
@@ -102,36 +115,7 @@ pub fn set_seed(seed: i32) {
     VERSION.fetch_add(1, Ordering::Relaxed);
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Mt::from_seed(seed));
 }
-pub fn unif_rand() -> f64 {
-    match HELD.with(|h| h.borrow_mut().as_mut().map(Mt::unif)) {
-        Some(u) => u,
-        None => with(Mt::unif),
-    }
-}
-
-thread_local! {
-    /// The session's stream while this thread holds it (see [`hold`]).
-    static HELD: std::cell::RefCell<Option<Mt>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Run `f`, a generator's loop, with the session's stream in this thread's
-/// hands: one lock for the whole vector, where a lock for each draw cost more
-/// than the draw. `f` must only draw (`unif_rand` and what is built on it):
-/// other threads wait, and `set_seed` or `digest` inside it would wait forever.
-pub(crate) fn hold<R>(f: impl FnOnce() -> R) -> R {
-    if HELD.with(|h| h.borrow().is_some()) { return f(); }
-    /// Puts the stream back, also when `f` panics.
-    struct Back(std::sync::MutexGuard<'static, Option<Mt>>);
-    impl Drop for Back {
-        fn drop(&mut self) { *self.0 = HELD.with(|h| h.borrow_mut().take()); }
-    }
-    VERSION.fetch_add(1, Ordering::Relaxed);
-    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.take().unwrap_or_else(|| Mt::from_seed(12345));
-    HELD.with(|h| *h.borrow_mut() = Some(m));
-    let _back = Back(g);
-    f()
-}
+pub fn unif_rand() -> f64 { with(Mt::unif) }
 pub fn digest() -> u64 { peek(|m| m.digest()) }
 
 // ── A compiled routine's draws (R's GetRNGstate ... PutRNGstate) ──────
@@ -194,26 +178,23 @@ impl Drop for RngSection {
     fn drop(&mut self) { if !self.done { c_abort(); } }
 }
 
-/// A standard normal by inversion: two uniforms make a 2^27-scaled value,
-/// then qnorm (R's snorm.c, INVERSION).
-pub fn norm_rand() -> f64 { norm_from(next_random) }
-
-/// The probability `norm_rand` inverts, for a caller that draws the whole
-/// vector first and inverts it afterwards.
-pub(crate) fn norm_prob() -> f64 { norm_prob_from(next_random) }
-
-fn norm_prob_from(mut u: impl FnMut() -> f64) -> f64 {
+/// The probability a standard normal inverts: two uniforms make a
+/// 2^27-scaled value (R's snorm.c, INVERSION).
+#[inline(always)]
+pub(crate) fn norm_prob(u1: f64, u2: f64) -> f64 {
     const BIG: f64 = 134_217_728.0;
-    let a = u();
-    ((BIG * a).trunc() + u()) / BIG
+    // `BIG * u1` is below 2^27: the cast truncates, as R's `(int)` does
+    ((BIG * u1) as i32 as f64 + u2) / BIG
 }
 
-fn norm_from(u: impl FnMut() -> f64) -> f64 { crate::dist::qnorm_approx(norm_prob_from(u)) }
+/// A standard normal by inversion, R's norm_rand.
+pub(crate) fn norm_from(mut u: impl FnMut() -> f64) -> f64 {
+    let u1 = u();
+    crate::dist::qnorm_approx(norm_prob(u1, u()))
+}
 
 /// A standard exponential (Ahrens and Dieter 1972, R's sexp.c).
-pub fn exp_rand() -> f64 { exp_from(next_random) }
-
-fn exp_from(mut next: impl FnMut() -> f64) -> f64 {
+pub(crate) fn exp_from(mut next: impl FnMut() -> f64) -> f64 {
     const Q: [f64; 16] = [std::f64::consts::LN_2, 0.9333736875190459, 0.9888777961838675,
         0.9984959252914960040, 0.9998292811061389, 0.9999833164100727, 0.9999985508586767,
         0.9999998906925558, 0.9999999924734159, 0.9999999995283275, 0.9999999999728814,
@@ -241,7 +222,7 @@ fn exp_from(mut next: impl FnMut() -> f64) -> f64 {
 
 /// R_unif_index: a uniform integer in [0, dn), by rejection on the next
 /// power of two (sample.kind = "Rejection").
-pub fn unif_index(dn: f64) -> f64 {
+pub(crate) fn unif_index(dn: f64, r: &mut Stream) -> f64 {
     if dn <= 0.0 { return 0.0; }
     // ceil(log2(dn)); a population of 2^31 or more needs the logarithm
     let bits = if dn < 2_147_483_648.0 { 32 - (dn.ceil() as u32 - 1).leading_zeros() as i32 } else { smath::log2(dn).ceil() as i32 };
@@ -249,7 +230,7 @@ pub fn unif_index(dn: f64) -> f64 {
         let mut v: i64 = 0;
         let mut n = 0;
         while n <= bits {
-            let v1 = (next_random() * 65536.0).floor() as i64;
+            let v1 = (r.unif() * 65536.0).floor() as i64;
             v = 65536 * v + v1;
             n += 16;
         }
@@ -305,14 +286,20 @@ mod section_tests {
         assert_eq!(unif_rand(), a); // R-level: reloads the seed, draws a again
         assert_eq!(s.unif(), b);   // the table now follows the reloaded state
         s.finish();
-        // held for a whole loop, also nested: the same draws, and the stream
-        // moves on; a panic inside puts the stream back
+        // in hand for a whole loop, one at a time or as a block across a
+        // regeneration: the same draws, and the stream moves on
         set_seed(42);
-        let held: Vec<f64> = hold(|| (0..3).map(|_| hold(unif_rand)).collect());
-        assert_eq!(held, plain);
-        assert_eq!(unif_rand(), after_plain);
+        let one: Vec<f64> = (0..1500).map(|_| unif_rand()).collect();
+        assert_eq!(one[..3], plain[..]);
         set_seed(42);
-        assert!(std::panic::catch_unwind(|| hold(|| { unif_rand(); panic!("stop") })).is_err());
-        assert_eq!(unif_rand(), plain[1]);
+        let mut block = vec![0.0; 1497];
+        let head: Vec<f64> = crate::rng::with_stream(|r| {
+            let head = (0..2).map(|_| r.unif()).collect();
+            r.fill(&mut block);
+            head
+        });
+        assert_eq!(head, one[..2]);
+        assert_eq!(block, one[2..1499]);
+        assert_eq!(unif_rand(), one[1499]);
     }
 }
