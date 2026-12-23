@@ -181,8 +181,8 @@ fn emit_math_call(bcx: &mut FunctionBuilder, k: &Kctx, name: &str, av: &[Value])
         ("ceil", 1) => return Ok(bcx.ins().ceil(av[0])),
         ("trunc", 1) => return Ok(bcx.ins().trunc(av[0])),
         ("round", 1) => return Ok(bcx.ins().nearest(av[0])),
-        ("min", 2) => return Ok(bcx.ins().fmin(av[0], av[1])),
-        ("max", 2) => return Ok(bcx.ins().fmax(av[0], av[1])),
+        ("min", 2) => return Ok(crate::lower::extreme(bcx, av[0], av[1], FloatCC::LessThan)),
+        ("max", 2) => return Ok(crate::lower::extreme(bcx, av[0], av[1], FloatCC::GreaterThan)),
         _ => {}
     }
     let me = find_math_extern(name).ok_or_else(|| JitError::Unsupported(format!("call `{}` unsupported", name)))?;
@@ -252,7 +252,7 @@ fn elem_simd_ok(e: &r2_types::Expr) -> bool {
         Binary { op, lhs, rhs } => matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div)
             && elem_simd_ok(lhs) && elem_simd_ok(rhs),
         Call { func, args } => matches!(func.as_ref(), Symbol(s)
-            if matches!(s.as_ref(), "sqrt" | "abs" | "floor" | "ceil" | "trunc" | "round" | "min" | "max"))
+            if matches!(s.as_ref(), "sqrt" | "abs" | "floor" | "ceil" | "trunc" | "round"))
             && args.iter().all(|a| elem_simd_ok(&a.value)),
         _ => false,
     }
@@ -288,7 +288,6 @@ fn emit_elem_simd(bcx: &mut FunctionBuilder, e: &r2_types::Expr, env: &HashMap<s
                 ("sqrt", 1) => bcx.ins().sqrt(av[0]), ("abs", 1) => bcx.ins().fabs(av[0]),
                 ("floor", 1) => bcx.ins().floor(av[0]), ("ceil", 1) => bcx.ins().ceil(av[0]),
                 ("trunc", 1) => bcx.ins().trunc(av[0]), ("round", 1) => bcx.ins().nearest(av[0]),
-                ("min", 2) => bcx.ins().fmin(av[0], av[1]), ("max", 2) => bcx.ins().fmax(av[0], av[1]),
                 _ => return Err(JitError::Unsupported("simd math".into())),
             })
         }

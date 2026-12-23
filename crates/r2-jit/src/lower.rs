@@ -7,6 +7,15 @@ use std::collections::HashMap;
 use crate::*;
 
 
+/// The smaller or larger of two numbers, NaN when either is. By compare and
+/// select: Cranelift 0.105 stops with an assertion on `fmax` with a constant.
+pub(crate) fn extreme(bcx: &mut FunctionBuilder, a: Value, b: Value, better: FloatCC) -> Value {
+    let first = bcx.ins().fcmp(better, a, b);
+    let pick = bcx.ins().select(first, a, b); // b when b is NaN
+    let a_nan = bcx.ins().fcmp(FloatCC::Unordered, a, a);
+    bcx.ins().select(a_nan, a, pick)
+}
+
 /// Per-IR-block summary of phi instructions: ordered list of (dst, sources).
 pub(crate) struct PhiInfo {
     pub(crate) dst_regs: Vec<VReg>,
@@ -235,8 +244,8 @@ pub(crate) fn lower_inst(
                 // Cranelift `nearest` rounds half-to-even ("banker's
                 // rounding") — same as R's `round()`. Match.
                 ("round", 1) => return Ok(bcx.ins().nearest(arg_vals[0])),
-                ("min",   2) => return Ok(bcx.ins().fmin(arg_vals[0], arg_vals[1])),
-                ("max",   2) => return Ok(bcx.ins().fmax(arg_vals[0], arg_vals[1])),
+                ("min",   2) => return Ok(extreme(bcx, arg_vals[0], arg_vals[1], FloatCC::LessThan)),
+                ("max",   2) => return Ok(extreme(bcx, arg_vals[0], arg_vals[1], FloatCC::GreaterThan)),
                 _ => {} // fall through to extern call
             }
             // Rust-call fallback for sin/cos/log/exp/etc. — emits a

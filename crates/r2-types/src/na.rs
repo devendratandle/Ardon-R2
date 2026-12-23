@@ -9,6 +9,12 @@
 //!   always gives NA.
 //! * Empty results (after removal) belong to each reduction: sum 0, prod 1,
 //!   mean NaN, min/max +-Inf with a warning, var/sd/median NA.
+//!
+//! Functions call this module and hold no rule of their own; a rule that is
+//! missing is added here. `na/elements.rs` has the element-by-element rules.
+
+mod elements;
+pub use elements::*;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -35,8 +41,16 @@ pub enum Clean<'a> {
 /// do. Absent is `Keep`; TRUE or a non-zero number is `Remove`; NA or a
 /// vector of another length is an error.
 pub fn na_rm(args: &[EvalArg]) -> Result<Na, R2Err> {
-    let Some(a) = args.iter().find(|a| a.name.as_deref() == Some("na.rm")) else { return Ok(Na::Keep) };
-    let flag: Option<bool> = match &a.value {
+    args.iter().find(|a| a.name.as_deref() == Some(NA_RM)).map_or(Ok(Na::Keep), |a| na_rm_value(&a.value))
+}
+
+/// The argument's name, for a function that passes it on.
+pub const NA_RM: &str = "na.rm";
+
+/// The value given for `na.rm`, for a function that also takes it by
+/// position or has another default.
+pub fn na_rm_value(value: &RVal) -> Result<Na, R2Err> {
+    let flag: Option<bool> = match value {
         RVal::Logical(v, _) if v.len() == 1 => v[0],
         RVal::Integer(v, _) if v.len() == 1 => v[0].map(|x| x != 0),
         RVal::Numeric(v, _) if v.len() == 1 => v[0].filter(|x| !x.is_nan()).map(|x| x != 0.0),
@@ -61,7 +75,7 @@ pub fn na_rm(args: &[EvalArg]) -> Result<Na, R2Err> {
 
 /// The arguments that are data, not `na.rm`.
 pub fn data_args(args: &[EvalArg]) -> Vec<&EvalArg> {
-    args.iter().filter(|a| a.name.as_deref() != Some("na.rm")).collect()
+    args.iter().filter(|a| a.name.as_deref() != Some(NA_RM)).collect()
 }
 
 /// The missing value a slice holds, NA first: `Some(None)` if any entry is

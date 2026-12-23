@@ -15,7 +15,8 @@ fn first_arg(a: &[EvalArg]) -> RVal {
 const OPTIONS: [&str; 4] = ["dnn", "useNA", "exclude", "deparse.level"];
 
 fn levels_of(x: &RVal) -> Result<Factor, R2Err> {
-    Factor::from_values(x).ok_or_else(|| R2Err {
+    // neither NA nor NaN is counted
+    Factor::from_values(&r2_types::na::nan_as_na(x)).ok_or_else(|| R2Err {
         msg: "table() works with character, numeric, logical, or factor vectors. Try as.factor() first".into(),
         kind: ErrKind::Runtime,
     })
@@ -57,17 +58,12 @@ pub fn bi_table(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = vars.first().map(|v| v.value.clone()).unwrap_or_else(|| first_arg(a));
     // One count per level of as.factor(x): sorted like R (numbers
     // numerically), NA not counted, a factor's unused levels counted as 0.
-    let Some(f) = Factor::from_values(&x) else {
-        return Err(R2Err {
-            msg: "table() works with character, numeric, logical, or factor vectors. Try as.factor() first".into(),
-            kind: ErrKind::Runtime,
-        });
-    };
+    let f = levels_of(&x)?;
     let mut counts = vec![0usize; f.levels.len()];
     for c in f.codes.iter().flatten() { counts[*c as usize] += 1; }
     let vals: Vec<Integer> = counts.iter().map(|v| Some(*v as i32)).collect();
     let mut attrs = Attrs::default();
-    attrs.names = Some(f.levels);
+    attrs.names = Some(f.levels).filter(|l| !l.is_empty());
     // A value of class "table": printed (with its header line) only when
     // auto-printed or print()ed, never while computing.
     attrs.class = Some(Arc::from("table"));

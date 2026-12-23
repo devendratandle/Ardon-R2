@@ -196,7 +196,8 @@ pub fn bi_grepl(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
     match &gv(a, 1) {
         RVal::Character(v, _) => {
-            let result: Vec<Logical> = v.iter().map(|x| x.as_ref().map(|s| {
+            // a missing text matches nothing: FALSE, not NA
+            let result: Vec<Logical> = v.iter().map(|x| Some(x.as_ref().is_some_and(|s| {
                 match &re {
                     #[cfg(feature = "regex")]
                     Some(re) => re.is_match(s),
@@ -204,7 +205,7 @@ pub fn bi_grepl(a: &[EvalArg]) -> Result<RVal, R2Err> {
                     Some(_) => unreachable!(),
                     None => s.contains(pattern.as_str()),
                 }
-            })).collect();
+            }))).collect();
             Ok(RVal::Logical(result.into(), Attrs::default()))
         }
         _ => Err(type_err("grepl() needs character input")),
@@ -711,8 +712,7 @@ pub fn bi_sprintf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     // A numeric matrix is its numbers, column by column, as in R (the result has no dim).
     let args: Vec<RVal> = a.iter().skip(1).map(|x| match &x.value {
-        RVal::Matrix(m) => RVal::Numeric(m.data.iter().map(|v| if v.is_nan() { None } else { Some(*v) })
-            .collect::<Vec<_>>().into(), Attrs::default()),
+        RVal::Matrix(m) => RVal::Numeric(r2_types::na::from_cells(&m.data).into(), Attrs::default()),
         v => v.clone(),
     }).collect();
     let lens: Vec<usize> = std::iter::once(fmts.len()).chain(args.iter().map(sp_len)).collect();

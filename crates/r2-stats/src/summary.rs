@@ -88,7 +88,7 @@ fn na_by_use(a: &[EvalArg], x: &[Real], y: &[Real]) -> Result<bool, R2Err> {
         Some(RVal::Character(v, _)) => v.first().cloned().flatten().map(|s| s.to_string()).unwrap_or_default(),
         _ => "everything".to_string(),
     };
-    let any_na = x.iter().chain(y).any(|v| v.is_none());
+    let any_na = x.iter().chain(y).any(|v| v.is_none_or(f64::is_nan));
     match u.as_str() {
         "everything" => Ok(any_na),
         "all.obs" if any_na => Err(R2Err { msg: "missing observations in cov/cor".into(), kind: ErrKind::Runtime }),
@@ -100,7 +100,8 @@ fn na_by_use(a: &[EvalArg], x: &[Real], y: &[Real]) -> Result<bool, R2Err> {
 pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some(r) = crate::covmat::pairwise(a, true) { return r; }
     if is_pearson(a) {
-        if let Some(c) = dense_pair(a) { let r = c.cor(); return Ok(if r.is_nan() { rna() } else { rnum(r) }); }
+        // NaN: `use =` decides below
+        if let Some(r) = dense_pair(a).map(|c| c.cor()).filter(|r| !r.is_nan()) { return Ok(rnum(r)); }
     }
     // One implementation of the centred-moment math (crate::moments) is
     // shared by cor/cov/cor-matrix/cor.test — accuracy consistency rule.
@@ -114,10 +115,8 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => "pearson".to_string(),
     };
     if method != "pearson" {
-        let (xs, ys): (Vec<f64>, Vec<f64>) = x.iter().zip(&y)
-            .filter_map(|(a, b)| Some(((*a)?, (*b)?))).unzip();
-        // NaN (0/0) is not NA but still has no rank: NA, as R gives
-        if xs.len() < 2 || xs.iter().chain(&ys).any(|v| v.is_nan()) { return Ok(rna()); }
+        let (xs, ys) = r2_types::na::complete_pairs(&x, &y);
+        if xs.len() < 2 { return Ok(rna()); }
         let r = match method.as_str() {
             "spearman" => {
                 // Pearson on the average-tie ranks, as R's cor does
@@ -140,7 +139,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 pub fn bi_cov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some(r) = crate::covmat::pairwise(a, false) { return r; }
-    if let Some(c) = dense_pair(a) { let v = c.cov(); return Ok(if v.is_nan() { rna() } else { rnum(v) }); }
+    if let Some(v) = dense_pair(a).map(|c| c.cov()).filter(|v| !v.is_nan()) { return Ok(rnum(v)); }
     let x = first(a).as_reals()?;
     let y = nth(a, 1).as_reals()?;
     if x.len() != y.len() { return Err(R2Err { msg: "incompatible dimensions".into(), kind: ErrKind::Runtime }); }

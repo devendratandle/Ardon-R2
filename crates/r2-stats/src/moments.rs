@@ -63,9 +63,7 @@ pub fn centred2_dense(x: &[f64], y: &[f64]) -> Centred {
 /// None when fewer than 2 complete pairs.
 pub fn centred2_pairwise(x: &[Real], y: &[Real]) -> Option<Centred> {
     debug_assert_eq!(x.len(), y.len(), "centred2_pairwise: length mismatch");
-    let (xs, ys): (Vec<f64>, Vec<f64>) = x.iter().zip(y.iter())
-        .filter_map(|(a, b)| match (a, b) { (Some(a), Some(b)) => Some((*a, *b)), _ => None })
-        .unzip();
+    let (xs, ys) = r2_types::na::complete_pairs(x, y);
     if xs.len() < 2 { return None; }
     Some(centred2_dense(&xs, &ys))
 }

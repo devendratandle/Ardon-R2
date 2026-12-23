@@ -65,6 +65,10 @@ pub fn try_compile_closure(cl: &Closure) -> Option<Handle> {
     if cl.params.iter().any(|p| p.default.is_some() || p.dots) { return None; }
 
     let body = prepare_body(cl);
+    // The kernels give doubles: TRUE/FALSE or a whole number is not theirs.
+    if !may_return_double(&body, &param_names(cl)) { return None; }
+    // `max(x, 10)` is one number for the whole of x, so no map may take it.
+    if has_joint_extreme(&cl.body) { return if body_is_jit_lowerable(&body) { scalar_fallback(cl, &body) } else { None }; }
     if let Some(h) = INDEXED.iter().find_map(|s| s(cl, &body)) {
         return Some(h);
     }

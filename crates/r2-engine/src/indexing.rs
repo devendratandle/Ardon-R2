@@ -5,6 +5,7 @@
 #![allow(clippy::all)]
 use std::sync::Arc;
 use r2_types::*;
+use r2_types::na::{from_cell, mask_positions, ABSENT};
 use crate::Engine;
 use crate::err;
 use crate::ops_frame::frame_masked;
@@ -252,7 +253,7 @@ impl Engine {
         // Single element → scalar Numeric
         if keep_rows.len() == 1 && keep_cols.len() == 1 {
             let v = cell(keep_rows[0], keep_cols[0]);
-            return Ok(RVal::Numeric(vec![if v.is_nan() { None } else { Some(v) }].into(), Attrs::default()));
+            return Ok(RVal::Numeric(vec![from_cell(v)].into(), Attrs::default()));
         }
         // Single column or single row → drop to vector (R's default `drop=TRUE`),
         // named by the other dimension's names, as R names it
@@ -262,18 +263,12 @@ impl Engine {
         };
         if keep_cols.len() == 1 {
             let j = keep_cols[0];
-            let out: Vec<Real> = keep_rows.iter().map(|&i| {
-                let v = cell(i, j);
-                if v.is_nan() { None } else { Some(v) }
-            }).collect();
+            let out: Vec<Real> = keep_rows.iter().map(|&i| from_cell(cell(i, j))).collect();
             return Ok(RVal::Numeric(out.into(), named(&m.row_names, &keep_rows)));
         }
         if keep_rows.len() == 1 {
             let i = keep_rows[0];
-            let out: Vec<Real> = keep_cols.iter().map(|&j| {
-                let v = cell(i, j);
-                if v.is_nan() { None } else { Some(v) }
-            }).collect();
+            let out: Vec<Real> = keep_cols.iter().map(|&j| from_cell(cell(i, j))).collect();
             return Ok(RVal::Numeric(out.into(), named(&m.col_names, &keep_cols)));
         }
         // General submatrix → Matrix (column-major)
@@ -457,18 +452,6 @@ fn element_names(obj: &RVal) -> Option<Vec<Arc<str>>> {
         }
         _ => None,
     }
-}
-
-/// Stands for a row or column whose test is NA: its cells are NA.
-const ABSENT: usize = usize::MAX;
-
-/// The 0-based positions along an axis of `n` where `mask` is TRUE, the mask
-/// repeated to fill the axis; `ABSENT` where it is NA.
-fn mask_positions(mask: &[Logical], n: usize) -> Vec<usize> {
-    if mask.is_empty() { return Vec::new(); }
-    let pick = |(i, m): (usize, &Logical)| match m { Some(true) => Some(i), Some(false) => None, None => Some(ABSENT) };
-    if mask.len() >= n { return mask[..n].iter().enumerate().filter_map(pick).collect(); }
-    mask.iter().cycle().take(n).enumerate().filter_map(pick).collect()
 }
 
 /// What `[` keeps of a vector's attributes: its names, with `<NA>` for what was

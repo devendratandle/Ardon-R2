@@ -93,7 +93,7 @@ pub fn bi_xts(a: &[EvalArg]) -> Result<RVal, R2Err> {
             }
         }
         RVal::Matrix(m) => {
-            let v: Vec<Option<f64>> = m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect();
+            let v = r2_types::na::from_cells(&m.data);
             (v, m.nrow, m.ncol, m.col_names.clone())
         }
         RVal::Integer(xs, _) => {

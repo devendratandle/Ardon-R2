@@ -161,7 +161,7 @@ fn coerce_reals(arg: &RVal) -> Result<Vec<Real>, R2Err> {
         RVal::Numeric(v, _) => Ok(v.as_vec().clone()),
         RVal::Integer(v, _) => Ok(v.iter().map(|x| x.map(|n| n as f64)).collect()),
         RVal::Logical(v, _) => Ok(v.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 })).collect()),
-        RVal::Matrix(m) => Ok(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect()),
+        RVal::Matrix(m) => Ok(na::from_cells(&m.data)),
         _ => Err(R2Err {
             msg: format!("cannot reduce non-numeric '{}'", arg.type_name()),
             kind: ErrKind::Type,
@@ -278,6 +278,16 @@ pub fn bi_max(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, t
 pub fn bi_var(args: &[EvalArg]) -> Result<RVal, R2Err> {
     // var(matrix or data frame) is its covariance matrix, as in R
     if let Some(r) = crate::covmat::pairwise(args, false) { return r; }
+    // var(x, y) is their covariance; na.rm = TRUE drops the incomplete pairs
+    let second = args.iter().skip(1).find(|a| a.name.is_none() || a.name.as_deref() == Some("y"));
+    if let Some(y) = second.filter(|a| !matches!(a.value, RVal::Null)) {
+        let mut pair = vec![EvalArg { name: None, value: args[0].value.clone() }, EvalArg { name: None, value: y.value.clone() }];
+        let given = args.iter().find(|a| a.name.as_deref() == Some("use")).cloned();
+        let complete = || EvalArg { name: Some("use".into()), value: RVal::Character(vec![Some("na.or.complete".into())].into(), Attrs::default()) };
+        let remove = na::na_rm(args)? == na::Na::Remove;
+        pair.extend(given.or_else(|| remove.then(complete)));
+        return crate::summary::bi_cov(&pair);
+    }
     Ok(one_na(on_clean(args, false, |x| (x.len() >= 2).then(|| r2_arrow::rsum::var(x)), nan_opt)?))
 }
 pub fn bi_sd(args: &[EvalArg]) -> Result<RVal, R2Err> {
@@ -332,7 +342,7 @@ mod tests {
             value: RVal::Numeric(vec![Some(1.0), Some(2.0), None, Some(4.0)].into(), Attrs::default()),
         };
         let narm = EvalArg {
-            name: Some(std::sync::Arc::from("na.rm")),
+            name: Some(std::sync::Arc::from(na::NA_RM)),
             value: RVal::Logical(Logicals::new(vec![Some(true)]), Attrs::default()),
         };
         let with = vec![data.clone(), narm];

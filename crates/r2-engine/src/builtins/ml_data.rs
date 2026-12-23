@@ -573,7 +573,7 @@ pub(crate) fn bi_scale(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     // R promotes a plain numeric vector to an n x 1 matrix before scaling.
     let mat = match &gv(a,0) {
         RVal::Matrix(m) => m.clone(),
-        v @ (RVal::Numeric(..) | RVal::Integer(..)) => {
+        v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..)) => {
             let d: Vec<f64> = e.as_reals(v)?.into_iter().map(|o| o.unwrap_or(f64::NAN)).collect();
             let n = d.len();
             Matrix::new(d, n, 1)

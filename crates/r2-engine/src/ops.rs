@@ -292,12 +292,7 @@ impl Engine {
         let len = self.recycled_len(ll, rl)?;
         match op {
             // NA^0 and 1^NA are 1, whatever the missing value was
-            BinOp::Pow => Ok(RVal::Numeric((0..len).map(|i| match (l[i % ll], r[i % rl]) {
-                (Some(a), Some(b)) => Some(smath::pow(a, b)),
-                (None, Some(b)) if b == 0.0 => Some(1.0),
-                (Some(a), None) if a == 1.0 => Some(1.0),
-                _ => None,
-            }).collect(), Attrs::default())),
+            BinOp::Pow => Ok(RVal::Numeric((0..len).map(|i| na::power(l[i % ll], r[i % rl], smath::pow)).collect(), Attrs::default())),
             _ => {
                 // R semantics: division by zero is IEEE (1/0 = Inf, 0/0 = NaN),
                 // never an error. %% is FLOORED modulo (sign of the divisor):

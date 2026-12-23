@@ -61,6 +61,8 @@ pub(crate) fn inline_user_calls(e: &r2_types::Expr, env: &r2_types::EnvRef, dept
                         if cl2.params.len() == new_args.len()
                             && cl2.params.iter().all(|p| p.default.is_none() && !p.dots)
                             && is_pure_inlinable(&cl2.body)
+                            // one number per call, not one per element
+                            && !crate::has_joint_extreme(&cl2.body)
                         {
                             let mut subst = std::collections::HashMap::new();
                             for (p, a) in cl2.params.iter().zip(new_args.iter()) {
@@ -115,6 +117,7 @@ pub(crate) fn inline_block_helpers(e: &r2_types::Expr, env: &r2_types::EnvRef, c
                         if let Some(r2_types::RVal::Closure(cl2)) = env.lookup(f) {
                             if cl2.params.len() == new_args.len()
                                 && cl2.params.iter().all(|p| p.default.is_none() && !p.dots)
+                                && !crate::has_joint_extreme(&cl2.body)
                             {
                                 if let Block(inner) = cl2.body.as_ref() {
                                     if let Some(expanded) = splice_block(inner, &cl2.params, &new_args, env, pre, ctr, depth) {

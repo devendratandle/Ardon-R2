@@ -52,7 +52,7 @@ pub fn bi_iqr(a: &[EvalArg]) -> Result<RVal, R2Err> {
         EvalArg { name: None, value: arg(a, "x", 0).unwrap_or(RVal::Null) },
         EvalArg { name: Some("probs".into()), value: r2_types::rnums(&[0.25, 0.75]) },
     ];
-    if let Some(v) = arg(a, "na.rm", 1) { q.push(EvalArg { name: Some("na.rm".into()), value: v }); }
+    if let Some(v) = arg(a, na::NA_RM, 1) { q.push(EvalArg { name: Some(na::NA_RM.into()), value: v }); }
     if let Some(v) = arg(a, "type", 2) { q.push(EvalArg { name: Some("type".into()), value: v }); }
     let quartiles = crate::summary::bi_quantile(&q)?.as_reals()?;
     Ok(num(match quartiles[..] { [Some(lo), Some(hi)] => Some(hi - lo), _ => None }))
@@ -61,10 +61,7 @@ pub fn bi_iqr(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `fivenum(x, na.rm = TRUE)`: Tukey's five numbers.
 pub fn bi_fivenum(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = arg(a, "x", 0).unwrap_or(RVal::Null).as_reals()?;
-    let mode = match arg(a, "na.rm", 1) {
-        Some(value) => na::na_rm(&[EvalArg { name: Some("na.rm".into()), value }])?,
-        None => Na::Remove,
-    };
+    let mode = arg(a, na::NA_RM, 1).map_or(Ok(Na::Remove), |v| na::na_rm_value(&v))?;
     let mut v = match na::clean_reals(&x, mode) { Clean::Values(v) => v.into_owned(), Clean::Missing(_) => Vec::new() };
     if v.is_empty() { return Ok(RVal::Numeric(vec![None; 5].into(), Attrs::default())); }
     v.sort_by(f64::total_cmp);
@@ -82,13 +79,14 @@ pub fn bi_weighted_mean(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = arg(a, "x", 0).unwrap_or(RVal::Null);
     let Some(w) = arg(a, "w", 1) else {
         let mut m = vec![EvalArg { name: None, value: x }];
-        m.extend(a.iter().filter(|e| e.name.as_deref() == Some("na.rm")).cloned());
+        m.extend(a.iter().filter(|e| e.name.as_deref() == Some(na::NA_RM)).cloned());
         return crate::bi_mean(&m);
     };
     let (x, w) = (x.as_reals()?, w.as_reals()?);
     if x.len() != w.len() { return Err(err("'x' and 'w' must have the same length")); }
     let pairs: Vec<(Real, Real)> = x.into_iter().zip(w)
         .filter(|(x, _)| mode == Na::Keep || x.is_some_and(|v| !v.is_nan())).collect();
+    if pairs.is_empty() { return Ok(rnum(f64::NAN)); } // 0 / 0, as the mean of nothing
     let weights: Vec<Real> = pairs.iter().map(|p| p.1).collect();
     let total = match na::clean_reals(&weights, Na::Keep) {
         Clean::Values(w) => r2_arrow::rsum::sum(&w),

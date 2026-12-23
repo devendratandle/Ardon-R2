@@ -258,8 +258,7 @@ pub(crate) fn bi_set_seed(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
 fn numeric_columns(e: &mut Engine, v: &RVal) -> Result<(usize, Vec<Vec<Option<f64>>>, Option<Vec<Arc<str>>>, Option<Vec<Arc<str>>>), R2Err> {
     match v {
         RVal::Matrix(m) => {
-            let cols = (0..m.ncol).map(|j| m.data[j * m.nrow..(j + 1) * m.nrow].iter()
-                .map(|&x| if x.is_nan() { None } else { Some(x) }).collect()).collect();
+            let cols = (0..m.ncol).map(|j| r2_types::na::from_cells(&m.data[j * m.nrow..(j + 1) * m.nrow])).collect();
             Ok((m.nrow, cols, m.row_names.clone(), m.col_names.clone()))
         }
         RVal::DataFrame(df) => {

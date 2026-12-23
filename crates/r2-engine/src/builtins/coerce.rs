@@ -144,7 +144,10 @@ pub(crate) fn bi_is_false(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
 /// Structural (type-strict) equality for `identical()`.
 pub(crate) fn rval_identical(a: &RVal, b: &RVal) -> bool {
     match (a, b) {
-        (RVal::Numeric(x,_),   RVal::Numeric(y,_))   => x.as_vec() == y.as_vec(),
+        (RVal::Numeric(x,_),   RVal::Numeric(y,_))   => x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| na::same(*a, *b)),
+        (RVal::Matrix(x),      RVal::Matrix(y))      => x.nrow == y.nrow && x.ncol == y.ncol
+            && x.row_names == y.row_names && x.col_names == y.col_names
+            && x.data.iter().zip(y.data.iter()).all(|(a, b)| na::same(Some(*a), Some(*b))),
         (RVal::Integer(x,_),   RVal::Integer(y,_))   => x.as_vec() == y.as_vec(),
         (RVal::Character(x,_), RVal::Character(y,_)) => x == y,
         (RVal::Logical(x,_),   RVal::Logical(y,_))   => x.as_vec() == y.as_vec(),
@@ -173,8 +176,9 @@ pub(crate) fn bi_all_equal(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         let (mut sumabs, mut sumtarget) = (0.0f64, 0.0f64);
         for (xi, yi) in xr.iter().zip(yr.iter()) {
             match (xi, yi) {
+                _ if na::same(*xi, *yi) => sumtarget += xi.filter(|v| v.is_finite()).unwrap_or(0.0).abs(),
+                (Some(x), Some(y)) if x.is_nan() || y.is_nan() => return Ok(rstr("NA mismatch")),
                 (Some(xv), Some(yv)) => { sumabs += (xv - yv).abs(); sumtarget += xv.abs(); }
-                (None, None) => {}
                 _ => return Ok(rstr("NA mismatch")),
             }
         }
@@ -459,11 +463,22 @@ pub(crate) fn bi_as_chr(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 pub(crate) fn bi_as_int(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let RVal::Character(cv, _) = &gv(a,0) {
         let mut bad = 0;
-        let ints: Vec<Integer> = parse_r_numbers(cv, &mut bad).into_iter().map(|x| x.map(|n| n as i32)).collect();
+        let nums = parse_r_numbers(cv, &mut bad);
         coercion_warning(e, bad);
-        return Ok(RVal::Integer(ints.into(), Attrs::default()));
+        return Ok(integers(e, nums));
     }
-    let v = e.as_reals(&gv(a,0))?; Ok(RVal::Integer(v.into_iter().map(|x| x.map(|n| n as i32)).collect(), Attrs::default()))
+    if let v @ RVal::Integer(..) = gv(a, 0) { return Ok(cells_of(&v)); }
+    let v = e.as_reals(&gv(a,0))?;
+    Ok(integers(e, v))
+}
+
+/// Numbers cut to integers, with R's warning for those too large to be one.
+fn integers(e: &mut Engine, v: Vec<Real>) -> RVal {
+    let out: Vec<Integer> = v.iter().map(|x| na::to_integer(*x)).collect();
+    if v.iter().zip(&out).any(|(x, i)| i.is_none() && x.is_some_and(|x| !x.is_nan())) {
+        e.warnings.push("Warning: NAs introduced by coercion to integer range".into());
+    }
+    RVal::Integer(out.into(), Attrs::default())
 }
 pub(crate) fn bi_strict(e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { e.mode = ErrorMode::Strict; soutln!("Mode: strict"); Ok(RVal::Null) }
 pub(crate) fn bi_lenient(e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { e.mode = ErrorMode::Lenient; soutln!("Mode: lenient"); Ok(RVal::Null) }

@@ -6,16 +6,23 @@
 //! The NA-aware zero-copy bridge (Phase F.3): `RVal::Numeric` is `Reals`,
 //! which caches an `Arc<ColumnarF64>`, so `col.values()` is a dense
 //! `&[f64]` with no allocation — NA reads as NaN and propagates through
-//! the kernel's arithmetic. On the way out the result's NA structure is
-//! rebuilt from the INPUT bitmaps rather than by scanning the output for
-//! NaN, so NA is preserved exactly (NaN ≠ NA is kept). One allocation
+//! the kernel's arithmetic. On the way out `na::elementwise` puts the
+//! inputs' NAs back, so a NaN the arithmetic gave stays NaN. A body that
+//! could hide a missing value is interpreted when there is one. One allocation
 //! round-trip instead of two. A matrix's column-major buffer (J.3) is the
 //! same kind of dense f64 vector; results keep its dim and dimnames.
 
 use std::sync::Arc;
 use r2_types::*;
 use crate::{Engine, body_defines_closure};
-use crate::na_bitmap::{combine_binary_output, combine_ternary_output, combine_unary_output};
+
+/// A compiled body and what its callers must respect.
+#[derive(Clone)]
+pub(crate) struct Compiled {
+    handle: Arc<dyn JitHandle>,
+    /// A missing input may not show in the result (`x^0`, `(x > 2) * 1`).
+    hides_missing: bool,
+}
 
 impl Engine {
     /// Run `cl` compiled, if it can be. Only a call that binds every
@@ -28,13 +35,18 @@ impl Engine {
         {
             return None;
         }
-        let h = self.jit_handle(cl)?;
+        let Compiled { handle: h, hides_missing } = self.jit_handle(cl)?;
         // The kernels return bare numbers. Where the result is an element per
         // element, names, a class or a dim must reach it: interpret those.
         let reduces = matches!(h.kind(), JitKind::Vector1ToScalar | JitKind::Vector2ToScalar | JitKind::MatVecIterOut);
         let labelled = |v: &RVal| matches!(v, RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at)
             if at.names.is_some() || at.class.is_some() || at.dim.is_some() || !at.custom.is_empty());
         if !reduces && args.iter().any(|a| labelled(&a.value)) { return None; }
+        // One number, or a loop, from a vector holding NA: the kernel sees a
+        // NaN and cannot tell which it was.
+        let from_all = reduces || matches!(h.kind(), JitKind::IndexedStoreMap1 | JitKind::IndexedStoreMap2);
+        if from_all && args.iter().any(|a| holds_na(&a.value)) { return None; }
+        if hides_missing && args.iter().any(|a| holds_na(&a.value) || holds_nan(&a.value)) { return None; }
         // a compiled body obeys the same rule as an interpreted one:
         // visible unless its last expression is invisible
         self.visible = crate::eval::tail_is_visible(&cl.body);
@@ -44,7 +56,7 @@ impl Engine {
     /// The compiled body, compiling on first sight. The cache holds the
     /// body's Arc, and only the SAME body is a hit (guards against a
     /// recycled pointer).
-    fn jit_handle(&mut self, cl: &Closure) -> Option<Arc<dyn JitHandle>> {
+    fn jit_handle(&mut self, cl: &Closure) -> Option<Compiled> {
         let key = Arc::as_ptr(&cl.body) as usize;
         match self.jit_cache.get(&key) {
             Some((body, slot)) if Arc::ptr_eq(body, &cl.body) => slot.clone(),
@@ -55,10 +67,21 @@ impl Engine {
                 // functions aren't numeric hot loops anyway. Computed once
                 // per body, then cached.
                 let h = if body_defines_closure(&cl.body) { None } else { r2_jit::try_compile_closure(cl) };
+                let h = h.map(|handle| Compiled { handle, hides_missing: r2_jit::hides_missing(&cl.body) });
                 self.jit_cache.insert(key, (cl.body.clone(), h.clone()));
                 h
             }
         }
+    }
+}
+
+fn holds_na(v: &RVal) -> bool { matches!(v, RVal::Numeric(x, _) if !x.columnar().is_dense()) }
+
+fn holds_nan(v: &RVal) -> bool {
+    match v {
+        RVal::Numeric(x, _) => na::missing(x.columnar().values(), None, 0).is_some(),
+        RVal::Matrix(m) => na::missing(&m.data, None, 0).is_some(),
+        _ => false,
     }
 }
 
@@ -118,8 +141,7 @@ fn vector_binary_map(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
             let (xc, yc) = (x.columnar(), y.columnar());
             let mut out = vec![0.0; x.len()];
             if !h.try_call_vec_binary(&xc.values(), &yc.values(), &mut out) { return None; }
-            let result = combine_binary_output(&out, xc.valid_bits(), yc.valid_bits());
-            Some(RVal::Numeric(result.into(), Attrs::default()))
+            Some(RVal::Numeric(na::elementwise(out, &[&xc, &yc]), Attrs::default()))
         }
         [RVal::Matrix(x), RVal::Matrix(y)]
             if x.data.len() == y.data.len() && x.nrow == y.nrow && !x.data.is_empty() =>
@@ -139,8 +161,7 @@ fn vector_ternary_map(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
     let (xc, yc, zc) = (x.columnar(), y.columnar(), z.columnar());
     let mut out = vec![0.0; x.len()];
     if !h.try_call_vec_ternary(&xc.values(), &yc.values(), &zc.values(), &mut out) { return None; }
-    let result = combine_ternary_output(&out, xc.valid_bits(), yc.valid_bits(), zc.valid_bits());
-    Some(RVal::Numeric(result.into(), Attrs::default()))
+    Some(RVal::Numeric(na::elementwise(out, &[&xc, &yc, &zc]), Attrs::default()))
 }
 
 /// Element-wise vector → vector (NA bitmap = the input's), or over a
@@ -152,7 +173,7 @@ fn vector_map(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
             let values = col.values();
             let mut out = vec![0.0; values.len()];
             if !h.try_call_vec_map(&values, &mut out) { return None; }
-            Some(RVal::Numeric(combine_unary_output(&out, col.valid_bits()).into(), Attrs::default()))
+            Some(RVal::Numeric(na::elementwise(out, &[&col]), Attrs::default()))
         }
         [RVal::Matrix(m)] if !m.data.is_empty() => {
             let mut out = vec![0.0; m.data.len()];
@@ -172,7 +193,7 @@ fn indexed_store1(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
     let values = col.values();
     let mut out = vec![0.0; values.len()];
     if !h.try_call_ixstore1(&values, &mut out) { return None; }
-    Some(RVal::Numeric(combine_unary_output(&out, col.valid_bits()).into(), Attrs::default()))
+    Some(RVal::Numeric(na::elementwise(out, &[&col]), Attrs::default()))
 }
 
 fn indexed_store2(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
@@ -181,8 +202,7 @@ fn indexed_store2(h: &dyn JitHandle, a: &[&RVal]) -> Option<RVal> {
     let (xc, yc) = (x.columnar(), y.columnar());
     let mut out = vec![0.0; x.len()];
     if !h.try_call_ixstore2(&xc.values(), &yc.values(), &mut out) { return None; }
-    let result = combine_binary_output(&out, xc.valid_bits(), yc.valid_bits());
-    Some(RVal::Numeric(result.into(), Attrs::default()))
+    Some(RVal::Numeric(na::elementwise(out, &[&xc, &yc]), Attrs::default()))
 }
 
 /// J.4 matrix state: (n×p matrix, n-vector) → p-vector.

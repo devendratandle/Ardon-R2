@@ -41,8 +41,8 @@ fn per_group<C: EngineCtx + ?Sized>(ctx: &mut C, func: &RVal, extra: &[EvalArg],
     let int_in = matches!(x, RVal::Integer(..) | RVal::Logical(..));
     let vals = x.as_reals()?;
     if let Some(r) = Reducer::of(func) {
-        if extra.iter().all(|e| e.name.as_deref() == Some("na.rm")) {
-            let na_rm = extra.first().and_then(|e| e.value.scalar_f64().ok().flatten()).is_some_and(|v| v != 0.0);
+        if na::data_args(extra).is_empty() {
+            let na_rm = na::na_rm(extra)? == na::Na::Remove;
             let int_out = r.integer_result(int_in);
             return Ok((0..g.len()).map(|k| {
                 let gv: Vec<Real> = g.rows_of(k).iter().map(|&i| vals[i]).collect();
@@ -185,7 +185,7 @@ pub fn bi_by<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef) ->
 pub fn bi_rowsum(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = arg(a, "x", 0).ok_or_else(|| rt("argument \"x\" is missing, with no default"))?;
     let group = arg(a, "group", 1).ok_or_else(|| rt("argument \"group\" is missing, with no default"))?;
-    let na_rm = arg(a, "na.rm", usize::MAX).and_then(|v| v.scalar_f64().ok().flatten()).is_some_and(|v| v != 0.0);
+    let na_rm = na::na_rm(a)? == na::Na::Remove;
     // the columns as doubles, NA as NaN, read in place where possible
     let as_f64 = |v: &RVal| -> Result<Vec<f64>, R2Err> {
         if let RVal::Numeric(r, _) = v { let c = r.columnar(); if c.is_dense() { return Ok(c.values().to_vec()); } }

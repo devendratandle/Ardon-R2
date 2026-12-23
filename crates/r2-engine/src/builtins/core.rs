@@ -467,7 +467,7 @@ pub(crate) fn signif_one(x: f64, d: i32) -> f64 {
 }
 pub(crate) fn bi_signif(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
-    let d = e.scalar_f64(&gv(a,1))?.unwrap_or(6.0) as i32;
+    let d = match a.get(1) { Some(d) => e.scalar_f64(&d.value)?.unwrap_or(6.0) as i32, None => 6 };
     let out: Vec<Option<f64>> = xs.into_iter().map(|o| o.map(|x| signif_one(x, d.max(1)))).collect();
     Ok(math1_wrap(&gv(a,0), out))
 }
@@ -490,34 +490,15 @@ pub(crate) fn bi_set_names(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     Ok(v)
 }
 pub(crate) fn p_extreme(e: &mut Engine, a: &[EvalArg], want_max: bool) -> Result<RVal, R2Err> {
-    let mut vecs = Vec::new();
-    let mut na_rm = false;
-    for arg in a {
-        if arg.name.as_deref() == Some("na.rm") {
-            na_rm = e.as_logicals(&arg.value)?.first().copied().flatten() == Some(true);
-            continue;
-        }
-        vecs.push(e.as_reals(&arg.value)?);
-    }
+    let mode = na::na_rm(a)?;
+    let vecs = na::data_args(a).into_iter().map(|x| x.value.as_reals()).collect::<Result<Vec<_>, _>>()?;
     let mut n = vecs.iter().map(|v| v.len()).max().unwrap_or(0);
     if vecs.iter().any(|v| v.is_empty()) { n = 0; }
     if vecs.iter().any(|v| !v.is_empty() && n % v.len() != 0) {
         e.warnings.push("Warning: an argument will be fractionally recycled".into());
     }
-    // Without na.rm, an NA (or NaN) anywhere in a position makes it NA (NaN).
-    let out: Vec<Option<f64>> = (0..n).map(|i| {
-        let mut acc: Option<f64> = None;
-        for v in &vecs {
-            match v[i % v.len()] {
-                None if !na_rm => return None,
-                Some(x) if x.is_nan() && !na_rm => return Some(f64::NAN),
-                Some(x) if !x.is_nan() =>
-                    acc = Some(match acc { Some(a2) => if want_max { a2.max(x) } else { a2.min(x) }, None => x }),
-                _ => {}
-            }
-        }
-        acc
-    }).collect();
+    let better = |x: f64, best: f64| if want_max { x > best } else { x < best };
+    let out: Vec<Real> = (0..n).map(|i| na::extreme(vecs.iter().map(|v| v[i % v.len()]), mode, better)).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
 pub(crate) fn bi_pmin(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { p_extreme(e, a, false) }
@@ -699,16 +680,20 @@ pub(crate) fn bi_map(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal
 pub(crate) fn bi_split(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // One group per level of as.factor(f), in level order and including
     // levels nobody falls in (R's drop = FALSE); NA keys belong to no group.
-    let xr = e.as_reals(&gv(a,0))?;
+    // Each group keeps the type, the names and the class of x.
+    let x = match gv(a, 0) {
+        x @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..) | RVal::Character(..) | RVal::Factor(_)) => x,
+        x => RVal::Numeric(e.as_reals(&x)?.into(), Attrs::default()),
+    };
     let g = gv(a,1);
     let Some(f) = Factor::from_values(&g) else { return err!(Type, "split(): cannot group by {}", g.type_name()); };
-    if f.codes.is_empty() { return err!(Runtime, "split(): empty grouping factor"); }
-    let mut groups: Vec<Vec<Option<f64>>> = vec![Vec::new(); f.levels.len()];
-    for (i, xv) in xr.iter().enumerate() {
-        if let Some(c) = f.codes[i % f.codes.len()] { groups[c as usize].push(*xv); }
+    let n = rval_length(&x);
+    if f.codes.is_empty() && n > 0 { return err!(Runtime, "group length is 0 but data length > 0"); }
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); f.levels.len()];
+    for i in 0..n {
+        if let Some(c) = f.codes[i % f.codes.len()] { groups[c as usize].push(i); }
     }
-    Ok(RVal::list(f.levels.into_iter().zip(groups)
-        .map(|(k, v)| (Some(k), RVal::Numeric(v.into(), Attrs::default()))).collect()))
+    Ok(RVal::list(f.levels.into_iter().zip(groups).map(|(k, at)| (Some(k), take_classed(&x, &at))).collect()))
 }
 pub(crate) fn bi_stopifnot(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     for arg in a {

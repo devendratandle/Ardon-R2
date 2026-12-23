@@ -82,7 +82,7 @@ fn summary_default(v: &[Real]) -> RVal {
         let (lo, hi) = (h.floor() as usize, h.ceil() as usize);
         Some(x[lo] + (h - lo as f64) * (x[hi] - x[lo]))
     };
-    let mean = if x.is_empty() { None } else { Some(x.iter().sum::<f64>() / x.len() as f64) };
+    let mean = Some(x.iter().sum::<f64>() / x.len() as f64); // NaN for nothing
     let mut vals = vec![quantile(0.0), quantile(0.25), quantile(0.5), mean, quantile(0.75), quantile(1.0)];
     let mut names = vec!["Min.", "1st Qu.", "Median", "Mean", "3rd Qu.", "Max."];
     // R >= 4.6 labels missing values "NAs" (R 4.5: "NA's", PR#16348)

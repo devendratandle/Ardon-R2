@@ -8,6 +8,32 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### One set of rules for NA and NaN — 2026-12-24
+
+Every function now takes its missing-value rules from one shared module, and
+about 70 of them are checked against R on NA, NaN, empty and mixed data.
+
+**Crash fixed**
+
+- `f <- function(x) max(x, 10)` stopped the whole program when `f` was called;
+  so did `min` with a constant.
+
+**Wrong answers fixed**
+
+- A small function gives the type R gives: `function(x) x > 2` returned 0 and 1
+  instead of FALSE and TRUE. It also keeps NaN as NaN, gives NA for `sum(x) / 2`
+  when `x` holds NA, and gives one number for `max(x, y)`.
+- `var(x, y)` is the covariance of the two; `y` was ignored.
+- `as.integer(NaN)` and `as.integer(3e9)` are NA; they were 0 and 2147483647.
+- `na.omit` drops NaN and missing logicals, keeps the row names of a data frame,
+  and no longer prints a message.
+- `cor` and `cov` with `use = "complete.obs"` leave out pairs holding NaN.
+- `identical` and `all.equal` find NaN equal to NaN, and `identical` compares matrices.
+- `table` does not count NaN. `grepl` is FALSE for missing text.
+- `split` keeps the type, names and class of its data.
+- `weighted.mean` and `summary` of nothing give a mean of NaN. `pmin` and `pmax`
+  prefer NA to NaN. `signif(x)` uses 6 digits; it was an error.
+
 ### Faster comparisons, and logical masks as in R — 2026-12-24
 
 - **Comparing numbers is about 10x faster** (`x > 2`, `x == y`, matrices and data

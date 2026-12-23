@@ -322,7 +322,7 @@ pub fn bi_diff_ts(a: &[EvalArg]) -> Result<RVal, R2Err> {
         for i in lag..xs.len() { next.push(xs[i] - xs[i - lag]); }
         xs = next;
     }
-    let out: Vec<Option<f64>> = xs.iter().map(|&x| if x.is_nan() { None } else { Some(x) }).collect();
+    let out = r2_types::na::from_cells(&xs);
     if is_ts {
         let (s, e, f) = get_tsp(v)?;
         let total_dropped = lag * differences;

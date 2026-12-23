@@ -34,9 +34,7 @@ pub(crate) fn body_is_simd_clean(body_ir: &IrFunc) -> bool {
             IrInst::Call { name, args, .. } => {
                 let ok_unary = args.len() == 1 && matches!(name.as_ref(),
                     "sqrt" | "abs" | "floor" | "ceil" | "trunc" | "round");
-                let ok_binary = args.len() == 2 && matches!(name.as_ref(),
-                    "min" | "max");
-                if !ok_unary && !ok_binary { return false; }
+                if !ok_unary { return false; }
             }
             _ => return false, // Phi, Intrinsic, etc.
         }
@@ -95,8 +93,6 @@ pub(crate) fn lower_inst_simd(
                 ("ceil",  1) => Ok(bcx.ins().ceil(arg_vals[0])),
                 ("trunc", 1) => Ok(bcx.ins().trunc(arg_vals[0])),
                 ("round", 1) => Ok(bcx.ins().nearest(arg_vals[0])),
-                ("min",   2) => Ok(bcx.ins().fmin(arg_vals[0], arg_vals[1])),
-                ("max",   2) => Ok(bcx.ins().fmax(arg_vals[0], arg_vals[1])),
                 _ => Err(JitError::Unsupported(format!("simd: Call to `{}`", name))),
             }
         }

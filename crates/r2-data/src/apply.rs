@@ -39,7 +39,7 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
             RVal::Numeric(vs, _) => Some(vs.as_vec().clone()),
             RVal::Integer(vs, _) => Some(vs.iter().map(|x| x.map(|n| n as f64)).collect()),
             RVal::Logical(vs, _) => Some(vs.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 })).collect()),
-            RVal::Matrix(m) => Some(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect()),
+            RVal::Matrix(m) => Some(r2_types::na::from_cells(&m.data)),
             _ => None,
         }
     };

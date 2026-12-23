@@ -660,7 +660,7 @@ impl RVal {
                 for c in 0..m.ncol {
                     let header = m.col_names.as_ref().and_then(|cn| cn.get(c)).map(|s| s.to_string()).unwrap_or(format!("[,{}]", c + 1));
                     // A matrix keeps NA as NaN; show it as R shows NA.
-                    let col: Vec<Real> = (0..m.nrow).map(|r| { let v = m.get(r, c); if v.is_nan() { None } else { Some(v) } }).collect();
+                    let col: Vec<Real> = (0..m.nrow).map(|r| na::from_cell(m.get(r, c))).collect();
                     let strs: Vec<String> = format_reals(&col, print_digits(), 0).into_iter().take(max_rows)
                         .map(|s| s.trim_start().to_string()).collect();
                     let max_val = strs.iter().map(|s| s.len()).max().unwrap_or(1);
@@ -972,7 +972,7 @@ impl RVal {
             RVal::Single(v, _)   => Ok(v.iter().map(|x| x.map(|n| n as f64)).collect()),
             RVal::Integer(v, _)  => Ok(v.iter().map(|x| x.map(|n| n as f64)).collect()),
             RVal::Logical(v, _)  => Ok(v.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 })).collect()),
-            RVal::Matrix(m)      => Ok(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect()),
+            RVal::Matrix(m)      => Ok(na::from_cells(&m.data)),
             // `as.numeric(factor)` returns the integer codes (1-based), as in
             // R — needed by manova/aov/etc. to build group design matrices.
             RVal::Factor(f)      => Ok(f.codes.iter().map(|c| c.map(|i| i as f64 + 1.0)).collect()),
@@ -1022,7 +1022,7 @@ impl RVal {
             RVal::Logical(v, _) => Ok(v.as_vec().clone()),
             RVal::Numeric(v, _) => Ok(v.iter().map(|x| x.filter(|n| !n.is_nan()).map(|n| n != 0.0)).collect()),
             RVal::Integer(v, _) => Ok(v.iter().map(|x| x.map(|n| n != 0)).collect()),
-            RVal::Matrix(m) => Ok(m.data.iter().map(|&n| if n.is_nan() { None } else { Some(n != 0.0) }).collect()),
+            RVal::Matrix(m) => Ok(m.data.iter().map(|&n| na::from_cell(n).map(|n| n != 0.0)).collect()),
             RVal::Null => Ok(Vec::new()),
             _ => Err(R2Err {
                 msg: format!("cannot coerce {} to logical", self.type_name()),

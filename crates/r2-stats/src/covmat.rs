@@ -3,6 +3,7 @@
 //! column names on both sides of the result (R's cov.c, by pairs).
 
 use crate::summary::{avg_ranks, kendall_tau_b};
+use r2_types::na::{na_rm, Na};
 use r2_types::{ErrKind, EvalArg, Matrix, R2Err, RVal, Real};
 use std::sync::Arc;
 
@@ -54,7 +55,7 @@ fn run(a: &[EvalArg], x: &RVal, y: Option<&RVal>, cor: bool) -> Result<RVal, R2E
     let (yc, yn) = match y { Some(y) => columns(y)?, None => (xc.clone(), xn.clone()) };
     let n = xc.first().map_or(0, |c| c.len());
     if xc.iter().chain(&yc).any(|c| c.len() != n) { return fail("incompatible dimensions"); }
-    let na_rm = a.iter().any(|e| e.name.as_deref() == Some("na.rm") && matches!(&e.value, RVal::Logical(v, _) if v.first() == Some(&Some(true))));
+    let na_rm = na_rm(a)? == Na::Remove;
     let use_ = text(a, "use").unwrap_or_else(|| if na_rm { "na.or.complete" } else { "everything" }.into());
     let method = text(a, "method").unwrap_or_else(|| "pearson".into());
     if !matches!(method.as_str(), "pearson" | "spearman" | "kendall") {

@@ -62,7 +62,7 @@ impl Shape {
 pub fn cells_of(v: &RVal) -> RVal {
     let at = Attrs::default;
     match v {
-        RVal::Matrix(m) => RVal::Numeric(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<Real>>().into(), at()),
+        RVal::Matrix(m) => RVal::Numeric(crate::na::from_cells(&m.data).into(), at()),
         RVal::Numeric(x, _) => RVal::Numeric(x.clone(), at()),
         RVal::Integer(x, _) => RVal::Integer(x.clone(), at()),
         RVal::Logical(x, _) => RVal::Logical(x.clone(), at()),

@@ -108,10 +108,6 @@ mod jit_call;      // the compiled fast path of a closure call
 use packages::*;
 pub use registry::{FunctionRegistry, PackageLayer, PackageTier};
 
-// NA-bitmap combiners for the SIMD / JIT pipeline live in their own
-// pure module. Re-exported back into lib.rs's namespace via `use`
-// so the eval loop call sites are unchanged.
-mod na_bitmap;
 pub mod membudget;
 pub mod policy;
 pub use policy::Policy;
@@ -173,7 +169,7 @@ pub struct Engine {
     // different anonymous closure — without this, short-lived anon closures
     // (e.g. repeated `Reduce`/`Map`/`sapply` calls) could collide on a reused
     // pointer and run the WRONG compiled body.
-    jit_cache: HashMap<usize, (Arc<Expr>, Option<Arc<dyn JitHandle>>)>,
+    jit_cache: HashMap<usize, (Arc<Expr>, Option<jit_call::Compiled>)>,
     /// Master switch — disabled via env `R2_JIT=0`. Default on.
     jit_enabled: bool,
     /// Call frames for NSE (Phase L.3): pushed ONLY when calling a closure
@@ -520,15 +516,6 @@ impl Engine {
     }
 
 }
-/// JIT NA-aware output reconstruction helpers (Phase F.3 unlock).
-///
-/// For unary maps: output bitmap = input bitmap. For positions marked
-/// invalid in the input, we emit `None` regardless of the f64 value
-/// the Cranelift loop produced (which would be NaN from NaN-propagation
-/// — same result, but going through the bitmap is structurally cleaner
-/// and lets us distinguish NaN-from-arithmetic from NA-from-input later).
-// combine_unary_output / combine_binary_output / combine_ternary_output
-// moved to src/na_bitmap.rs.
 
 /// Stringify a parser `Expr` back to source-like text. Used by the
 /// lm/glm/aov NSE preprocessor to capture the original call shape as a
@@ -644,7 +631,7 @@ pub(crate) fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> 
             RVal::Numeric(vs, _) => Some(vs.as_vec().clone()),
             RVal::Integer(vs, _) => Some(vs.iter().map(|x| x.map(|n| n as f64)).collect()),
             RVal::Logical(vs, _) => Some(vs.iter().map(|x| x.map(|b| if b { 1.0 } else { 0.0 })).collect()),
-            RVal::Matrix(m) => Some(m.data.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect()),
+            RVal::Matrix(m) => Some(na::from_cells(&m.data)),
             _ => None,
         }
     };

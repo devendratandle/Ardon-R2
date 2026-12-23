@@ -229,7 +229,7 @@ pub fn bi_cbind(a: &[EvalArg]) -> Result<RVal, R2Err> {
                     if m.nrow != nrow { return Err(rows_differ(nrow, m.nrow)); }
                     for j in 0..m.ncol {
                         let name = m.col_names.as_ref().map_or_else(|| Arc::from((j + 1).to_string().as_str()), |c| c[j].clone());
-                        let col: Vec<Real> = m.data[j * nrow..(j + 1) * nrow].iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect();
+                        let col = r2_types::na::from_cells(&m.data[j * nrow..(j + 1) * nrow]);
                         columns.push((name, RVal::Numeric(col.into(), Attrs::default())));
                     }
                 }

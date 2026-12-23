@@ -233,7 +233,7 @@ fn coef(q: &Qr<'_>, y: &Rhs<'_>) -> Result<RVal, R2Err> {
             data: out.into(), nrow: p, ncol: y.ncol, col_names: m.col_names.clone(), row_names: names,
         }),
         _ => RVal::Numeric(
-            out.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect(),
+            r2_types::na::from_cells(&out).into(),
             Attrs { names, ..Default::default() },
         ),
     })

@@ -6,7 +6,7 @@
 //! colliding non-key names, key-ordered output (`sort`), and
 //! type-preserving columns.
 
-use r2_types::{Attrs, DataFrame, ErrKind, EvalArg, Logical, R2Err, RVal};
+use r2_types::{na, Attrs, DataFrame, ErrKind, EvalArg, Logical, R2Err, RVal};
 use std::sync::Arc;
 use crate::merge_fast::{opt, NO_ROW};
 
@@ -31,58 +31,18 @@ fn to_string_vec(col: &RVal) -> Vec<String> {
     }
 }
 
-fn filter_col_by_mask(col: &RVal, keep: &[bool]) -> RVal {
-    match col {
-        RVal::Numeric(v, _) => RVal::Numeric(
-            v.iter().zip(keep).filter_map(|(x, k)| if *k { Some(*x) } else { None }).collect(),
-            Attrs::default(),
-        ),
-        RVal::Integer(v, _) => RVal::Integer(
-            v.iter().zip(keep).filter_map(|(x, k)| if *k { Some(*x) } else { None }).collect(),
-            Attrs::default(),
-        ),
-        RVal::Character(v, _) => RVal::Character(
-            v.iter().zip(keep).filter_map(|(x, k)| if *k { Some(x.clone()) } else { None }).collect(),
-            Attrs::default(),
-        ),
-        RVal::Logical(v, _) => RVal::Logical(
-            v.iter().zip(keep).filter_map(|(x, k)| if *k { Some(*x) } else { None }).collect(),
-            Attrs::default(),
-        ),
-        _ => col.clone(),
-    }
-}
-
 pub fn bi_na_omit(a: &[EvalArg]) -> Result<RVal, R2Err> {
     match &first_arg(a) {
-        RVal::Numeric(v, _) => Ok(RVal::Numeric(
-            v.iter().filter(|x| x.is_some()).cloned().collect(),
-            Attrs::default(),
-        )),
-        RVal::Integer(v, _) => Ok(RVal::Integer(
-            v.iter().filter(|x| x.is_some()).cloned().collect(),
-            Attrs::default(),
-        )),
-        RVal::Character(v, _) => Ok(RVal::Character(
-            v.iter().filter(|x| x.is_some()).cloned().collect(),
-            Attrs::default(),
-        )),
-        RVal::DataFrame(df) => {
-            let nrow = df.nrow();
-            let keep: Vec<bool> = (0..nrow).map(|r| {
-                df.columns.iter().all(|(_, col)| match col {
-                    RVal::Numeric(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    RVal::Integer(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    RVal::Character(v, _) => v.get(r).map(|x| x.is_some()).unwrap_or(false),
-                    _ => true,
-                })
-            }).collect();
-            let columns: Vec<(Arc<str>, RVal)> = df.columns.iter().map(|(name, col)| {
-                (name.clone(), filter_col_by_mask(col, &keep))
-            }).collect();
-            let removed = keep.iter().filter(|x| !**x).count();
-            if removed > 0 { soutln!("Removed {} rows with NA values", removed); }
-            Ok(RVal::DataFrame(DataFrame { columns, row_names: None }))
+        v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Character(..) | RVal::Logical(..) | RVal::Factor(_)) => Ok(na::omit(v)),
+        v @ RVal::DataFrame(df) => {
+            let keep = na::complete_rows(&[v]).map_err(|msg| R2Err { msg, kind: ErrKind::Runtime })?;
+            let at: Vec<usize> = (0..keep.len()).filter(|&i| keep[i]).collect();
+            let columns: Vec<(Arc<str>, RVal)> = df.columns.iter()
+                .map(|(name, col)| (name.clone(), r2_types::take_classed(col, &at))).collect();
+            // the rows left keep the names they had, silently, as in R
+            let own = |i: usize| df.row_names.as_ref().and_then(|r| r.get(i).cloned()).unwrap_or_else(|| Arc::from((i + 1).to_string()));
+            let row_names = if at.len() == keep.len() { df.row_names.clone() } else { Some(at.iter().map(|&i| own(i)).collect()) };
+            Ok(RVal::DataFrame(DataFrame { columns, row_names }))
         }
         _ => Ok(first_arg(a)),
     }

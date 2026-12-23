@@ -46,7 +46,10 @@ mod recognize;
 mod inline;
 mod rewrite;
 mod lower;
+mod result_type;
 
+pub use result_type::hides_missing;
+pub(crate) use result_type::{has_joint_extreme, may_return_double};
 pub use error::*;
 pub use handle::*;
 pub use compiler::*;

@@ -140,7 +140,7 @@ fn numeric(v: Vec<f64>) -> RVal { RVal::Numeric(r2_types::Reals::from_dense_f64(
 /// integer range makes the whole result double, also as R.
 fn integers(v: Vec<f64>) -> RVal {
     if v.iter().any(|&x| x > i32::MAX as f64) { return numeric(v); }
-    let out: Vec<Integer> = v.iter().map(|&x| if x.is_nan() { None } else { Some(x as i32) }).collect();
+    let out: Vec<Integer> = v.iter().map(|&x| r2_types::na::to_integer(Some(x))).collect();
     RVal::Integer(out.into(), Attrs::default())
 }
 
