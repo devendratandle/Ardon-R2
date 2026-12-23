@@ -20,6 +20,29 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
   | `sum(x, na.rm = TRUE)` | 1.5 | 0.4 | 5.4-5.8 | 0.6-0.7 |
   | `mean(x, na.rm = TRUE)` | 10 | 0.7 | 6.2-6.6 | 0.7-0.9 |
 
+### qgamma() and qchisq() are 6 to 22 times faster — 2026-12-23
+
+- `qgamma` was slower than R on one core. It now needs about two evaluations of
+  the tail, and works out what depends only on the shape once per call, which
+  also speeds up `pgamma` and `pchisq`. Time per value in ns, 200,000 values,
+  AMD 6-core laptop:
+
+  | | R 4.6.2 | R2 before, one core | R2 now, one core | R2 now, all cores |
+  |---|---|---|---|---|
+  | `qgamma(p, 2)` | 1475 | 1790 | 305 | 70 |
+  | `qgamma(p, 0.3)` | 1725 | 2790 | 365 | 90 |
+  | `qgamma(p, 200)` | 2425 | 14,970 | 665 | 140 |
+  | `qchisq(p, 5)` | 1800 | 2505 | 390 | 100 |
+  | `pgamma(x, 2)` | 225 | 140 | 100 | 35 |
+  | `pgamma(x, 0.3)` | 450 | 485 | 220 | 70 |
+  | `pgamma(x, 200)` | 350 | 405 | 285 | 65 |
+  | `pchisq(x, 5)` | 300 | 150 | 95 | 25 |
+
+- `pgamma(1, Inf)` is 0 (it was NaN) and `qgamma(1, 0)` is Inf (it was 0), as
+  in R. The upper tail keeps its digits at very small shapes.
+- `qgamma(1 - 1e-12, 2)` is right to 16 digits by the closed form; R 4.6.2 has
+  10 there.
+
 ### qt() is about 50 times faster — 2026-12-23
 
 - It starts from Hill's approximation, as R does, and corrects it against the

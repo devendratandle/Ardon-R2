@@ -67,3 +67,6 @@ p("exp", pgamma(2, 1, 0.5) - pexp(2, 0.5))
 p("chisq", pgamma(3, 2.5, scale = 2) - pchisq(3, 5))
 p("t", pbeta(9 / (9 + 4 * 2.5^2), 4.5, 0.5) - 2 * pt(-2.5, 9))
 p("na", c(pbeta(NA, 2, 3), pgamma(1, NA)))
+# shape 0 (a point at 0), an infinite shape, and probabilities 0 and 1
+p("gamma.edge", c(qgamma(c(0, .5, 1), 0), qgamma(c(0, 1), 0, lower.tail = FALSE), pgamma(c(-1, 0, 1), 0),
+  pgamma(c(0, 1, Inf), Inf), qgamma(c(0, 1), 2), qgamma(c(-1, 0), 2, log.p = TRUE), qchisq(c(.5, 1), 0), qgamma(.9, 1e-5)))

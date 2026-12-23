@@ -71,6 +71,7 @@ mod probability;
 mod tests_impl;
 pub use probability::*;
 pub use crate::tquantile::qt;
+pub use crate::gammatail::{chi_sq_quantile, pgamma_log_tails};
 pub(crate) use probability::{bd0, ln_dpois_raw, stirlerr};
 pub use tests_impl::*;
 mod wilcox;

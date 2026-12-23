@@ -10,6 +10,7 @@
 //! a separate decision on where the RNG primitive should live.
 
 use r2_kernel::smath;
+use crate::gammatail::GammaTails;
 use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 #[inline]
@@ -364,12 +365,13 @@ pub fn bi_pchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
     no_ncp(a, "pchisq", 2)?;
     let df = chisq_df(a, "pchisq")?;
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
-    map_x_p(a, df, move |x, df| {
-        if x.is_nan() || df.is_nan() || df < 0.0 { return f64::NAN; }
-        let (lp, lq) = if x <= 0.0 { (f64::NEG_INFINITY, 0.0) }
-            else if df == 0.0 { (0.0, f64::NEG_INFINITY) }
-            else { crate::htest::pgamma_log_tails(df / 2.0, x / 2.0) };
-        let l = if lower { lp } else { lq };
+    crate::betagamma::map_recycled_with(a, &[df], |p| GammaTails::of(p[0] / 2.0), move |x, p, tails| {
+        if x.is_nan() || p[0].is_nan() || p[0] < 0.0 { return f64::NAN; }
+        let l = match tails {
+            Some(t) => t.tail(x / 2.0, lower),
+            // all of it at 0
+            None => if lower == (x <= 0.0) { f64::NEG_INFINITY } else { 0.0 },
+        };
         if logp { l } else { smath::exp(l) }
     })
 }
@@ -379,9 +381,9 @@ pub fn bi_qchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
     no_ncp(a, "qchisq", 2)?;
     let df = chisq_df(a, "qchisq")?;
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
-    map_x_p(a, df, move |p, df| {
-        let lp = if logp { p } else if p < 0.0 || p > 1.0 { return f64::NAN } else { smath::ln(p) };
-        crate::htest::chi_sq_quantile(lp, df, lower)
+    crate::betagamma::map_recycled_with(a, &[df], |p| GammaTails::of(p[0] / 2.0), move |pr, p, tails| match tails {
+        Some(t) => 2.0 * t.quantile(pr, lower, logp),
+        None => if p[0] == 0.0 { crate::gammatail::point_quantile(pr, lower, logp) } else { f64::NAN },
     })
 }
 

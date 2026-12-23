@@ -82,7 +82,7 @@ pub fn pbeta_log_tails(x: f64, y: f64, a: f64, b: f64) -> (f64, f64) {
 /// `ln Gamma(b + a) - ln Gamma(b)` for `0 < a <= 1`, without subtracting two
 /// large numbers: `b` is raised past 15 by the recurrence, then the difference
 /// is taken inside Stirling's formula, term by term.
-fn lgamma_diff(b: f64, a: f64) -> f64 {
+pub(crate) fn lgamma_diff(b: f64, a: f64) -> f64 {
     let (mut bb, mut shift) = (b, 0.0);
     // apart, since a / b may be near the largest double
     if bb < 1.0 {

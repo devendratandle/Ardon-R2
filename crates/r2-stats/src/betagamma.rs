@@ -14,7 +14,8 @@ use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal, Real};
 
 use crate::betatail::BetaTails;
 use crate::dist::{first, flag, param_vec};
-use crate::htest::{bd0, chi_sq_quantile, dgamma, ln_gamma, pgamma_log_tails, stirlerr};
+use crate::gammatail::{point_quantile, GammaTails};
+use crate::htest::{bd0, dgamma, ln_gamma, stirlerr};
 
 pub(crate) const LN_2PI: f64 = 1.837_877_066_409_345_483_56;
 const LN_SQRT_2PI: f64 = 0.918_938_533_204_672_741_78;
@@ -240,13 +241,14 @@ pub fn bi_dgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_pgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gamma_params(a, "pgamma")?;
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
-    map_recycled(a, &params, move |q, p| {
+    map_recycled_with(a, &params, |p| GammaTails::of(p[0]), move |q, p, tails| {
         let (shape, scale) = (p[0], p[1]);
         if q.is_nan() || shape.is_nan() || scale.is_nan() || shape < 0.0 || scale <= 0.0 { return f64::NAN; }
-        let (lp, lq) = if q <= 0.0 { (f64::NEG_INFINITY, 0.0) }
-            else if shape == 0.0 { (0.0, f64::NEG_INFINITY) }
-            else { pgamma_log_tails(shape, q / scale) };
-        let l = if lower { lp } else { lq };
+        let l = match tails {
+            Some(t) => t.tail(q / scale, lower),
+            // all of it at 0
+            None => if lower == (q <= 0.0) { f64::NEG_INFINITY } else { 0.0 },
+        };
         if logp { l } else { smath::exp(l) }
     })
 }
@@ -255,14 +257,13 @@ pub fn bi_pgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_qgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let params = gamma_params(a, "qgamma")?;
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
-    map_recycled(a, &params, move |pr, p| {
+    map_recycled_with(a, &params, |p| GammaTails::of(p[0]), move |pr, p, tails| {
         let (shape, scale) = (p[0], p[1]);
-        if pr.is_nan() || shape.is_nan() || scale.is_nan() || shape < 0.0 || scale <= 0.0 { return f64::NAN; }
-        let lp = if logp { pr } else if !(0.0..=1.0).contains(&pr) { return f64::NAN } else { smath::ln(pr) };
-        if lp > 0.0 { return f64::NAN; }
-        if shape == 0.0 { return 0.0; }
-        // Gamma(shape, scale) is chi-squared(2 shape) * scale / 2
-        chi_sq_quantile(lp, 2.0 * shape, lower) * (scale / 2.0)
+        if shape.is_nan() || scale.is_nan() || shape < 0.0 || scale <= 0.0 { return f64::NAN; }
+        match tails {
+            Some(t) => t.quantile(pr, lower, logp) * scale,
+            None => point_quantile(pr, lower, logp),
+        }
     })
 }
 
