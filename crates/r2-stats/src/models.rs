@@ -128,9 +128,41 @@ fn complete_cases(y: &[Option<f64>], cols: &[Vec<f64>]) -> Result<(Vec<f64>, Vec
     let keep: Vec<usize> = (0..n)
         .filter(|&i| y[i].is_some_and(|v| !v.is_nan()) && cols.iter().all(|c| !c[i].is_nan()))
         .collect();
+    if keep.is_empty() { return Err(R2Err { msg: "0 (non-NA) cases".into(), kind: ErrKind::Runtime }); }
     let yk = keep.iter().map(|&i| y[i].unwrap()).collect();
     let ck = cols.iter().map(|c| keep.iter().map(|&i| c[i]).collect()).collect();
     Ok((yk, ck))
+}
+
+/// Arguments of R's fitting functions that would change the answer and are
+/// not computed here: an error, never a fit that leaves them out.
+fn refuse_unused(a: &[EvalArg], who: &str) -> Result<(), R2Err> {
+    let given = a.iter().find(|x| matches!(x.name.as_deref(), Some("weights" | "offset" | "subset")) && !matches!(x.value, RVal::Null));
+    match given.and_then(|x| x.name.as_deref()) {
+        Some(name) => Err(R2Err { msg: format!("{who}(): '{name}' is not supported yet"), kind: ErrKind::Runtime }),
+        None => Ok(()),
+    }
+}
+
+/// What `predict(newdata)` needs of the formula: the expression, and the
+/// levels of each factor or text variable (R's `xlevels`). The dot keeps
+/// both out of `names(fit)`.
+fn keep_formula(fields: &mut HashMap<Arc<str>, RVal>, formula: &RVal) {
+    fn levels(name: &str, v: &RVal, out: &mut Vec<(Option<Arc<str>>, RVal)>) {
+        match v {
+            RVal::List(items, _) => for (n, v) in items { levels(n.as_deref().unwrap_or(""), v, out); },
+            RVal::Factor(_) | RVal::Character(..) if !name.starts_with('~') => if let Some(f) = Factor::from_values(v) {
+                out.push((Some(Arc::from(name)), RVal::Character(f.levels.iter().cloned().map(Some).collect(), Attrs::default())));
+            },
+            _ => {}
+        }
+    }
+    let RVal::List(items, _) = formula else { return };
+    let get = |k: &str| items.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| v);
+    if let Some(e) = get("~expr") { fields.insert(Arc::from(".formula"), e.clone()); }
+    let mut found = Vec::new();
+    if let Some(rhs) = get("~rhs") { levels("", rhs, &mut found); }
+    fields.insert(Arc::from(".xlevels"), RVal::list(found));
 }
 
 fn is_formula(v: &RVal) -> bool {
@@ -150,6 +182,7 @@ fn is_formula(v: &RVal) -> bool {
 
 pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let a = &r2_types::na::omit_incomplete(a)[..];
+    refuse_unused(a, "lm")?;
     let first = gv(a, 0);
     // Which term each column of the design comes from (0 is the intercept),
     // the terms' labels, and the response's name: what anova() needs.
@@ -266,6 +299,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from(".assign"), RVal::Integer(assign.iter().map(|&k| Some(k)).collect(), Attrs::default()));
     fields.insert(Arc::from(".terms"), RVal::Character(terms.iter().map(|t| Some(Arc::from(t.as_str()))).collect(), Attrs::default()));
     fields.insert(Arc::from(".response"), RVal::Character(vec![Some(Arc::from(response.as_str()))].into(), Attrs::default()));
+    keep_formula(&mut fields, &first);
     fields.insert(Arc::from("coefficients"), coef_val);
     fields.insert(Arc::from("residuals"), rnums(&residuals));
     fields.insert(Arc::from("deviance"), rnum(ss_res)); // deviance.lm = RSS
@@ -296,6 +330,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let a = &r2_types::na::omit_incomplete(a)[..];
+    refuse_unused(a, "glm")?;
     let first = gv(a, 0);
     let family = gn(a, "family")
         .map(|v| match &v {
@@ -436,6 +471,7 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         coeffs.iter().zip(&aliased).map(|(c, &a)| if a { None } else { Some(*c) }).collect::<Vec<_>>().into(), coef_attrs);
 
     let mut fields = HashMap::new();
+    keep_formula(&mut fields, &first);
     fields.insert(Arc::from("coefficients"), coef_val);
     fields.insert(Arc::from("residuals"), rnums(&residuals));
     fields.insert(Arc::from("fitted.values"), rnums(&fitted));
@@ -529,7 +565,7 @@ fn logit_mu_eta(eta: f64) -> f64 {
 }
 
 /// The inverse link: logit for binomial, log for poisson (pmax(exp, eps)).
-fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
+pub fn glm_linkinv(binomial: bool, eta: f64) -> f64 {
     if binomial { logit_linkinv(eta) } else { smath::exp(eta).max(f64::EPSILON) }
 }
 
@@ -621,6 +657,7 @@ fn extract_labels(v: &RVal) -> Result<Vec<String>, R2Err> {
 
 pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let a = &r2_types::na::omit_incomplete(a)[..];
+    refuse_unused(a, "aov")?;
     let first = gv(a, 0);
     let data = gn(a, "data");
 

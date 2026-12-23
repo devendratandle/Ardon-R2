@@ -89,6 +89,7 @@ pub fn incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
 /// within-residual gives p = 0, not the spurious p = 1 the approximation
 /// produced).
 pub fn f_sf(f: f64, df1: f64, df2: f64) -> f64 {
+    if f.is_nan() || df1.is_nan() || df2.is_nan() { return f64::NAN; }
     if df1 <= 0.0 || df2 <= 0.0 { return f64::NAN; }
     if f <= 0.0 { return 1.0; }
     if !f.is_finite() { return 0.0; }
@@ -107,6 +108,7 @@ pub fn f_sf(f: f64, df1: f64, df2: f64) -> f64 {
 /// continued fraction converges to 1e-15 (`betacf`). (A normal shortcut
 /// for df > 30 was once used here and cost ~1e-3.)
 pub fn t_cdf(t: f64, df: f64) -> f64 {
+    if t.is_nan() || df.is_nan() { return f64::NAN; }   // else a missing statistic gets p = 0
     if df <= 0.0 { return f64::NAN; }
     let t2 = t * t;
     if t2 < 1.0 {

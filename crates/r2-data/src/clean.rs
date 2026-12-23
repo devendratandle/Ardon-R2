@@ -44,6 +44,11 @@ pub fn bi_na_omit(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let row_names = if at.len() == keep.len() { df.row_names.clone() } else { Some(at.iter().map(|&i| own(i)).collect()) };
             Ok(RVal::DataFrame(DataFrame { columns, row_names }))
         }
+        v @ RVal::Matrix(m) => {
+            let keep = na::complete_rows(&[v]).map_err(|msg| R2Err { msg, kind: ErrKind::Runtime })?;
+            let at: Vec<usize> = (0..keep.len()).filter(|&i| keep[i]).collect();
+            Ok(RVal::Matrix(na::matrix_rows(m, &at)))
+        }
         _ => Ok(first_arg(a)),
     }
 }

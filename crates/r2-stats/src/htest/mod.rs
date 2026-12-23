@@ -49,7 +49,7 @@ fn rnum(n: f64) -> RVal { RVal::Numeric(vec![Some(n)].into(), Attrs::default()) 
 fn rnums(v: &[f64]) -> RVal { RVal::Numeric(v.iter().map(|x| Some(*x)).collect(), Attrs::default()) }
 /// Numbers with names, as R labels an htest `estimate` ("mean of x").
 fn named(v: &[f64], names: &[&str]) -> RVal {
-    RVal::Numeric(v.iter().map(|x| Some(*x)).collect(),
+    RVal::Numeric(v.iter().map(|x| r2_types::na::from_cell(*x)).collect(),
         Attrs { names: Some(names.iter().map(|n| std::sync::Arc::from(*n)).collect()), ..Default::default() })
 }
 
@@ -74,6 +74,10 @@ pub use crate::tquantile::qt;
 pub use crate::gammatail::{chi_sq_quantile, pgamma_log_tails};
 pub(crate) use probability::{bd0, ln_dpois_raw, stirlerr};
 pub use tests_impl::*;
+mod fisher;
+pub use fisher::*;
+mod options;
+mod rank_cor;
 mod wilcox;
 pub use wilcox::*;
 

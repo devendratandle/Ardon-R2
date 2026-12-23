@@ -385,6 +385,14 @@ pub fn bi_hotelling_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     let two_sample = a.len() >= 2 && a[1].name.is_none();
 
+    // a row with a missing value is no observation; paired, its pair goes too
+    let mut complete = a.to_vec();
+    let samples = if two_sample { 2 } else { 1 }.min(a.len());
+    let data: Vec<&RVal> = a[..samples].iter().map(|x| &x.value).collect();
+    let kept = r2_types::na::complete_matrices(&data, paired && two_sample).map_err(|m| R2Err { msg: format!("hotelling.test: {m}"), kind: ErrKind::Runtime })?;
+    for (arg, v) in complete.iter_mut().zip(kept) { arg.value = v; }
+    let a = &complete[..];
+
     if two_sample {
         if paired {
             bi_hotelling_paired(a)

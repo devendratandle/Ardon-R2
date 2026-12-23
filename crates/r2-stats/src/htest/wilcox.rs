@@ -9,13 +9,10 @@ use r2_types::{EvalArg, R2Err, RVal, TypeInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
 use crate::dist::phi_upper;
+use super::options::Tail;
+use super::tests_impl::{extract_formula, split_by_group, unwrap_stratum_column};
+use r2_types::na;
 
-fn text(a: &[EvalArg], name: &str, default: &str) -> String {
-    match arg_named(a, name) {
-        Some(RVal::Character(s, _)) => s.first().cloned().flatten().map(|x| x.to_string()).unwrap_or_else(|| default.into()),
-        _ => default.into(),
-    }
-}
 
 fn flag(a: &[EvalArg], name: &str) -> Option<bool> {
     match arg_named(a, name) {
@@ -25,7 +22,7 @@ fn flag(a: &[EvalArg], name: &str) -> Option<bool> {
 }
 
 /// Ranks with ties given their mean rank, and the sizes of the tied groups.
-fn midranks(v: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub(super) fn midranks(v: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut idx: Vec<usize> = (0..v.len()).collect();
     idx.sort_by(|&i, &j| v[i].partial_cmp(&v[j]).unwrap());
     let mut ranks = vec![0.0; v.len()];
@@ -121,14 +118,20 @@ fn result(stat_name: &str, stat: f64, p: f64, null_name: &str, mu: f64, alternat
 }
 
 pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let present = |v: &[r2_types::Real]| -> Vec<f64> { v.iter().filter_map(|x| x.filter(|x| !x.is_nan())).collect() };
+    if let Some((lhs, rhs)) = extract_formula(&first(a)) {
+        // `y ~ g` read from the scope: the two groups become x and y
+        let values: Vec<f64> = unwrap_stratum_column(&lhs).as_reals()?.into_iter().map(na::to_cell).collect();
+        let (_, g1, _, g2) = split_by_group(&values, &unwrap_stratum_column(&rhs))?;
+        let mut split = vec![EvalArg { name: None, value: rnums(&g1) }, EvalArg { name: Some(Arc::from("y")), value: rnums(&g2) }];
+        split.extend(a.iter().skip(1).filter(|e| e.name.as_deref().is_some_and(|n| n != "data")).cloned());
+        return bi_wilcox_test(&split);
+    }
     let x = first(a).as_reals()?;
     let y = match arg_named(a, "y").or_else(|| a.iter().filter(|e| e.name.is_none()).nth(1).map(|e| e.value.clone())) {
         Some(v) if !matches!(v, RVal::Null) => Some(v.as_reals()?),
         _ => None,
     };
-    let alternative = text(a, "alternative", "two.sided");
-    let alternative = ["two.sided", "less", "greater"].into_iter().find(|s| s.starts_with(alternative.as_str())).unwrap_or("two.sided");
+    let alternative = Tail::of(a)?.name();
     let mu = arg_named(a, "mu").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(0.0);
     let paired = flag(a, "paired").unwrap_or(false);
     let correct = flag(a, "correct").unwrap_or(true);
@@ -137,7 +140,7 @@ pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
     match (y, paired) {
         (Some(y), false) => {
-            let (x, y) = (present(&x), present(&y));
+            let (x, y) = (na::present(&x), na::present(&y));
             let (n, m) = (x.len(), y.len());
             if n == 0 { return Err(runtime_err("not enough (non-missing) 'x' observations".into())); }
             if m == 0 { return Err(runtime_err("not enough 'y' observations".into())); }
@@ -164,7 +167,7 @@ pub fn bi_wilcox_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
                     // a pair with either value missing leaves together
                     x.iter().zip(&y).filter_map(|(a, b)| Some((*a)? - (*b)? - mu)).filter(|d| !d.is_nan()).collect()
                 }
-                None => present(&x).iter().map(|v| v - mu).collect(),
+                None => na::present(&x).iter().map(|v| v - mu).collect(),
             };
             let zeroes = d.iter().any(|v| *v == 0.0);
             let d: Vec<f64> = d.into_iter().filter(|v| *v != 0.0).collect();

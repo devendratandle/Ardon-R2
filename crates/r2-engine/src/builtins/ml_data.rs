@@ -50,7 +50,7 @@ pub(crate) fn bi_det(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     if m.nrow != m.ncol { return err!(Runtime, "det: 'a' must be a square matrix"); }
     let d = r2_linalg::ddet(m.nrow, &m.data)
         .map_err(|e| R2Err { msg: format!("det: {}", e), kind: ErrKind::Runtime })?;
-    Ok(RVal::Numeric(vec![Some(d)].into(), Attrs::default()))
+    Ok(RVal::Numeric(vec![r2_types::na::from_cell(d)].into(), Attrs::default()))
 }
 
 // ── solve() — matrix inverse, or solve a·x = b ───────────────────────
@@ -84,7 +84,7 @@ pub(crate) fn bi_solve(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
             let bvec: Vec<f64> = e.as_reals(other)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
             if bvec.len() != m.nrow { return err!(Runtime, "solve: length of 'b' must match the matrix dimension"); }
             let x = lu_solve(&m, &bvec, 1)?;
-            Ok(RVal::Numeric(x.iter().map(|v| Some(*v)).collect::<Vec<_>>().into(), Attrs::default()))
+            Ok(RVal::Numeric(r2_types::na::from_cells(&x).into(), Attrs::default()))
         }
     }
 }

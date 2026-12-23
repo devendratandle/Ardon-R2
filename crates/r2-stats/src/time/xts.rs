@@ -276,8 +276,8 @@ pub fn bi_na_locf(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 for r in 0..nrow {
                     let pos = c * nrow + r;
                     match out[pos] {
-                        Some(v) => last = Some(v),
-                        None => if let Some(lv) = last { out[pos] = Some(lv); },
+                        Some(v) if !v.is_nan() => last = Some(v),
+                        _ => if let Some(lv) = last { out[pos] = Some(lv); },
                     }
                 }
             }
@@ -290,7 +290,7 @@ pub fn bi_na_locf(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let mut out: Vec<Option<f64>> = xs.iter().copied().collect();
             let mut last: Option<f64> = None;
             for x in out.iter_mut() {
-                match *x { Some(v) => last = Some(v), None => if let Some(lv) = last { *x = Some(lv); } }
+                match *x { Some(v) if !v.is_nan() => last = Some(v), _ => if let Some(lv) = last { *x = Some(lv); } }
             }
             Ok(RVal::Numeric(out.into(), attrs.clone()))
         }

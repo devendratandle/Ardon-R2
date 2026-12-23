@@ -3,6 +3,7 @@
 //! Counts occurrences of each level of `as.factor(x)`, as a named
 //! `Integer` vector of class "table" (printed with its header line).
 
+use r2_types::na::{self, CountNa};
 use r2_types::{Attrs, ErrKind, EvalArg, Factor, Integer, R2Err, RVal};
 use std::sync::Arc;
 
@@ -14,9 +15,9 @@ fn first_arg(a: &[EvalArg]) -> RVal {
 /// Arguments that are options, not variables to count.
 const OPTIONS: [&str; 4] = ["dnn", "useNA", "exclude", "deparse.level"];
 
-fn levels_of(x: &RVal) -> Result<Factor, R2Err> {
-    // neither NA nor NaN is counted
-    Factor::from_values(&r2_types::na::nan_as_na(x)).ok_or_else(|| R2Err {
+fn levels_of(x: &RVal, count: CountNa) -> Result<Factor, R2Err> {
+    // neither NA nor NaN is counted, unless asked for
+    Factor::from_values(&na::nan_as_na(x)).map(|f| na::level_for_na(f, count)).ok_or_else(|| R2Err {
         msg: "table() works with character, numeric, logical, or factor vectors. Try as.factor() first".into(),
         kind: ErrKind::Runtime,
     })
@@ -25,8 +26,8 @@ fn levels_of(x: &RVal) -> Result<Factor, R2Err> {
 /// A two-way table: counts with the first variable down the rows, as an
 /// integer matrix of class "table" whose dimnames carry the levels and are
 /// named after the variables (`table(cyl = ..., gear = ...)`).
-fn two_way(a: &EvalArg, b: &EvalArg, dnn: Option<&RVal>) -> Result<RVal, R2Err> {
-    let (fa, fb) = (levels_of(&a.value)?, levels_of(&b.value)?);
+fn two_way(a: &EvalArg, b: &EvalArg, dnn: Option<&RVal>, count: CountNa) -> Result<RVal, R2Err> {
+    let (fa, fb) = (levels_of(&a.value, count)?, levels_of(&b.value, count)?);
     if fa.codes.len() != fb.codes.len() {
         return Err(R2Err { msg: "all arguments must have the same length".into(), kind: ErrKind::Runtime });
     }
@@ -49,16 +50,17 @@ fn two_way(a: &EvalArg, b: &EvalArg, dnn: Option<&RVal>) -> Result<RVal, R2Err> 
 
 pub fn bi_table(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let vars: Vec<&EvalArg> = a.iter().filter(|x| !x.name.as_deref().is_some_and(|n| OPTIONS.contains(&n))).collect();
+    let count = na::count_na(a)?;
     let dnn_arg = a.iter().find(|x| x.name.as_deref() == Some("dnn")).map(|x| &x.value);
     match vars.as_slice() {
-        [x, y] => return two_way(x, y, dnn_arg),
+        [x, y] => return two_way(x, y, dnn_arg, count),
         [_, _, _, ..] => return Err(R2Err { msg: "table() counts one or two variables here".into(), kind: ErrKind::Runtime }),
         _ => {}
     }
     let x = vars.first().map(|v| v.value.clone()).unwrap_or_else(|| first_arg(a));
     // One count per level of as.factor(x): sorted like R (numbers
-    // numerically), NA not counted, a factor's unused levels counted as 0.
-    let f = levels_of(&x)?;
+    // numerically), NA counted only when asked for, a factor's unused levels counted as 0.
+    let f = levels_of(&x, count)?;
     let mut counts = vec![0usize; f.levels.len()];
     for c in f.codes.iter().flatten() { counts[*c as usize] += 1; }
     let vals: Vec<Integer> = counts.iter().map(|v| Some(*v as i32)).collect();

@@ -412,7 +412,11 @@ pub(crate) fn bi_anova(_e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Result<
 
 // ── cor.test() — test if correlation is significant ──────────────────
 
-pub(crate) fn bi_cor_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::bi_cor_test(a) }
+pub(crate) fn bi_cor_test(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let out = r2_stats::htest::bi_cor_test(a);
+    flush_na_warnings(e);
+    out
+}
 
 // ── shapiro.test() — test for normality ──────────────────────────────
 

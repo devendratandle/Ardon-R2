@@ -231,7 +231,9 @@ pub fn bi_chol(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => return Err(R2Err { msg: "chol: 'x' must be a numeric matrix".into(), kind: ErrKind::Runtime }),
     };
     let n = mat.nrow;
-    let mut l = mat.data;
+    // R reads the upper triangle alone; dpotrf the lower, so transpose
+    let mut l = vec![0.0; n * n];
+    for j in 0..n { for i in 0..n { l[j * n + i] = mat.data[i * n + j]; } }
     dpotrf(n, &mut l).map_err(|e| R2Err { msg: format!("chol: {} (the matrix is not positive definite)", e), kind: ErrKind::Runtime })?;
     let mut r = vec![0.0; n * n];
     for j in 0..n { for i in 0..=j { r[j * n + i] = l[i * n + j]; } }

@@ -126,7 +126,8 @@ fn lu_rec(n: usize, a: &mut [f64], ipiv: &mut [usize], c: usize, w: usize) -> Re
             let mut max_row = kk;
             for i in kk..n {
                 let v = a[kk * n + i].abs();
-                if v > max_val { max_val = v; max_row = i; }
+                // a NaN is taken as the pivot, so it reaches the answer
+                if v > max_val || v.is_nan() { max_val = v; max_row = i; }
             }
             if max_val < 1e-15 { return Err(LinalgError::Singular); }
             if max_row != kk {
@@ -202,7 +203,7 @@ pub fn dpotrf(n: usize, a: &mut [f64]) -> Result<(), LinalgError> {
                 }
             }
             let diag = col[c];
-            if diag <= 1e-15 { return Err(LinalgError::NotPositiveDefinite); }
+            if diag.is_nan() || diag <= 1e-15 { return Err(LinalgError::NotPositiveDefinite); }
             let ljj = diag.sqrt();
             col[c] = ljj;
             for d in col[c + 1..].iter_mut() { *d /= ljj; }
@@ -312,7 +313,7 @@ fn dpotrf_unblocked(n: usize, a: &mut [f64]) -> Result<(), LinalgError> {
     for j in 0..n {
         let mut diag = a[j * n + j];
         for k in 0..j { diag -= a[k * n + j] * a[k * n + j]; }
-        if diag <= 1e-15 { return Err(LinalgError::NotPositiveDefinite); }
+        if diag.is_nan() || diag <= 1e-15 { return Err(LinalgError::NotPositiveDefinite); }
         let ljj = diag.sqrt();
         a[j * n + j] = ljj;
         for i in (j + 1)..n {

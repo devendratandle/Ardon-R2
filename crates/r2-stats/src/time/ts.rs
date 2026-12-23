@@ -174,11 +174,12 @@ pub fn bi_window(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (ts_start, ts_end, freq) = get_tsp(v)?;
     let n = match v { RVal::Numeric(xs, _) => xs.len(), _ => return Err(R2Err { msg: "window(): need ts object".into(), kind: ErrKind::Type }) };
 
-    let new_start = match named(a, "start") {
+    let place = |k: usize| a.iter().skip(1).filter(|x| x.name.is_none()).nth(k).map(|x| &x.value).filter(|v| !matches!(v, RVal::Null));
+    let new_start = match named(a, "start").or_else(|| place(0)) {
         Some(s) => spec_to_time(s, freq)?,
         None => ts_start,
     };
-    let new_end = match named(a, "end") {
+    let new_end = match named(a, "end").or_else(|| place(named(a, "start").is_none() as usize)) {
         Some(e) => spec_to_time(e, freq)?,
         None => ts_end,
     };

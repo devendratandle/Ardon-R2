@@ -151,12 +151,19 @@ pub fn bi_cov(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 pub fn bi_diff(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let v = first(a).as_reals()?;
-    if v.len() < 2 { return Ok(RVal::Numeric(vec![].into(), Attrs::default())); }
-    let result: Vec<Real> = v.windows(2)
-        .map(|w| match (w[0], w[1]) { (Some(a), Some(b)) => Some(b - a), _ => None })
-        .collect();
-    Ok(RVal::Numeric(result.into(), Attrs::default()))
+    let mut v: Vec<Real> = first(a).as_reals()?;
+    // `lag` and `differences`, by name or as the second and third argument
+    let mut by_place = a.iter().skip(1).filter(|x| x.name.is_none()).map(|x| x.value.clone());
+    let mut count = |name: &str| -> Result<usize, R2Err> {
+        let Some(given) = named(a, name).or_else(|| by_place.next()) else { return Ok(1) };
+        given.scalar_f64()?.filter(|k| *k >= 1.0).map(|k| k as usize)
+            .ok_or_else(|| R2Err { msg: "'lag' and 'differences' must be integers >= 1".into(), kind: ErrKind::Runtime })
+    };
+    let (lag, differences) = (count("lag")?, count("differences")?);
+    for _ in 0..differences {
+        v = (lag..v.len()).map(|i| Some(v[i]? - v[i - lag]?)).collect();
+    }
+    Ok(RVal::Numeric(v.into(), Attrs::default()))
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -223,34 +230,61 @@ fn arg_window(a: &[EvalArg]) -> Result<usize, R2Err> {
     Ok(n as usize)
 }
 
+/// A reduction over each window of `w` values. The kernel slides its sum, so
+/// a NaN or an infinity would stay in every later window: it is given the
+/// finite values, and the windows that hold another one are reduced here.
+fn rolled(op: r2_kernel::RollingOp, v: &[Real], w: usize) -> RVal {
+    use r2_kernel::RollingOp::{Max, Mean, Min, Sd, Sum};
+    if v.iter().fold(true, |ok, x| ok & x.map_or(true, f64::is_finite)) {
+        return RVal::Numeric(r2_kernel::rolling(op, v, w).into(), Attrs::default());
+    }
+    let finite: Vec<Real> = v.iter().map(|x| x.filter(|x| x.is_finite())).collect();
+    let mut out = r2_kernel::rolling(op, &finite, w);
+    for (i, o) in out.iter_mut().enumerate() {
+        let window = &v[i..i + w];
+        if window.iter().flatten().all(|x| x.is_finite()) { continue; }
+        *o = match r2_types::na::clean_reals(window, r2_types::na::Na::Keep) {
+            r2_types::na::Clean::Missing(m) => m,
+            r2_types::na::Clean::Values(x) => Some(match op {
+                Sum => x.iter().sum(),
+                Mean => x.iter().sum::<f64>() / w as f64,
+                Max => x.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                Min => x.iter().copied().fold(f64::INFINITY, f64::min),
+                Sd => f64::NAN,
+            }),
+        };
+    }
+    RVal::Numeric(out.into(), Attrs::default())
+}
+
 pub fn bi_rollsum(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;
     let w = arg_window(a)?;
-    Ok(RVal::Numeric(r2_kernel::rolling(r2_kernel::RollingOp::Sum, &v, w).into(), Attrs::default()))
+    Ok(rolled(r2_kernel::RollingOp::Sum, &v, w))
 }
 
 pub fn bi_rollmean(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;
     let w = arg_window(a)?;
-    Ok(RVal::Numeric(r2_kernel::rolling(r2_kernel::RollingOp::Mean, &v, w).into(), Attrs::default()))
+    Ok(rolled(r2_kernel::RollingOp::Mean, &v, w))
 }
 
 pub fn bi_rollmax(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;
     let w = arg_window(a)?;
-    Ok(RVal::Numeric(r2_kernel::rolling(r2_kernel::RollingOp::Max, &v, w).into(), Attrs::default()))
+    Ok(rolled(r2_kernel::RollingOp::Max, &v, w))
 }
 
 pub fn bi_rollmin(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;
     let w = arg_window(a)?;
-    Ok(RVal::Numeric(r2_kernel::rolling(r2_kernel::RollingOp::Min, &v, w).into(), Attrs::default()))
+    Ok(rolled(r2_kernel::RollingOp::Min, &v, w))
 }
 
 pub fn bi_rollsd(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let v = first(a).as_reals()?;
     let w = arg_window(a)?;
-    Ok(RVal::Numeric(r2_kernel::rolling(r2_kernel::RollingOp::Sd, &v, w).into(), Attrs::default()))
+    Ok(rolled(r2_kernel::RollingOp::Sd, &v, w))
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -279,14 +313,14 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
     v.sort_by(f64::total_cmp);
     // probs: by name, else the second unnamed argument.
     let probs_arg = named(a, "probs").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone()));
-    let probs: Vec<f64> = if let Some(p) = probs_arg {
-        p.as_reals()?.into_iter().filter_map(|x| x).collect()
+    let probs: Vec<Real> = if let Some(p) = probs_arg {
+        p.as_reals()?.into_iter().map(|x| x.filter(|p| !p.is_nan())).collect()
     } else {
-        vec![0.0, 0.25, 0.5, 0.75, 1.0]
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(Some).to_vec()
     };
     let mut attrs = Attrs::default();
     if named(a, "names").and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()) != Some(false) {
-        attrs.names = Some(probs.iter().map(|p| std::sync::Arc::from(format!("{}%", r2_types::format_reals(&[Some(100.0 * p)], 7, 0)[0].trim_start()))).collect());
+        attrs.names = Some(probs.iter().map(|p| std::sync::Arc::from(p.map_or(String::new(), |p| format!("{}%", r2_types::format_reals(&[Some(100.0 * p)], 7, 0)[0].trim_start())))).collect());
     }
     if v.is_empty() {
         r2_memory::scratch_release(v);
@@ -303,6 +337,7 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
     }
     let fuzz = 4.0 * f64::EPSILON;
     let result: Vec<Real> = probs.iter().map(|&p| {
+        let p = p?;
         if qtype == 7 {
             // R's own type-7 branch: x[lo], moved toward x[hi] only when
             // they differ (so a tie returns the value exactly).
@@ -349,6 +384,15 @@ pub fn bi_quantile(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 pub fn bi_range(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // R's range: c(min, max) under the shared NA rules (r2_types::na).
+    // `finite = TRUE` leaves out infinities as well as missing values.
+    let finite_only: Vec<EvalArg>;
+    let a = if named(a, "finite").and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten()) == Some(true) {
+        finite_only = r2_types::na::data_args(a).into_iter().filter(|x| x.name.as_deref() != Some("finite")).map(|x| {
+            let kept: Vec<Real> = x.value.as_reals()?.into_iter().filter(|v| v.is_some_and(f64::is_finite)).collect();
+            Ok(EvalArg { name: x.name.clone(), value: RVal::Numeric(kept.into(), Attrs::default()) })
+        }).collect::<Result<_, R2Err>>()?;
+        &finite_only[..]
+    } else { a };
     let r = crate::on_clean(a, true, |x| (crate::extreme(x, false), crate::extreme(x, true)), |t| t.0.is_nan())?;
     let (lo, hi) = match r { Ok((lo, hi)) => (Some(lo), Some(hi)), Err(m) => (m, m) };
     Ok(RVal::Numeric(vec![lo, hi].into(), Attrs::default()))

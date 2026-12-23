@@ -439,41 +439,15 @@ fn find_pkg_root(start: &std::path::Path) -> Option<std::path::PathBuf> {
 // predict() and residuals() for lm objects
 // ═══════════════════════════════════════════════════════════════════════
 
-pub(crate) fn bi_predict(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+pub(crate) fn bi_predict(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let model = gv(a, 0);
-    let newdata = gn(a, "newdata").or(Some(gv(a, 1)));
+    let newdata = gn(a, "newdata").or_else(|| a.iter().skip(1).find(|x| x.name.is_none()).map(|x| x.value.clone()));
 
     match &model {
         RVal::TypeInstance(inst) => {
             match inst.type_name.as_ref() {
                 "lm" | "glm" => {
-                    // If newdata provided, compute X*beta; else return fitted
-                    if let Some(RVal::Matrix(xnew)) = &newdata {
-                        let coeffs: Vec<f64> = e.as_reals(inst.fields.get("coefficients").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let p = coeffs.len();
-                        let n = xnew.nrow;
-                        let mut preds = vec![0.0; n];
-                        for i in 0..n {
-                            preds[i] = coeffs[0]; // intercept
-                            for j in 1..p.min(xnew.ncol + 1) {
-                                preds[i] += coeffs[j] * xnew.get(i, j - 1);
-                            }
-                        }
-                        // Apply link function for glm
-                        if inst.type_name.as_ref() == "glm" {
-                            let family = inst.fields.get("family").map(|v| val_to_str(v)).unwrap_or("gaussian".into());
-                            for p in preds.iter_mut() {
-                                *p = match family.as_str() {
-                                    "binomial" => 1.0 / (1.0 + smath::exp(-*p)),
-                                    "poisson" => smath::exp(*p),
-                                    _ => *p,
-                                };
-                            }
-                        }
-                        Ok(rnums(&preds))
-                    } else {
-                        inst.fields.get("fitted.values").cloned().ok_or(R2Err{msg:"no fitted values".into(),kind:ErrKind::Runtime})
-                    }
+                    super::predict::predict_linear(e, a, inst, newdata.as_ref(), env)
                 }
                 "rpart" => {
                     // Predict using serialized tree
@@ -499,10 +473,12 @@ pub(crate) fn bi_predict(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
                         }
                         Ok(rnums(&preds))
                     } else {
+                        if newdata.as_ref().is_some_and(|v| !matches!(v, RVal::Null)) { return err!(Type, "predict(rpart): 'newdata' must be a matrix of the predictors"); }
                         inst.fields.get("predictions").cloned().ok_or(R2Err{msg:"no predictions".into(),kind:ErrKind::Runtime})
                     }
                 }
                 "rf" | "kmeans" | "naive.bayes" | "gbm" => {
+                    if newdata.as_ref().is_some_and(|v| !matches!(v, RVal::Null)) { return err!(Runtime, "predict(): 'newdata' is not supported yet for {}", inst.type_name); }
                     inst.fields.get("predictions").or(inst.fields.get("cluster")).cloned()
                         .ok_or(R2Err{msg:"no predictions".into(),kind:ErrKind::Runtime})
                 }

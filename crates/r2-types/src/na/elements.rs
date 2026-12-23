@@ -128,6 +128,15 @@ pub fn same(a: Real, b: Real) -> bool {
     }
 }
 
+/// The values that are neither NA nor NaN: R's `x[!is.na(x)]`.
+pub fn present(x: &[Real]) -> Vec<f64> {
+    // one pass without a branch; a second only when something is missing
+    let mut missing = false;
+    let mut out: Vec<f64> = x.iter().map(|v| { let v = v.unwrap_or(f64::NAN); missing |= v.is_nan(); v }).collect();
+    if missing { out.retain(|v| !v.is_nan()); }
+    out
+}
+
 /// The pairs with both sides present: R's complete observations.
 pub fn complete_pairs(x: &[Real], y: &[Real]) -> (Vec<f64>, Vec<f64>) {
     x.iter().zip(y).filter_map(|(a, b)| Some(((*a)?, (*b)?))).filter(|(a, b)| !a.is_nan() && !b.is_nan()).unzip()
@@ -140,6 +149,34 @@ pub fn nan_as_na(v: &RVal) -> Cow<'_, RVal> {
             Cow::Owned(RVal::Numeric(x.iter().map(|e| e.filter(|n| !n.is_nan())).collect(), at.clone())),
         v => Cow::Borrowed(v),
     }
+}
+
+/// Whether a table counts the missing values: R's `useNA =`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum CountNa { No, IfAny, Always }
+
+/// Read `useNA =`; `exclude = NULL` asks for the same as `"ifany"`.
+pub fn count_na(args: &[EvalArg]) -> Result<CountNa, R2Err> {
+    let get = |name: &str| args.iter().find(|a| a.name.as_deref() == Some(name)).map(|a| &a.value);
+    match (get("useNA"), get("exclude")) {
+        (Some(RVal::Character(v, _)), _) => match v.first().and_then(|s| s.as_deref()) {
+            Some("no") => Ok(CountNa::No),
+            Some("ifany") => Ok(CountNa::IfAny),
+            Some("always") => Ok(CountNa::Always),
+            _ => Err(R2Err { msg: "'arg' should be one of ‘no’, ‘ifany’, ‘always’".into(), kind: crate::ErrKind::Runtime }),
+        },
+        (None, Some(RVal::Null)) => Ok(CountNa::IfAny),
+        _ => Ok(CountNa::No),
+    }
+}
+
+/// A factor with its missing values made a last level, `<NA>`.
+pub fn level_for_na(mut f: crate::Factor, count: CountNa) -> crate::Factor {
+    if count == CountNa::No || (count == CountNa::IfAny && f.codes.iter().all(|c| c.is_some())) { return f; }
+    let own = f.levels.len() as u32;
+    f.codes = f.codes.iter().map(|c| Some(c.unwrap_or(own))).collect();
+    f.levels = f.levels.iter().cloned().chain([std::sync::Arc::from("<NA>")]).collect();
+    f
 }
 
 /// `na.omit` of a vector or factor: the elements that are neither NA nor NaN.

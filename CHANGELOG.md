@@ -33,6 +33,22 @@ about 70 of them are checked against R on NA, NaN, empty and mixed data.
 - `split` keeps the type, names and class of its data.
 - `weighted.mean` and `summary` of nothing give a mean of NaN. `pmin` and `pmax`
   prefer NA to NaN. `signif(x)` uses 6 digits; it was an error.
+- `predict` on new data evaluates the model's own formula on it, factors
+  included, and gives NA for a row with a missing value. It no longer returns
+  the fitted values when it cannot use `newdata`. For `glm` it gives the linear
+  predictor, as R does; ask for `type = "response"` to get means.
+- `lm`, `glm` and the other formula functions use `subset =`; it was ignored.
+  `weights =` and `offset =` are now an error, as they were ignored too.
+- `cor.test(method = "spearman")` and `"kendall"` run those tests; both gave
+  Pearson's. `t.test` and `cor.test` use `alternative =`, for the interval too.
+- `diff` uses `lag =` and `differences =`, `window` its start and end by place,
+  `rank` its `na.last =`, `table` its `useNA =` and `exclude = NULL`, and
+  `range` its `finite =`.
+- `det` and `solve` of a matrix holding NA give NA, not 0 or "singular".
+  `chol` reads the upper triangle, as R does.
+- `rollmean` and `rollsum` recover after a NaN or an infinity leaves the window.
+- `hotelling.test` and `manova` leave out incomplete rows. `na.locf` fills NaN.
+  `na.omit` works on a matrix, and `fisher.test` on two vectors.
 
 ### Faster comparisons, and logical masks as in R — 2026-12-24
 

@@ -98,16 +98,23 @@ pub fn clean_columnar<'a>(values: &'a [f64], bits: Option<&[u8]>, nulls: usize, 
         Na::Remove => {
             let bits = bits.filter(|_| nulls > 0);
             if bits.is_none() && !values.iter().any(|x| x.is_nan()) { return Clean::Values(Cow::Borrowed(values)); }
-            Clean::Values(Cow::Owned(present(values, bits)))
+            Clean::Values(Cow::Owned(present_columnar(values, bits)))
         }
     }
 }
 
 /// The values that are neither NA nor NaN, in order.
-fn present(values: &[f64], bits: Option<&[u8]>) -> Vec<f64> {
+fn present_columnar(values: &[f64], bits: Option<&[u8]>) -> Vec<f64> {
     let mut out = match bits { Some(b) => valid(values, b), None => values.to_vec() };
     if out.iter().fold(false, |n, x| n | x.is_nan()) { out.retain(|x| !x.is_nan()); }
     out
+}
+
+/// The values of a vector that are neither NA nor NaN, read from its column.
+pub fn present_in(v: &RVal) -> Result<Vec<f64>, R2Err> {
+    let RVal::Numeric(x, _) = v else { return Ok(present(&v.as_reals()?)) };
+    let col = x.columnar();
+    Ok(present_columnar(col.values(), col.valid_bits().filter(|_| col.null_count() > 0)))
 }
 
 /// The values that are not NA, in order, a byte of the bitmap (eight values)
@@ -256,6 +263,20 @@ fn keep_rows(v: &RVal, n: usize, keep: &[usize]) -> RVal {
         },
         v => v.clone(),
     }
+}
+
+/// Matrices of observations without their incomplete rows: `together` when a
+/// row of one belongs to the same row of the others (a paired test).
+pub fn complete_matrices(ms: &[&RVal], together: bool) -> Result<Vec<RVal>, String> {
+    let joint = if together { Some(complete_rows(ms)?) } else { None };
+    ms.iter().map(|m| {
+        let keep = match &joint { Some(k) => k.clone(), None => complete_rows(&[m])? };
+        let at: Vec<usize> = (0..keep.len()).filter(|&i| keep[i]).collect();
+        Ok(match m {
+            RVal::List(cols, a) => RVal::List(cols.iter().map(|(k, v)| (k.clone(), crate::take(v, &at))).collect(), a.clone()),
+            m => keep_rows(m, keep.len(), &at),
+        })
+    }).collect()
 }
 
 /// The rows `keep` of a matrix, with their names.

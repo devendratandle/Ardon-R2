@@ -31,6 +31,18 @@ impl Engine {
             _ => return Ok(None),
         };
         let Expr::Binary { op: BinOp::Tilde, lhs, rhs } = tilde else { return Ok(None) };
+        // glm's second argument is `family`: `glm(y ~ x, poisson, df)`
+        let named_family: Vec<CallArg>;
+        let args = match args.iter().skip(1).position(|a| a.name.is_none()) {
+            Some(k) if fname == "glm" && !args.iter().any(|a| a.name.as_deref() == Some("family"))
+                && (args.iter().skip(k + 2).any(|a| a.name.is_none()) || args.iter().any(|a| a.name.as_deref() == Some("data"))) => {
+                let mut v = args.to_vec();
+                v[k + 1].name = Some(Arc::from("family"));
+                named_family = v;
+                &named_family[..]
+            }
+            _ => args,
+        };
         // Find the data frame: `data=` by name, else R's positional
         // convention — the first UNNAMED argument after the formula (so
         // `lm(y ~ x, df)` works like `lm(y ~ x, data=df)`).
@@ -38,7 +50,19 @@ impl Engine {
             .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()));
         let Some(data_a) = data_arg else { return Ok(None) };
         let data_val = self.eval_in(&data_a.value, env)?;
-        let RVal::DataFrame(ref df) = data_val else { return Ok(None) };
+        let RVal::DataFrame(mut df) = data_val else { return Ok(None) };
+        // `subset =`, in the terms of the data: the rows it is TRUE for
+        let subset = args.iter().find(|a| a.name.as_deref() == Some("subset")).map(|a| a.value.clone());
+        let rest: Vec<CallArg>;
+        let args = match subset {
+            Some(e) => {
+                df = self.rows_where(df, &e, env)?;
+                rest = args.iter().filter(|a| a.name.as_deref() != Some("subset")).cloned().collect();
+                &rest[..]
+            }
+            None => args,
+        };
+        let df = &df;
 
         if fname == "aggregate" {
             return self.aggregate_formula(lhs, rhs, df, args, env).map(Some);
@@ -194,6 +218,7 @@ impl Engine {
                 (Some(Arc::from("~lhs")), y_col.clone()),
                 (Some(Arc::from("~rhs")), x_mat),
                 (Some(Arc::from("~class")), rstr("formula")),
+                (Some(Arc::from("~expr")), written(lhs, &sum_of(&x_names))),
             ]);
             let mut ea = vec![EvalArg { name: None, value: formula }];
             for a in args.iter().skip(1) { ea.push(EvalArg { name: a.name.clone(), value: self.eval_in(&a.value, env)? }); }
@@ -223,18 +248,12 @@ impl Engine {
         let (rhs_no_err, error_stratum_expr) = split_error_term(rhs);
         let (rhs_fixed, random_grouping_exprs) = split_random_effects(&rhs_no_err);
         let lhs_val = self.resolve_formula_term(lhs, df, env)?;
-        let rhs_val = match self.resolve_formula_term(&rhs_fixed, df, env)? {
-            // a single expression term (`y ~ factor(cyl)`) is named as written
-            v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Factor(..) | RVal::Character(..) | RVal::Logical(..))
-                if !matches!(rhs_fixed, Expr::NullLit) =>
-                RVal::list(vec![(Some(Arc::from(crate::formula::fmt_expr(&rhs_fixed).as_str())), v)]),
-            _ if matches!(rhs_fixed, Expr::NullLit) => RVal::Null,
-            other => other,
-        };
+        let rhs_val = self.resolve_fixed_terms(&rhs_fixed, df, env)?;
         let mut formula_items = vec![
             (Some(Arc::from("~lhs")), lhs_val),
             (Some(Arc::from("~rhs")), rhs_val),
             (Some(Arc::from("~class")), rstr("formula")),
+            (Some(Arc::from("~expr")), written(lhs, rhs)),
         ];
         if let Some(stratum_expr) = error_stratum_expr {
             // `~error`: the outer stratum (one-way repeated measures).
@@ -261,6 +280,51 @@ impl Engine {
         ea.push(call_text_arg(func, args));
         self.call_fn(&f, &ea, env)
     }
+}
+
+impl Engine {
+    /// The right side of a model, random and error terms taken out: named
+    /// columns read from `df`, for a fit and for `predict(newdata)` alike.
+    pub(crate) fn resolve_fixed_terms(&mut self, rhs: &Expr, df: &DataFrame, env: &EnvRef) -> Result<RVal, R2Err> {
+        if matches!(rhs, Expr::NullLit) { return Ok(RVal::Null); }
+        Ok(match self.resolve_formula_term(rhs, df, env)? {
+            // a single expression term (`y ~ factor(cyl)`) is named as written
+            v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Factor(..) | RVal::Character(..) | RVal::Logical(..)) =>
+                RVal::list(vec![(Some(Arc::from(fmt_expr(rhs).as_str())), v)]),
+            other => other,
+        })
+    }
+
+    /// The rows of `df` where `cond`, read among its columns, is TRUE. NA is
+    /// not TRUE, so its row is left out, as in R's model frame.
+    fn rows_where(&mut self, df: DataFrame, cond: &Expr, env: &EnvRef) -> Result<DataFrame, R2Err> {
+        let scope = Env::new_child(env.clone(), Some(".formula.env"));
+        for (n, v) in &df.columns { scope.set(n.clone(), v.clone()); }
+        let n = df.nrow();
+        let at: Vec<usize> = match self.eval_in(cond, &scope)? {
+            RVal::Null => return Ok(df),
+            RVal::Logical(mask, _) => na::mask_positions(&mask.iter().copied().collect::<Vec<_>>(), n).into_iter().filter(|&i| i < n).collect(),
+            other => self.as_reals(&other)?.into_iter().flatten().filter(|k| *k >= 1.0 && *k <= n as f64).map(|k| k as usize - 1).collect(),
+        };
+        let name = |i: usize| df.row_names.as_ref().and_then(|r| r.get(i).cloned()).unwrap_or_else(|| Arc::from((i + 1).to_string()));
+        Ok(DataFrame {
+            row_names: Some(at.iter().map(|&i| name(i)).collect()),
+            columns: df.columns.iter().map(|(k, v)| (k.clone(), take_classed(v, &at))).collect(),
+        })
+    }
+}
+
+/// The formula as an expression, kept beside its columns so a model can be
+/// evaluated again on other data.
+fn written(lhs: &Expr, rhs: &Expr) -> RVal {
+    RVal::Lang(Arc::new(Expr::Binary { op: BinOp::Tilde, lhs: Box::new(lhs.clone()), rhs: Box::new(rhs.clone()) }))
+}
+
+/// `a + b + c`, what `.` stood for.
+fn sum_of(names: &[Arc<str>]) -> Expr {
+    names.iter().map(|n| Expr::Symbol(n.clone()))
+        .reduce(|l, r| Expr::Binary { op: BinOp::Add, lhs: Box::new(l), rhs: Box::new(r) })
+        .unwrap_or(Expr::NullLit)
 }
 
 /// The call as written, deparsed, passed as `_call` so a fitted model can

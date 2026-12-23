@@ -156,6 +156,13 @@ pub fn bi_decompose(a: &[EvalArg]) -> Result<RVal, R2Err> {
         RVal::Numeric(xs, _) => xs.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
         _ => return Err(R2Err { msg: "decompose(): need ts object".into(), kind: ErrKind::Type }),
     };
+    // missing values may stand at the ends only
+    let inside = |v: &f64| !v.is_nan();
+    if let (Some(first), Some(last)) = (x.iter().position(inside), x.iter().rposition(inside)) {
+        if x[first..=last].iter().any(|v| v.is_nan()) {
+            return Err(R2Err { msg: "time series contains internal NAs".into(), kind: ErrKind::Runtime });
+        }
+    }
     let n = x.len();
     if n < 2 * f {
         return Err(R2Err { msg: format!("decompose(): need at least {} observations (got {})", 2 * f, n), kind: ErrKind::Runtime });

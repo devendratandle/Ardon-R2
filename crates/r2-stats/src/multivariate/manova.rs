@@ -122,6 +122,7 @@ pub(super) fn compute_e_h(
 /// most commonly reported). All eigenvalues are also returned as a
 /// vector for users who want to compute their own statistics.
 pub fn bi_manova(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let a = &r2_types::na::omit_incomplete(a)[..];
     let first = gv(a, 0);
 
     // Extract LHS, RHS from formula list.

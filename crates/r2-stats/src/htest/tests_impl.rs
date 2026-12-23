@@ -7,6 +7,8 @@ use r2_types::{EvalArg, Factor, R2Err, RVal, TypeInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
 use crate::dist::{phi_upper, qnorm_approx};
+use super::options::{t_result, TOptions, TResult, Tail};
+use r2_types::na;
 
 // ─────────────────────────────────────────────────────────────────────
 // Tests
@@ -14,7 +16,7 @@ use crate::dist::{phi_upper, qnorm_approx};
 
 // ── helpers for the four t.test paths ────────────────────────────────
 
-fn extract_formula(v: &RVal) -> Option<(RVal, RVal)> {
+pub(super) fn extract_formula(v: &RVal) -> Option<(RVal, RVal)> {
     if let RVal::List(items, _) = v {
         let is_formula = items.iter().any(|(n, val)| {
             n.as_ref().map(|s| s.as_ref()) == Some("~class")
@@ -95,7 +97,7 @@ fn pair_by_subject_order(
 /// Unwrap a stratum value (which arrives as `List([(Some("subject"), <column>)])`
 /// from the formula construction code) into the bare column value. Robust to
 /// the column being a direct RVal::Character/Factor/Numeric as well.
-fn unwrap_stratum_column(v: &RVal) -> RVal {
+pub(super) fn unwrap_stratum_column(v: &RVal) -> RVal {
     match v {
         RVal::List(items, _) if !items.is_empty() => items[0].1.clone(),
         other => other.clone(),
@@ -104,7 +106,7 @@ fn unwrap_stratum_column(v: &RVal) -> RVal {
 
 /// Split `values` by the 2-level grouping vector `group`. Returns
 /// (group1_label, group1_values, group2_label, group2_values).
-fn split_by_group(values: &[f64], group: &RVal) -> Result<(String, Vec<f64>, String, Vec<f64>), R2Err> {
+pub(super) fn split_by_group(values: &[f64], group: &RVal) -> Result<(String, Vec<f64>, String, Vec<f64>), R2Err> {
     // R's t.test.formula takes factor(g): sorted levels for a vector, a
     // factor's own order with unused levels dropped; NA rows are left out.
     let Some(g) = Factor::from_values(group).map(|f| f.drop_unused()) else {
@@ -140,8 +142,8 @@ fn pearson_r(x: &[f64], y: &[f64]) -> f64 {
 /// interval.
 #[allow(clippy::too_many_arguments)]
 fn two_sample_t(
-    x: &[f64], y: &[f64], lab_x: &str, lab_y: &str, mu: f64, var_equal: bool,
-    conf_level: f64, data_line: &str,
+    x: &[f64], y: &[f64], lab_x: &str, lab_y: &str, var_equal: bool,
+    o: &TOptions, data_line: &str,
 ) -> Result<RVal, R2Err> {
     if x.len() < 2 || y.len() < 2 {
         return Err(runtime_err("t.test: each group needs ≥ 2 observations".into()));
@@ -163,20 +165,15 @@ fn two_sample_t(
         ((vx + vy).sqrt(), (vx + vy).powi(2) / (vx.powi(2) / (nx - 1.0) + vy.powi(2) / (ny - 1.0)))
     };
     let diff = mx - my;
-    let t_stat = (diff - mu) / se;
-    let p_value = 2.0 * t_cdf(-t_stat.abs(), df);   // the tail itself: 1 - cdf cancels small p to 0
-    let alpha = 1.0 - conf_level;
-    let t_crit = qt(1.0 - alpha / 2.0, df);
-    let ci_lo = diff - t_crit * se;
-    let ci_hi = diff + t_crit * se;
-    let conf_pct = (conf_level * 100.0).round() as i64;
+    let TResult { t: t_stat, p: p_value, lo: ci_lo, hi: ci_hi } = t_result(diff, se, df, mx.abs().max(my.abs()), o)?;
+    let conf_pct = (o.conf * 100.0).round() as i64;
 
     // R's method strings, the pooled one with its leading space
     let method = if var_equal { " Two Sample t-test" } else { "Welch Two Sample t-test" };
     soutln!("\n\t{}\n", method.trim_start());
     soutln!("data:  {}", data_line);
     soutln!("t = {}, df = {}, p-value = {}", fmt_n(t_stat), fmt_n(df), fmt_n(p_value));
-    soutln!("alternative hypothesis: true difference in means is not equal to {}", fmt_n(mu));
+    soutln!("alternative hypothesis: true difference in means is {} {}", o.tail.words(), fmt_n(o.mu));
     soutln!("{} percent confidence interval:", conf_pct);
     soutln!("  {}  {}", fmt_n(ci_lo), fmt_n(ci_hi));
     soutln!("sample estimates:");
@@ -189,9 +186,9 @@ fn two_sample_t(
     let (nx, ny) = if data_line == "x and y" { ("mean of x".to_string(), "mean of y".to_string()) } else { (format!("mean in group {}", lab_x), format!("mean in group {}", lab_y)) };
     fields.insert(Arc::from("estimate"), named(&[mx, my], &[&nx, &ny]));
     fields.insert(Arc::from("conf.int"), rnums(&[ci_lo, ci_hi]));
-    fields.insert(Arc::from("conf.level"), rnum(conf_level));
+    fields.insert(Arc::from("conf.level"), rnum(o.conf));
     fields.insert(Arc::from("method"), rstr(method));
-    fields.insert(Arc::from("null.value"), rnum(mu));
+    fields.insert(Arc::from("null.value"), rnum(o.mu));
     fields.insert(Arc::from("group1"), rstr(lab_x));
     fields.insert(Arc::from("group2"), rstr(lab_y));
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
@@ -273,8 +270,8 @@ fn id_to_strings(v: &RVal) -> Option<Vec<String>> {
 /// a small extension over R's `t.test(..., paired=TRUE)` output, useful
 /// for within-subject designs where the strength of pairing matters.
 fn paired_t_test(
-    x: &[f64], y: &[f64], lab_x: &str, lab_y: &str, mu: f64,
-    conf_level: f64, data_line: &str,
+    x: &[f64], y: &[f64], lab_x: &str, lab_y: &str,
+    o: &TOptions, data_line: &str,
 ) -> Result<RVal, R2Err> {
     if x.len() != y.len() {
         return Err(runtime_err(format!(
@@ -288,14 +285,9 @@ fn paired_t_test(
     let mean_d = d.iter().sum::<f64>() / nf;
     let sd_d = (d.iter().map(|v| (v - mean_d).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt();
     let se = sd_d / nf.sqrt();
-    let t_stat = (mean_d - mu) / se;
     let df = nf - 1.0;
-    let p_value = 2.0 * t_cdf(-t_stat.abs(), df);   // the tail itself: 1 - cdf cancels small p to 0
-    let alpha = 1.0 - conf_level;
-    let t_crit = qt(1.0 - alpha / 2.0, df);
-    let ci_lo = mean_d - t_crit * se;
-    let ci_hi = mean_d + t_crit * se;
-    let conf_pct = (conf_level * 100.0).round() as i64;
+    let TResult { t: t_stat, p: p_value, lo: ci_lo, hi: ci_hi } = t_result(mean_d, se, df, mean_d.abs(), o)?;
+    let conf_pct = (o.conf * 100.0).round() as i64;
 
     let mx = x.iter().sum::<f64>() / nf;
     let my = y.iter().sum::<f64>() / nf;
@@ -304,7 +296,7 @@ fn paired_t_test(
     soutln!("\n\tPaired t-test\n");
     soutln!("data:  {}", data_line);
     soutln!("t = {}, df = {}, p-value = {}", fmt_n(t_stat), fmt_n(df), fmt_n(p_value));
-    soutln!("alternative hypothesis: true mean difference is not equal to {}", fmt_n(mu));
+    soutln!("alternative hypothesis: true mean difference is {} {}", o.tail.words(), fmt_n(o.mu));
     soutln!("{} percent confidence interval:", conf_pct);
     soutln!("  {}  {}", fmt_n(ci_lo), fmt_n(ci_hi));
     soutln!("sample estimates:");
@@ -318,7 +310,7 @@ fn paired_t_test(
     fields.insert(Arc::from("parameter"), rnum(df));
     fields.insert(Arc::from("estimate"), named(&[mean_d], &["mean difference"]));
     fields.insert(Arc::from("conf.int"), rnums(&[ci_lo, ci_hi]));
-    fields.insert(Arc::from("conf.level"), rnum(conf_level));
+    fields.insert(Arc::from("conf.level"), rnum(o.conf));
     fields.insert(Arc::from("cor"), rnum(cor));
     fields.insert(Arc::from("method"), rstr("Paired t-test"));
     fields.insert(Arc::from("group1"), rstr(lab_x));
@@ -327,7 +319,7 @@ fn paired_t_test(
 }
 
 fn one_sample_t_test(
-    x: &[f64], lab: &str, mu: f64, conf_level: f64,
+    x: &[f64], lab: &str, o: &TOptions,
 ) -> Result<RVal, R2Err> {
     if x.len() < 2 {
         return Err(runtime_err("t.test: need ≥ 2 observations".into()));
@@ -336,19 +328,14 @@ fn one_sample_t_test(
     let mean = x.iter().sum::<f64>() / n;
     let sd = (x.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
     let se = sd / n.sqrt();
-    let t_stat = (mean - mu) / se;
     let df = n - 1.0;
-    let p_value = 2.0 * t_cdf(-t_stat.abs(), df);   // the tail itself: 1 - cdf cancels small p to 0
-    let alpha = 1.0 - conf_level;
-    let t_crit = qt(1.0 - alpha / 2.0, df);
-    let ci_lo = mean - t_crit * se;
-    let ci_hi = mean + t_crit * se;
-    let conf_pct = (conf_level * 100.0).round() as i64;
+    let TResult { t: t_stat, p: p_value, lo: ci_lo, hi: ci_hi } = t_result(mean, se, df, mean.abs(), o)?;
+    let conf_pct = (o.conf * 100.0).round() as i64;
 
     soutln!("\n\tOne Sample t-test\n");
     soutln!("data:  {}", lab);
     soutln!("t = {}, df = {}, p-value = {}", fmt_n(t_stat), fmt_n(df), fmt_n(p_value));
-    soutln!("alternative hypothesis: true mean is not equal to {}", fmt_n(mu));
+    soutln!("alternative hypothesis: true mean is {} {}", o.tail.words(), fmt_n(o.mu));
     soutln!("{} percent confidence interval:", conf_pct);
     soutln!("  {}  {}", fmt_n(ci_lo), fmt_n(ci_hi));
     soutln!("sample estimates:");
@@ -360,7 +347,7 @@ fn one_sample_t_test(
     fields.insert(Arc::from("parameter"), rnum(df));
     fields.insert(Arc::from("estimate"), named(&[mean], &["mean of x"]));
     fields.insert(Arc::from("conf.int"), rnums(&[ci_lo, ci_hi]));
-    fields.insert(Arc::from("conf.level"), rnum(conf_level));
+    fields.insert(Arc::from("conf.level"), rnum(o.conf));
     fields.insert(Arc::from("method"), rstr("One Sample t-test"));
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
 }
@@ -400,6 +387,7 @@ pub fn bi_t_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Err(runtime_err(format!(
             "t.test: conf.level must be in (0, 1), got {}", conf_level)));
     }
+    let o = TOptions { mu, conf: conf_level, tail: Tail::of(a)? };
     let id_arg = arg_named(a, "id");
     let var_equal = arg_named(a, "var.equal").and_then(|v| v.as_logicals().ok())
         .and_then(|v| v.first().copied().flatten())
@@ -454,7 +442,7 @@ pub fn bi_t_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
                     "t.test: Error(...) stratum must be Character/Factor/Integer/Numeric".into()))?;
             let (xs, ys) = pair_by_subject_order(&values, &ids)?;
             let dl = format!("response paired by subject row-order (n = {})", xs.len());
-            return paired_t_test(&xs, &ys, "obs1", "obs2", mu, conf_level, &dl);
+            return paired_t_test(&xs, &ys, "obs1", "obs2", &o, &dl);
         }
 
         let (lab1, g1, lab2, g2) = split_by_group(&values, &rhs)?;
@@ -496,39 +484,37 @@ pub fn bi_t_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
                         dropped, lab1, lab2);
                 }
                 let dl = format!("{} (paired by id, n = {})", data_line, xp.len());
-                return paired_t_test(&xp, &yp, &lab1, &lab2, mu, conf_level, &dl);
+                return paired_t_test(&xp, &yp, &lab1, &lab2, &o, &dl);
             }
-            return paired_t_test(&g1, &g2, &lab1, &lab2, mu, conf_level, &data_line);
+            return paired_t_test(&g1, &g2, &lab1, &lab2, &o, &data_line);
         }
-        return two_sample_t(&g1, &g2, &lab1, &lab2, mu, var_equal, conf_level, &data_line);
+        return two_sample_t(&g1, &g2, &lab1, &lab2, var_equal, &o, &data_line);
     }
 
-    let x: Vec<f64> = first(a).as_reals()?.into_iter().filter_map(|v| v).collect();
-    let two_sample = a.len() >= 2 && a[1].name.is_none();
-    if two_sample {
-        let y: Vec<f64> = nth(a, 1).as_reals()?.into_iter().filter_map(|v| v).collect();
+    let x = na::present_in(&first(a))?;
+    let y = arg_named(a, "y").or_else(|| a.iter().skip(1).find(|e| e.name.is_none()).map(|e| e.value.clone()));
+    if let Some(y) = y.filter(|y| !matches!(y, RVal::Null)) {
         if paired {
             // R: `complete.cases(x, y)` — a pair goes when EITHER half is
             // NA. Filtering x and y apart shifted every pair after the
             // first NA onto the wrong partner.
-            let (xr, yr) = (first(a).as_reals()?, nth(a, 1).as_reals()?);
+            let (xr, yr) = (first(a).as_reals()?, y.as_reals()?);
             if xr.len() != yr.len() {
                 return Err(runtime_err(format!(
                     "t.test(paired = TRUE): x and y have different lengths ({} and {})", xr.len(), yr.len())));
             }
-            let (xs, ys): (Vec<f64>, Vec<f64>) = xr.iter().zip(&yr)
-                .filter_map(|(a, b)| Some(((*a)?, (*b)?))).unzip();
-            return paired_t_test(&xs, &ys, "x", "y", mu, conf_level, "x and y");
+            let (xs, ys) = na::complete_pairs(&xr, &yr);
+            return paired_t_test(&xs, &ys, "x", "y", &o, "x and y");
         }
-        return two_sample_t(&x, &y, "x", "y", mu, var_equal, conf_level, "x and y");
+        return two_sample_t(&x, &na::present_in(&y)?, "x", "y", var_equal, &o, "x and y");
     }
-    one_sample_t_test(&x, "x", mu, conf_level)
+    one_sample_t_test(&x, "x", &o)
 }
 
 /// A two-way table as column-major counts: a numeric matrix, or a vector
 /// with a two-element `dim` (what `table(a, b)` returns). Like R, a table
 /// with one row or one column is left to the goodness-of-fit path.
-fn two_way_counts(v: &RVal) -> Option<(Vec<f64>, usize, usize)> {
+pub(super) fn two_way_counts(v: &RVal) -> Option<(Vec<f64>, usize, usize)> {
     let (data, nr, nc) = match v {
         RVal::Matrix(m) => (m.data.to_vec(), m.nrow, m.ncol),
         RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => match at.dim.as_deref() {
@@ -542,7 +528,7 @@ fn two_way_counts(v: &RVal) -> Option<(Vec<f64>, usize, usize)> {
 
 /// `chisq.test(x, y)`: R's `table(factor(x[ok]), factor(y[ok]))` — pairs
 /// with an NA dropped, then levels nobody uses.
-fn cross_counts(x: &RVal, y: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
+pub(super) fn cross_counts(x: &RVal, y: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
     let (Some(fx), Some(fy)) = (Factor::from_values(x), Factor::from_values(y)) else {
         return Err(runtime_err("chisq.test: 'x' and 'y' must be vectors or factors".into()));
     };
@@ -563,6 +549,13 @@ fn cross_counts(x: &RVal, y: &RVal) -> Result<(Vec<f64>, usize, usize), R2Err> {
     Ok((kept, rows.len(), cols.len()))
 }
 
+/// A count is a known number, not below 0. R refuses a table with any other
+/// entry; dropping it would test another table.
+pub(super) fn check_counts(v: &[f64]) -> Result<(), R2Err> {
+    if v.iter().all(|c| c.is_finite() && *c >= 0.0) { return Ok(()); }
+    Err(runtime_err("all entries of 'x' must be nonnegative and finite".into()))
+}
+
 pub fn bi_chisq_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = first(a);
     let y = a.iter().skip(1).find(|e| e.name.is_none() || e.name.as_deref() == Some("y")).map(|e| &e.value);
@@ -573,6 +566,7 @@ pub fn bi_chisq_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     match table {
         Some((data, nr, nc)) => {
+            check_counts(&data)?;
             let get = |r: usize, c: usize| data[c * nr + r];
             let n: f64 = data.iter().sum();
             // R: `if (correct && nrow(x) == 2L && ncol(x) == 2L)` — Yates
@@ -614,15 +608,18 @@ pub fn bi_chisq_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
             Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
         }
         None => {
-            let obs: Vec<f64> = x.as_reals()?.into_iter().filter_map(|x| x).collect();
+            let obs: Vec<f64> = x.as_reals()?.into_iter().map(na::to_cell).collect();
+            check_counts(&obs)?;
+            if obs.len() < 2 { return Err(runtime_err("'x' must at least have 2 elements".into())); }
             let k = obs.len();
             let total: f64 = obs.iter().sum();
             let probs: Vec<f64> = arg_named(a, "p").and_then(|v| v.as_reals().ok())
-                .map(|v| v.into_iter().filter_map(|x| x).collect())
+                .map(|v| v.into_iter().map(na::to_cell).collect())
                 .unwrap_or_else(|| vec![1.0 / k as f64; k]);
             if probs.len() != k {
                 return Err(runtime_err("chisq.test: length of p must equal length of x".into()));
             }
+            if probs.iter().any(|p| p.is_nan() || *p < 0.0) { return Err(runtime_err("probabilities must be non-negative.".into())); }
             let p_sum: f64 = probs.iter().sum();
             let expected: Vec<f64> = probs.iter().map(|p| total * p / p_sum).collect();
             let chi_sq: f64 = obs.iter().zip(expected.iter())
@@ -653,6 +650,16 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if x.len() != y.len() {
         return Err(runtime_err("'x' and 'y' must have the same length".into()));
     }
+    let tail = Tail::of(a)?;
+    let flag = |name: &str| arg_named(a, name).and_then(|v| v.as_logicals().ok()).and_then(|v| v.first().copied().flatten());
+    match arg_named(a, "method").map(|v| text_of(&v)).unwrap_or_else(|| "pearson".into()).as_str() {
+        m if !m.is_empty() && "pearson".starts_with(m) => {}
+        m if !m.is_empty() && ("kendall".starts_with(m) || "spearman".starts_with(m)) => {
+            let (x, y) = na::complete_pairs(&x, &y);
+            return super::rank_cor::rank_cor_test(&x, &y, m.starts_with('k'), tail, flag("exact"), flag("continuity") == Some(true));
+        }
+        _ => return Err(runtime_err("'arg' should be one of ‘pearson’, ‘kendall’, ‘spearman’".into())),
+    }
     // NA handling is PAIRWISE (R's complete.obs): a row is dropped when
     // either side is NA. Filtering each vector on its own and zipping the
     // survivors — the previous code — shifted every pair after the first
@@ -661,15 +668,15 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
         .filter(|m| m.n >= 3)
         .ok_or_else(|| runtime_err("not enough finite observations".into()))?;
     let (n, r) = (c.n, c.cor());
-    let r = if r.is_nan() { 0.0 } else { r };
+    if r.is_nan() { na::warn("the standard deviation is zero"); }
     let df = (n - 2) as f64;
-    let t_stat = if (1.0 - r * r).abs() > 1e-15 { r * (df / (1.0 - r * r)).sqrt() } else { f64::INFINITY };
+    let t_stat = df.sqrt() * r / (1.0 - r * r).sqrt();   // +-Inf at r = +-1, NaN with no spread
     // R: pt(-|t|, df)*2 — the t distribution, not the normal. The normal
     // shortcut understates p at small n (n=10: 0.0128 vs R's 0.0264).
-    let alternative = arg_named(a, "alternative").map(|v| text_of(&v)).unwrap_or_else(|| "two.sided".into());
+    let alternative = tail.name();
     let conf_level = arg_named(a, "conf.level").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(0.95);
     // the tail itself: 1 - cdf cancels small p to 0
-    let p_value = match alternative.as_str() {
+    let p_value = match alternative {
         "less" => t_cdf(t_stat, df),
         "greater" => t_cdf(-t_stat, df),
         _ => 2.0 * t_cdf(-t_stat.abs(), df),
@@ -677,13 +684,13 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Fisher's z interval, as R's cor.test gives it (n > 3)
     let conf_int = (n > 3).then(|| {
         let (z, se) = (smath::atanh(r), 1.0 / ((n - 3) as f64).sqrt());
-        match alternative.as_str() {
+        match alternative {
             "less" => (-1.0, smath::tanh(z + qnorm_approx(conf_level) * se)),
             "greater" => (smath::tanh(z - qnorm_approx(conf_level) * se), 1.0),
             _ => { let q = qnorm_approx((1.0 + conf_level) / 2.0); (smath::tanh(z - q * se), smath::tanh(z + q * se)) }
         }
     });
-    let sided = match alternative.as_str() { "less" => "less than", "greater" => "greater than", _ => "not equal to" };
+    let sided = match alternative { "less" => "less than", "greater" => "greater than", _ => "not equal to" };
 
     soutln!("\n  Pearson's product-moment correlation\n");
     soutln!("t = {}, df = {}, p-value = {}", fmt_n(t_stat), n - 2, fmt_pval(p_value));
@@ -699,10 +706,10 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut fields = HashMap::new();
     fields.insert(Arc::from("statistic"), named(&[t_stat], &["t"]));
     fields.insert(Arc::from("parameter"), named(&[df], &["df"]));
-    fields.insert(Arc::from("p.value"), rnum(p_value));
+    fields.insert(Arc::from("p.value"), RVal::Numeric(vec![na::from_cell(p_value)].into(), Attrs::default()));
     fields.insert(Arc::from("estimate"), named(&[r], &["cor"]));
     fields.insert(Arc::from("null.value"), named(&[0.0], &["correlation"]));
-    fields.insert(Arc::from("alternative"), rstr(&alternative));
+    fields.insert(Arc::from("alternative"), rstr(alternative));
     fields.insert(Arc::from("method"), rstr("Pearson's product-moment correlation"));
     fields.insert(Arc::from("data.name"), rstr("x and y"));
     // R's order for cor.test, which puts conf.int last
@@ -711,16 +718,16 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let Some((lo, hi)) = conf_int {
         let mut at = Attrs::default();
         at.custom.insert(Arc::from("conf.level"), rnum(conf_level));
-        fields.insert(Arc::from("conf.int"), RVal::Numeric(vec![Some(lo), Some(hi)].into(), at));
+        fields.insert(Arc::from("conf.int"), RVal::Numeric(vec![na::from_cell(lo), na::from_cell(hi)].into(), at));
     }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
 }
 
 pub fn bi_shapiro_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let mut x: Vec<f64> = first(a).as_reals()?.into_iter().filter_map(|v| v).collect();
+    let mut x = na::present_in(&first(a))?;
     let n = x.len();
-    if n < 3 { return Err(runtime_err("shapiro.test needs at least 3 observations".into())); }
-    if n > 5000 { return Err(runtime_err("shapiro.test: sample size must be <= 5000".into())); }
+    if n < 3 { return Err(runtime_err("sample size must be between 3 and 5000".into())); }
+    if n > 5000 { return Err(runtime_err("sample size must be between 3 and 5000".into())); }
 
     x.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let expected: Vec<f64> = (0..n).map(|i| {
@@ -754,77 +761,3 @@ pub fn bi_shapiro_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("shapiro.test"), fields }))
 }
 
-/// log C(n, k) via log-gamma. Returns -∞ when k > n or k < 0.
-fn lchoose(n: i64, k: i64) -> f64 {
-    if k < 0 || k > n { return f64::NEG_INFINITY; }
-    ln_gamma((n + 1) as f64) - ln_gamma((k + 1) as f64) - ln_gamma((n - k + 1) as f64)
-}
-
-/// Hypergeometric PMF for 2×2 tables with fixed margins.
-/// `k` = count in cell (0,0); other cells determined by row/col totals.
-/// P(X=k) = C(n1, k) · C(n2, m1-k) / C(n, m1)
-fn hypergeom_pmf(k: i64, n1: i64, n2: i64, m1: i64) -> f64 {
-    let n = n1 + n2;
-    let log_p = lchoose(n1, k) + lchoose(n2, m1 - k) - lchoose(n, m1);
-    if log_p.is_finite() { smath::exp(log_p) } else { 0.0 }
-}
-
-pub fn bi_fisher_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let mat = match &first(a) {
-        RVal::Matrix(m) => m.clone(),
-        _ => return Err(runtime_err("fisher.test needs a 2x2 matrix".into())),
-    };
-    if mat.nrow != 2 || mat.ncol != 2 {
-        return Err(runtime_err("fisher.test needs a 2x2 matrix".into()));
-    }
-
-    let aa = mat.get(0, 0).round() as i64;
-    let bb = mat.get(0, 1).round() as i64;
-    let cc = mat.get(1, 0).round() as i64;
-    let dd = mat.get(1, 1).round() as i64;
-    if aa < 0 || bb < 0 || cc < 0 || dd < 0 {
-        return Err(runtime_err("fisher.test: counts must be non-negative".into()));
-    }
-
-    // Sample odds ratio for the report (NOT the conditional MLE — matches
-    // R's `estimate` field semantics for fisher.test 2x2).
-    let or = if bb > 0 && cc > 0 {
-        (aa as f64 * dd as f64) / (bb as f64 * cc as f64)
-    } else {
-        f64::INFINITY
-    };
-
-    // Fixed-margins exact test. Cell (0,0) ~ Hypergeometric(n, m1, n1).
-    let n1 = aa + bb;        // row 0 total
-    let n2 = cc + dd;        // row 1 total
-    let m1 = aa + cc;        // col 0 total
-    let k_min = (m1 - n2).max(0);
-    let k_max = m1.min(n1);
-
-    // Two-sided p: sum over the conditional distribution of all outcomes
-    // at least as extreme as observed (P(X=k) <= P(X=aa)). This is R's
-    // default `alternative = "two.sided"` semantics.
-    let p_obs = hypergeom_pmf(aa, n1, n2, m1);
-    // Tolerance trims floating-point ties that should be counted in.
-    let tol = 1e-7 * p_obs.max(1.0);
-    let mut p_value = 0.0_f64;
-    for k in k_min..=k_max {
-        let p_k = hypergeom_pmf(k, n1, n2, m1);
-        if p_k <= p_obs + tol {
-            p_value += p_k;
-        }
-    }
-    let p_value = p_value.clamp(0.0, 1.0);
-
-    soutln!("\n  Fisher's Exact Test for Count Data\n");
-    soutln!("p-value = {}", fmt_pval(p_value));
-    soutln!("alternative hypothesis: true odds ratio is not equal to 1");
-    soutln!("sample estimate:");
-    soutln!("odds ratio: {}", fmt_n(or));
-
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("p.value"), rnum(p_value));
-    fields.insert(Arc::from("estimate"), named(&[or], &["odds ratio"]));
-    fields.insert(Arc::from("method"), rstr("Fisher's Exact Test for Count Data"));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("fisher.test"), fields }))
-}

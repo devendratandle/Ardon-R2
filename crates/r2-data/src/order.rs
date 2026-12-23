@@ -78,7 +78,7 @@ pub fn bi_order(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::Integer(idx.iter().map(|i| Some((*i + 1) as i32)).collect::<Vec<_>>().into(), Attrs::default()))
 }
 
-/// `rank(x, na.last = TRUE, ties.method = "average")`; also "first",
+/// `rank(x, na.last = TRUE / FALSE / NA, ties.method = "average")`; also "first",
 /// "min" and "max". NAs take the last ranks in order of appearance
 /// (`na.last = "keep"` leaves them NA).
 pub fn bi_rank(a: &[EvalArg]) -> Result<RVal, R2Err> {
@@ -89,7 +89,8 @@ pub fn bi_rank(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => "average".into(),
     };
     let keep_na = matches!(arg_named(a, "na.last"), Some(RVal::Character(v, _)) if v.first().cloned().flatten().as_deref() == Some("keep"));
-    let idx = order_indices(std::slice::from_ref(&col), false, NaLast::Last);
+    let place = na_last(a, NaLast::Last);
+    let idx = order_indices(std::slice::from_ref(&col), false, place);
     let mut ranks: Vec<Real> = vec![None; col.len()];
     let mut start = 0;
     while start < idx.len() {
@@ -109,6 +110,8 @@ pub fn bi_rank(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
         start = end;
     }
+    // `na.last = NA`: the missing values are left out of the answer
+    if place == NaLast::Remove && !keep_na { ranks = (0..col.len()).filter(|&i| !col.is_na(i)).map(|i| ranks[i]).collect(); }
     if matches!(method.as_str(), "first" | "min" | "max") {
         return Ok(RVal::Integer(ranks.iter().map(|r| r.map(|v| v as i32)).collect::<Vec<_>>().into(), Attrs::default()));
     }

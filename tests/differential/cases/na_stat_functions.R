@@ -1,0 +1,37 @@
+# Statistical functions on data holding NA and NaN: tests, models, predict,
+# tables, ranks, matrices, series.
+e <- function(k, f) {
+  k <- gsub("*", "by", gsub("+", "and", k, fixed = TRUE), fixed = TRUE)
+  k <- gsub("[^A-Za-z0-9]+", "_", k)
+  v <- tryCatch(as.vector(unlist(suppressWarnings(f()))), error = function(e) "ERR")
+  if (is.numeric(v)) v <- format(v, digits = 13, trim = TRUE); v <- as.character(v)
+  cat(paste0(k, ".len=", length(v)), "\n", sep = "")
+  for (i in seq_along(v)) cat(paste0(k, ".", i, "=", as.character(v[i])), "\n", sep = "")
+}
+D <- data.frame(y = c(6.3, 5.8, 7.1, 6.05, 6.4, 7.2, 5.5), x = c(5.1, 4.9, 5.2, 5.8, 6.0, 6.6, NA), g = c("a", "b", "c", "a", "b", "c", "a"), k = c(1, 0, 1, 1, 0, 2, 3)); N <- data.frame(x = c(5, NA, 6), g = c("c", "a", NA)); N2 <- data.frame(x = c(5, 5.5), g = c("c", "b"))
+for (nm in c("y ~ x", "y ~ x + g", "y ~ g", "y ~ x * g", "y ~ x - 1", "y ~ 0 + g", "y ~ log(x) + I(x^2)", "y ~ factor(k > 0)")) { fo <- eval(parse(text = nm)); N$k <- c(1, 0, 2); N2$k <- c(0, 5); e(paste("p", nm), function() predict(lm(fo, D), N)); e(paste("p2", nm), function() as.vector(predict(lm(fo, D), newdata = N2))) }
+e("pois.link", function() predict(glm(k ~ x, poisson, D), N2)); e("pois.resp", function() predict(glm(k ~ x, poisson, D), N2, type = "response")); e("pois.none", function() as.vector(predict(glm(k ~ x, family = poisson, data = D))))
+e("newlev", function() predict(lm(y ~ g, D), data.frame(g = "z"))); e("miss", function() predict(lm(y ~ x, D), data.frame(q = 1)))
+x <- c(5.1, 4.9, 5.2, 5.8, 6.0, 5.5); y <- c(6.3, 5.8, 7.1, 6.05, 6.4, 6.6); xl <- c(1, 3, 2, 5, 4, 8, 7, 6, 12, 9, 11, 10, 15); yl <- c(2, 1, 4, 3, 6, 5, 9, 7, 8, 13, 12, 10, 11); e("free", function() predict(lm(y ~ x), data.frame(x = c(5, 6))))
+for (m in c("spearman", "kendall")) for (al in c("two.sided", "less", "greater")) { h <- function(...) { r <- cor.test(..., method = m, alternative = al); c(as.vector(r$statistic), r$p.value, as.vector(r$estimate)) }; e(paste(m, al, 6), function() h(x, y)); e(paste(m, al, 13), function() h(xl, yl)); e(paste(m, al, "ties"), function() h(c(xl, 3, NA), c(yl, 5, 2))); e(paste(m, al, "cont"), function() h(c(xl, 3), c(yl, 5), continuity = TRUE)); e(paste(m, al, "inex"), function() h(xl, yl, exact = FALSE)); e(paste(m, al, "const"), function() h(rep(1, 6), y)) }
+for (al in c("two.sided", "less", "greater")) { h <- function(...) { r <- t.test(..., alternative = al); c(r$p.value, r$conf.int) }; e(paste("t", al), function() h(x, mu = 5.2)); e(paste("t2", al), function() h(x, y)); e(paste("t2n", al), function() h(x, y = y, var.equal = TRUE)); e(paste("tp", al), function() h(x, y, paired = TRUE)); e(paste("tc", al), function() cor.test(x, y, alternative = al)$conf.int) }
+e("t.const", function() t.test(c(2, 2, 2))$p.value); e("cor.const", function() cor.test(c(1, 1, 1, 1), c(1, 2, 3, 4))$p.value); e("cor.one", function() cor.test(1:5, -(1:5))$statistic); e("w.f", function() { v <- c(1.1, 2.2, NA, 4.4, 5.3, 6.9, 0.7); g <- c(1, 2, 1, 2, 1, 2, 2); wilcox.test(v ~ g)$p.value })
+e("sub", function() coef(lm(y ~ x, D, subset = x > 5))); e("sub2", function() coef(lm(y ~ x, data = D, subset = g != "c" & x > 4))); e("agg.sub", function() aggregate(y ~ g, D, mean, subset = x > 5)$y)
+s <- c(3, 5, NA, 6, 8, 7, 9); e("d1", function() diff(s, 2, 2)); e("d2", function() diff(s, differences = 2, lag = 3)); e("d3", function() diff(s, 9)); e("win", function() as.vector(window(ts(s, start = 1), 2, 5))); e("win2", function() as.vector(window(ts(s, start = 1), end = 3))); e("win3", function() as.vector(window(ts(s, start = 1), start = 3)))
+a <- c("p", "q", NA, "p"); b <- c(1, NA, 2, 1); e("tab_1", function() { t <- table(a, useNA = "ifany"); t }); e("tab_2", function() { t <- table(b, useNA = "always"); t }); e("tab_3", function() { t <- table(b, exclude = NULL); t })
+for (m in c("average", "first", "min", "max")) for (nl in list(TRUE, FALSE, NA, "keep")) e(paste("rank", m, nl), function() rank(c(3, NA, 1, 3, NaN, 2), na.last = nl, ties.method = m))
+A <- matrix(c(4, 1, NA, 3), 2); e("det", function() det(A)); e("solve", function() is.na(solve(A))); e("solveb", function() solve(matrix(c(1, 2, 3, 4), 2), c(1, NA))); e("chol", function() chol(A)); B <- diag(40); B[7, 9] <- NA; e("det40", function() det(B)); e("chol40", function() chol({ C <- diag(40); C[20, 20] <- NaN; C })); e("nao", function() na.omit(cbind(a = c(1, NA, 3), b = 4:6))); e("sing", function() solve(matrix(1:4 * 0, 2)))
+e("fi", function() fisher.test(c("a", "b", "a", NA, "b"), c("u", "v", "u", "v", "u"))$p.value); e("qp", function() { q <- quantile(1:5, c(0.2, NA)); c(names(q), q) })
+D <- data.frame(z = c(1, 3, 2, 5, 4, 6, NA, 8, 7, 9), k = c(1, 0, 1, 0, 1, 1, 0, NA, 1, 0), n = c(2, 3, 1, NA, 5, 4, 6, 7, 3, 9), y = c(6.3, 5.8, 7.1, 6.05, NA, 6.6, 5.95, 7.4, 6.9, 8.2), g = c("a", "b", NA, "b", "a", "b", "a", "b", "a", "b"), h = c("m", "n", "o", "m", "n", "o", "m", "n", NA, "o"))
+gl <- function(m) list(coef(m), m$fitted.values, m$deviance, m$null.deviance, m$df.residual, m$aic, nobs(m), as.numeric(logLik(m)), BIC(m))
+e("b", function() gl(glm(k ~ z, D, family = binomial))); e("p", function() gl(glm(n ~ z, D, family = poisson))); e("g", function() gl(glm(y ~ z, D, family = gaussian))); e("bg", function() gl(glm(k ~ g, D, family = binomial))); e("ph", function() gl(glm(n ~ h + z, D, family = poisson)))
+e("an", function() { a <- anova(lm(y ~ z + g + h, D)); list(a[[1]], a[[2]], a[[3]], a[[4]], a[[5]]) }); e("int", function() coef(lm(y ~ z * g, D))); e("noint", function() coef(lm(y ~ 0 + h, D))); e("ci", function() confint(lm(y ~ z + h, D)))
+u <- c(1.1, NA, 3.35, 4.7, 5.2, NaN, 7.9, 2.6); v <- c(2.3, 1.9, NA, 6.1, 8.8, 9.4, 3.05, 5.55)
+for (al in c("two.sided", "less", "greater")) { e(paste("w1", al), function() { r <- wilcox.test(u, mu = 2.02, alternative = al); list(r$statistic, r$p.value) }); e(paste("w2", al), function() { r <- wilcox.test(u, v, alternative = al); list(r$statistic, r$p.value) }); e(paste("wp", al), function() { r <- wilcox.test(u, v, paired = TRUE, alternative = al); list(r$statistic, r$p.value) }) }
+e("wna", function() wilcox.test(c(NA, NA_real_))$p.value); e("opt", function() optimize(function(x) (x - 2)^2, c(0, 5))$minimum)
+e("cumall", function() cumsum(c(NA, 1))); e("embed", function() cor(u, v, use = "complete.obs"))
+i <- 0; for (f in list(sd, var, median, mad, IQR, fivenum, range, quantile, mean, scale)) { i <- i + 1; e(paste("dfcol", i), function() f(D$y[!is.na(D$y)])) }
+e("lagts", function() lag(ts(c(1, NA, 3)), 1)); e("ord", function() order(D$g, D$y)); e("dup", function() duplicated(c(NA, 1, NA, NaN, NaN))); e("match", function() match(NA, c(1, NA))); e("setd", function() setdiff(c(NA, 1), 1)); e("wmax", function() which.max(u)); e("rng", function() range(u, finite = TRUE)); e("smp", function() length(sample(u, 3))); e("wt", function() weighted.mean(u, 1:8, na.rm = TRUE)); e("ct", function() combn(c(1, NA, 3), 2)); e("outer", function() is.na(outer(c(1, NA), 1:2))); e("trap", function() integrate(function(x) x * NA, 0, 1)$value); e("root", function() uniroot(function(x) NA, c(0, 1))$root); e("optm", function() optim(1, function(p) NaN)$value)
+e("tab2", function() table(a, b, useNA = "ifany"))
+M <- data.frame(y = c(6, 5, 7, 8, 6.5), g = c("a", "b", "c", "a", "b")); N3 <- data.frame(g = c("c", "b"))
+e("reordered", function() { m <- lm(y ~ g, M); c(predict(m, N3), predict(m, data.frame(g = c("b", "c")))) })
