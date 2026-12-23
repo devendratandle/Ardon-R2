@@ -206,6 +206,57 @@ fn help_index() -> &'static std::collections::HashMap<String, HelpEntry> {
     })
 }
 
+/// A builtin's usage, `(name)`, and description from the help index, for
+/// `args()` on one with no signature of its own. None when the reference
+/// shows an example call, `("8G")` or `(y ~ x + (1|g))`, not argument names.
+pub(crate) fn signature_of(name: &str) -> Option<(String, String)> {
+    let e = help_index().get(name)?;
+    names_arguments(&e.sig).then(|| (space_commas(&e.sig), e.desc.clone()))
+}
+
+/// Whether each argument of `(a, b=c("x","y"), ...)` starts with a name, and
+/// none is a formula or an optional part in brackets, `(a[, b])`.
+fn names_arguments(sig: &str) -> bool {
+    let (mut depth, mut quote, mut at_start) = (0, None, false);
+    for c in sig.chars() {
+        if let Some(q) = quote { if c == q { quote = None } continue; }
+        if at_start && c != ' ' {
+            if !(c.is_alphabetic() || c == '.' || c == ')') { return false; }
+            at_start = false;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' => { depth += 1; at_start = depth == 1; }
+            ')' => depth -= 1,
+            ',' => at_start = depth == 1,
+            '~' | '[' => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// One space after each comma, as R prints arguments; a comma inside quotes
+/// (`sep=","`) is a value and stays as it is.
+fn space_commas(sig: &str) -> String {
+    let mut out = String::with_capacity(sig.len() + 8);
+    let mut quote: Option<char> = None;
+    let mut chars = sig.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        match quote {
+            Some(q) => if c == q { quote = None },
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c == ',' => {
+                while chars.peek() == Some(&' ') { chars.next(); }
+                out.push(' ');
+            }
+            None => {}
+        }
+    }
+    out
+}
+
 /// Everything `?topic` does when the topic has no hand-written entry.
 ///
 /// Three outcomes in order: the reference entry; a SEARCH across names and
@@ -370,5 +421,22 @@ mod coverage {
             .collect();
         assert!(missing.is_empty(),
             "{} builtins have no ?help — add each to FUNCTIONS.md: {:?}", missing.len(), missing);
+    }
+
+    /// `args(f)` on a builtin names its arguments, from FUNCTIONS.md.
+    #[test]
+    fn a_builtin_prints_its_arguments() {
+        let _ = crate::Engine::new();
+        assert_eq!(super::space_commas("(file,sep=\",\", n=2,q=',')"), "(file, sep=\",\", n=2, q=',')");
+        let s = r2_types::builtin_signature("rapply");
+        assert!(s.starts_with("function(object, f, classes=\"ANY\", deflt=NULL, how=\"unlist\")\n"), "{s}");
+        let s = r2_types::builtin_signature("mmap.csv");
+        assert!(s.starts_with("function(file, sep=\",\")\n"), "{s}");
+        for sig in ["()", "(...)", "(x, n=5)", "(m, t=c(\"a\",\"b\"), k=\"~[\")"] { assert!(super::names_arguments(sig), "{sig}"); }
+        for sig in ["(\"8G\")", "(x, \"2024-03\")", "(a[, b])", "(y ~ x)"] { assert!(!super::names_arguments(sig), "{sig}"); }
+        for name in ["no.such.builtin", "lmer"] {
+            let s = r2_types::builtin_signature(name);
+            assert!(s.starts_with("function(...)\n"), "{s}");
+        }
     }
 }

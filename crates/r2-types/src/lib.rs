@@ -1170,6 +1170,14 @@ mod tests {
     }
 }
 
+/// The help's usage line and description of a builtin, for one with no
+/// signature written below. r2-engine sets it: the help index lives there.
+static SIGNATURE_LOOKUP: std::sync::OnceLock<fn(&str) -> Option<(String, String)>> = std::sync::OnceLock::new();
+
+/// Give `args()` and printing the help's usage lines, so a builtin reads
+/// `function(name)`, not `function(...)`, in an editor's call hint.
+pub fn set_signature_lookup(f: fn(&str) -> Option<(String, String)>) { let _ = SIGNATURE_LOOKUP.set(f); }
+
 /// Return R2-style function signature for built-in functions
 pub fn builtin_signature(name: &str) -> String {
     let sig = match name {
@@ -1214,7 +1222,10 @@ pub fn builtin_signature(name: &str) -> String {
         "tail" => "function(x, n = 6)\n{\n    # Last n elements/rows\n    .Built-in\n}",
         "data.frame" => "function(...)\n{\n    # Create data frame from named vectors\n    .Built-in\n}",
         "matrix" => "function(data, nrow, ncol, byrow = FALSE)\n{\n    # Create matrix (column-major by default)\n    .Built-in\n}",
-        _ => return format!("function(...)\n{{\n    .Built-in(\"{}\")\n}}", name),
+        _ => return match SIGNATURE_LOOKUP.get().and_then(|f| f(name)).filter(|(s, _)| s.starts_with('(') && s.ends_with(')')) {
+            Some((args, about)) => format!("function{args}\n{{\n    # {about}\n    .Built-in(\"{name}\")\n}}"),
+            None => format!("function(...)\n{{\n    .Built-in(\"{}\")\n}}", name),
+        },
     };
     sig.to_string()
 }

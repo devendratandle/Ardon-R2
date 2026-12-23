@@ -8,6 +8,14 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### args() names a builtin's arguments — 2026-12-23
+
+- `args(rapply)`, or printing `rapply`, now shows `function(object, f,
+  classes="ANY", ...)` and a line on what it does, from the same reference as
+  `?rapply`. Most builtins only said `function(...)`, so an editor's call hint
+  had nothing to show. A few whose reference entry is an example call, such as
+  `lmer`, still say `function(...)`.
+
 ### pairs() fits its names and scales in their panels — 2026-12-23
 
 With long variable names ("Culmen Length (mm)") or many variables, the names

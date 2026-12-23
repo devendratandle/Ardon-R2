@@ -658,7 +658,7 @@ call(name, ...)    Build an unevaluated call: call("sum",1,2) → sum(1, 2)
 as.call(list)      Turn a list (function + args) into a call
 body(f)            Body of a user-defined function (a language object)
 formals(f)         Formal arguments as a named list (defaults or NULL)
-args(f)            Function signature (same formals, NULL body)
+args(f)            Function signature (same formals, NULL body); a builtin shows its arguments and what it does
 substitute(expr)   Replace a function's params with the caller's expressions
 match.call()       Current call with args matched to formal names
 sys.call()         Current call exactly as written

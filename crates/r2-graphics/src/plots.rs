@@ -1347,6 +1347,18 @@ mod tests {
         }
         dev_off();
     }
+
+    /// pairs(): a short name keeps the full size on one line, a long one
+    /// goes on two, and each line is inside its box.
+    #[test]
+    fn pairs_names_fit_their_boxes() {
+        assert_eq!(label_lines("wt", 80.0, 60.0, 13.0), (13.0, vec!["wt".to_string()]));
+        for w in [50.0, 70.0, 90.0] {
+            let (size, rows) = label_lines("Culmen Length (mm)", w, 60.0, 13.0);
+            assert_eq!(rows, ["Culmen", "Length (mm)"], "box {w}");
+            for r in &rows { assert!(text_w(r, size, true) <= w + 1e-9, "{r:?} is wider than {w}"); }
+        }
+    }
 }
 
 /// Width of `s` in px at font size `size`, from Arial's average advance
