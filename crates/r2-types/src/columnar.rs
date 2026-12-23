@@ -186,6 +186,9 @@ impl Reals {
     /// True when the Arrow form is already cached — `.columnar()` is then
     /// O(1), so columnar kernels are profitable at ANY length (no repack).
     pub fn has_columnar(&self) -> bool { self.c.columnar.get().is_some() }
+
+    /// The columnar form if it is there already; never builds one.
+    pub fn dense_form(&self) -> Option<&r2_arrow::ColumnarF64> { self.c.columnar.get().map(|a| a.as_ref()) }
 }
 
 impl PartialEq for Reals {
@@ -406,6 +409,8 @@ impl Ints {
         else if let Some(c) = self.c.columnar.get() { c.len() }
         else { 0 }
     }
+    /// The columnar form if it is there already; never builds one.
+    pub fn dense_form(&self) -> Option<&r2_arrow::ColumnarI32> { self.c.columnar.get().map(|a| a.as_ref()) }
     /// Length without materialising the boxed form (shadows the slice `len`
     /// that `Deref` would reach, which builds a `Vec<Option<i32>>` to count).
     pub fn len(&self) -> usize { self.len_fast() }

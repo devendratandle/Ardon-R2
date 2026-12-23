@@ -15,6 +15,13 @@ impl Engine {
             if let Some(i) = &idx[0] {
                 // 1D indexing of a Matrix → column-major linear access, returning a Numeric vector
                 if let RVal::Matrix(m) = obj {
+                    // `m[m > 2]`: a mask of the matrix's own size, nothing missing
+                    if let RVal::Logical(mask, _) = i {
+                        if mask.len() == m.data.len() && mask.iter().all(|b| b.is_some()) {
+                            let out = r2_kernel::pick(&m.data, mask);
+                            if !out.iter().any(|v| v.is_nan()) { return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default())); }
+                        }
+                    }
                     let out: Vec<Real> = self.selection(obj, i)?.iter().map(|c| {
                         c.and_then(|k| Some(m.data[k]).filter(|v| !v.is_nan()))
                     }).collect();
@@ -75,7 +82,7 @@ impl Engine {
         positions.col_names = cols;
         let picked = match self.index_matrix(&positions, row, col) { Ok(v) => v, Err(e) => return Some(Err(e)) };
         let (keep, at) = match &picked {
-            RVal::Matrix(m) => (m.data.iter().map(|k| Some(*k as usize)).collect::<Vec<_>>(), shape_of(&picked).map(|s| s.attrs())),
+            RVal::Matrix(m) => (m.data.iter().map(|k| (!k.is_nan()).then_some(*k as usize)).collect::<Vec<_>>(), shape_of(&picked).map(|s| s.attrs())),
             other => (other.as_reals().ok()?.iter().map(|k| k.map(|k| k as usize)).collect(), match other { RVal::Numeric(_, at) if at.names.is_some() => Some(Attrs { names: at.names.clone(), ..Default::default() }), _ => None }),
         };
         Some(select(obj, &keep).map(|v| match (v, at) {
@@ -188,6 +195,9 @@ impl Engine {
     /// NEGATIVE (exclusion) indexing: all-negative → keep everything except
     /// those positions; otherwise positive 1-based selection.
     pub(crate) fn resolve_subscript(&self, idx: &RVal, n: usize) -> Result<Vec<usize>, R2Err> {
+        if let RVal::Logical(mask, _) = idx {
+            return Ok(mask_positions(mask, n).into_iter().filter(|&i| i != ABSENT).collect());
+        }
         let pos = self.as_reals(idx)?;
         let any_neg = pos.iter().any(|p| matches!(p, Some(v) if *v < 0.0));
         Ok(if any_neg {
@@ -224,30 +234,36 @@ impl Engine {
         }
         let keep_rows: Vec<usize> = match row {
             None => (0..m.nrow).collect(),
-            Some(RVal::Logical(mask, _)) => mask.iter().enumerate().filter_map(|(i, b)| if *b == Some(true) { Some(i) } else { None }).collect(),
+            Some(RVal::Logical(mask, _)) if mask.len() > m.nrow => return err!(Index, "(subscript) logical subscript too long"),
+            Some(RVal::Logical(mask, _)) => mask_positions(mask, m.nrow),
             Some(idx) => self.resolve_subscript(idx, m.nrow)?,
         };
         // Resolve columns
         let keep_cols: Vec<usize> = match col {
             None => (0..m.ncol).collect(),
-            Some(RVal::Logical(mask, _)) => mask.iter().enumerate().filter_map(|(j, b)| if *b == Some(true) { Some(j) } else { None }).collect(),
+            Some(RVal::Logical(mask, _)) if mask.len() > m.ncol => return err!(Index, "(subscript) logical subscript too long"),
+            Some(RVal::Logical(mask, _)) => mask_positions(mask, m.ncol),
             Some(idx) => self.resolve_subscript(idx, m.ncol)?,
+        };
+        let cell = |i: usize, j: usize| if i == ABSENT || j == ABSENT { f64::NAN } else { m.data[j * m.nrow + i] };
+        let labels = |ns: &Vec<Arc<str>>, keep: &[usize]| -> Vec<Arc<str>> {
+            keep.iter().map(|&k| ns.get(k).cloned().unwrap_or_else(|| Arc::from("<NA>"))).collect()
         };
         // Single element → scalar Numeric
         if keep_rows.len() == 1 && keep_cols.len() == 1 {
-            let v = m.data[keep_cols[0] * m.nrow + keep_rows[0]];
+            let v = cell(keep_rows[0], keep_cols[0]);
             return Ok(RVal::Numeric(vec![if v.is_nan() { None } else { Some(v) }].into(), Attrs::default()));
         }
         // Single column or single row → drop to vector (R's default `drop=TRUE`),
         // named by the other dimension's names, as R names it
         let named = |names: &Option<Vec<Arc<str>>>, keep: &[usize]| Attrs {
-            names: names.as_ref().map(|ns| keep.iter().map(|&k| ns[k].clone()).collect()),
+            names: names.as_ref().map(|ns| labels(ns, keep)),
             ..Default::default()
         };
         if keep_cols.len() == 1 {
             let j = keep_cols[0];
             let out: Vec<Real> = keep_rows.iter().map(|&i| {
-                let v = m.data[j * m.nrow + i];
+                let v = cell(i, j);
                 if v.is_nan() { None } else { Some(v) }
             }).collect();
             return Ok(RVal::Numeric(out.into(), named(&m.row_names, &keep_rows)));
@@ -255,7 +271,7 @@ impl Engine {
         if keep_rows.len() == 1 {
             let i = keep_rows[0];
             let out: Vec<Real> = keep_cols.iter().map(|&j| {
-                let v = m.data[j * m.nrow + i];
+                let v = cell(i, j);
                 if v.is_nan() { None } else { Some(v) }
             }).collect();
             return Ok(RVal::Numeric(out.into(), named(&m.col_names, &keep_cols)));
@@ -264,15 +280,15 @@ impl Engine {
         let mut data = Vec::with_capacity(keep_rows.len() * keep_cols.len());
         for &j in &keep_cols {
             for &i in &keep_rows {
-                data.push(m.data[j * m.nrow + i]);
+                data.push(cell(i, j));
             }
         }
         let mut out = Matrix::new(data, keep_rows.len(), keep_cols.len());
         if let Some(cn) = &m.col_names {
-            out.col_names = Some(keep_cols.iter().map(|&j| cn[j].clone()).collect());
+            out.col_names = Some(labels(cn, &keep_cols));
         }
         if let Some(rn) = &m.row_names {
-            out.row_names = Some(keep_rows.iter().map(|&i| rn[i].clone()).collect());
+            out.row_names = Some(labels(rn, &keep_rows));
         }
         Ok(RVal::Matrix(out))
     }
@@ -336,14 +352,23 @@ impl Engine {
 
     fn index_plain(&self, obj: &RVal, idx: &RVal) -> Result<RVal, R2Err> { match idx { RVal::Logical(mask,_) => self.logical_sub(obj,mask), RVal::Factor(f) => { let pos: Vec<Real> = f.codes.iter().map(|&c| c.map(|i| i as f64 + 1.0)).collect(); self.pos_sub(obj, &pos) } _ => { let pos = self.as_reals(idx)?; if pos.iter().any(|p| matches!(p, Some(v) if *v < 0.0)) { let keep = self.resolve_subscript(idx, r2_types::rval_length(obj))?; let pos1: Vec<Real> = keep.iter().map(|&i| Some((i+1) as f64)).collect(); self.pos_sub(obj, &pos1) } else { self.pos_sub(obj,&pos) } } } }
     fn pos_sub(&self, obj: &RVal, pos: &[Real]) -> Result<RVal, R2Err> { match obj { RVal::Numeric(v,_) => { let mut r = Vec::new(); for p in pos { match p { Some(i) => { let i = *i as usize; if i==0 { continue; } if i>v.len() { r.push(None); } else { r.push(v[i-1]); } } None => r.push(None), } } Ok(RVal::Numeric(r.into(), Attrs::default())) } RVal::Character(v,_) => { let mut r = Vec::new(); for p in pos { match p { Some(i) => { let i = *i as usize; if i==0 { continue; } if i>v.len() { r.push(None); } else { r.push(v[i-1].clone()); } } None => r.push(None), } } Ok(RVal::Character(r.into(), Attrs::default())) } RVal::Integer(v,_) => { let mut r = Vec::new(); for p in pos { match p { Some(i) => { let i = *i as usize; if i==0 { continue; } if i>v.len() { r.push(None); } else { r.push(v[i-1]); } } None => r.push(None), } } Ok(RVal::Integer(r.into(), Attrs::default())) } RVal::Logical(v,_) => { let mut r = Vec::new(); for p in pos { match p { Some(i) => { let i = *i as usize; if i==0 { continue; } if i>v.len() { r.push(None); } else { r.push(v[i-1]); } } None => r.push(None), } } Ok(RVal::Logical(r.into(), Attrs::default())) } RVal::Factor(fc) => { let mut codes = Vec::new(); for p in pos { match p { Some(i) => { let i = *i as usize; if i==0||i>fc.codes.len() { codes.push(None); } else { codes.push(fc.codes[i-1]); } } None => codes.push(None), } } let mut nf = fc.clone(); nf.codes = codes; Ok(RVal::Factor(nf)) } RVal::Single(..)|RVal::Raw(..)|RVal::List(..)|RVal::DataFrame(..)|RVal::Matrix(..)|RVal::Tensor(..)|RVal::Formula(..)|RVal::Closure(..)|RVal::BuiltinFn(..)|RVal::Lang(..)|RVal::TypeDef(..)|RVal::TypeInstance(..)|RVal::Null|RVal::Env(..) => err!(Index,"cannot subset {}",obj.type_name()), } }
-    fn logical_sub(&self, obj: &RVal, mask: &[Logical]) -> Result<RVal, R2Err> { match obj { RVal::Numeric(v,_) => Ok(RVal::Numeric(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(*val) } else { None }).collect(), Attrs::default())), RVal::Integer(v,_) => Ok(RVal::Integer(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(*val) } else { None }).collect(), Attrs::default())), RVal::Character(v,_) => Ok(RVal::Character(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(val.clone()) } else { None }).collect(), Attrs::default())), RVal::Logical(v,_) => Ok(RVal::Logical(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(*val) } else { None }).collect(), Attrs::default())), RVal::Factor(fc) => { let mut nf = fc.clone(); nf.codes = fc.codes.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(c,m)| if *m==Some(true) { Some(*c) } else { None }).collect(); Ok(RVal::Factor(nf)) }, RVal::Single(..)|RVal::Raw(..)|RVal::List(..)|RVal::DataFrame(..)|RVal::Matrix(..)|RVal::Tensor(..)|RVal::Formula(..)|RVal::Closure(..)|RVal::BuiltinFn(..)|RVal::Lang(..)|RVal::TypeDef(..)|RVal::TypeInstance(..)|RVal::Null|RVal::Env(..) => err!(Index,"logical subset not impl for {}",obj.type_name()) } }
+    fn logical_sub(&self, obj: &RVal, mask: &[Logical]) -> Result<RVal, R2Err> { match obj {
+        RVal::Numeric(v,_) => Ok(RVal::Numeric(match v.dense_form() {
+            Some(c) if c.is_dense() => Reals::from_dense_f64(r2_kernel::pick(c.values(), mask)),
+            _ => r2_kernel::pick::<Real>(v, mask).into(),
+        }, Attrs::default())),
+        RVal::Integer(v,_) => Ok(RVal::Integer(match v.dense_form() {
+            Some(c) if c.is_dense() => Ints::from_dense_i32(r2_kernel::pick(c.values(), mask)),
+            _ => r2_kernel::pick::<Integer>(v, mask).into(),
+        }, Attrs::default())),
+        RVal::Character(v,_) => Ok(RVal::Character(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(val.clone()) } else { None }).collect(), Attrs::default())), RVal::Logical(v,_) => Ok(RVal::Logical(v.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(val,m)| if *m==Some(true) { Some(*val) } else { None }).collect(), Attrs::default())), RVal::Factor(fc) => { let mut nf = fc.clone(); nf.codes = fc.codes.iter().zip(mask.iter().chain(std::iter::repeat(&None))).filter_map(|(c,m)| if *m==Some(true) { Some(*c) } else { None }).collect(); Ok(RVal::Factor(nf)) }, RVal::Single(..)|RVal::Raw(..)|RVal::List(..)|RVal::DataFrame(..)|RVal::Matrix(..)|RVal::Tensor(..)|RVal::Formula(..)|RVal::Closure(..)|RVal::BuiltinFn(..)|RVal::Lang(..)|RVal::TypeDef(..)|RVal::TypeInstance(..)|RVal::Null|RVal::Env(..) => err!(Index,"logical subset not impl for {}",obj.type_name()) } }
     fn index_df(&self, df: &DataFrame, row: &Option<RVal>, col: &Option<RVal>, drop: Option<bool>) -> Result<RVal, R2Err> {
         // Determine which rows to keep
         let nrow = df.nrow();
         let keep_rows: Vec<usize> = match row {
             None => (0..nrow).collect(), // all rows
             Some(RVal::Logical(mask, _)) => {
-                mask.iter().enumerate().filter_map(|(i, m)| if *m == Some(true) { Some(i) } else { None }).collect()
+                mask_positions(mask, nrow) // a row whose test is NA comes out as a row of NA
             }
             Some(idx) => self.resolve_subscript(idx, nrow)?,
         };
@@ -376,10 +401,17 @@ impl Engine {
         }).collect();
 
         // the rows keep their names, "153" for the 153rd, as in R
+        // and the rows of NA are called NA, NA.1, NA.2
+        let mut absent = 0;
+        let mut label = |i: usize, own: &dyn Fn(usize) -> Arc<str>| -> Arc<str> {
+            if i != ABSENT { return own(i); }
+            absent += 1;
+            if absent == 1 { Arc::from("NA") } else { Arc::from(format!("NA.{}", absent - 1)) }
+        };
         let row_names = match (&df.row_names, row.is_some()) {
-            (Some(rn), _) => Some(keep_rows.iter().map(|&i| rn[i].clone()).collect()),
+            (Some(rn), _) => Some(keep_rows.iter().map(|&i| label(i, &|i| rn[i].clone())).collect()),
             (None, true) if keep_rows.iter().enumerate().any(|(k, &i)| k != i) =>
-                Some(keep_rows.iter().map(|&i| Arc::from((i + 1).to_string().as_str())).collect()),
+                Some(keep_rows.iter().map(|&i| label(i, &|i| Arc::from((i + 1).to_string()))).collect()),
             _ => None,
         };
         Ok(RVal::DataFrame(DataFrame { columns: new_cols, row_names }))
@@ -425,6 +457,18 @@ fn element_names(obj: &RVal) -> Option<Vec<Arc<str>>> {
         }
         _ => None,
     }
+}
+
+/// Stands for a row or column whose test is NA: its cells are NA.
+const ABSENT: usize = usize::MAX;
+
+/// The 0-based positions along an axis of `n` where `mask` is TRUE, the mask
+/// repeated to fill the axis; `ABSENT` where it is NA.
+fn mask_positions(mask: &[Logical], n: usize) -> Vec<usize> {
+    if mask.is_empty() { return Vec::new(); }
+    let pick = |(i, m): (usize, &Logical)| match m { Some(true) => Some(i), Some(false) => None, None => Some(ABSENT) };
+    if mask.len() >= n { return mask[..n].iter().enumerate().filter_map(pick).collect(); }
+    mask.iter().cycle().take(n).enumerate().filter_map(pick).collect()
 }
 
 /// What `[` keeps of a vector's attributes: its names, with `<NA>` for what was

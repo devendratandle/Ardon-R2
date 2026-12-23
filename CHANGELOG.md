@@ -8,6 +8,24 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Faster comparisons, and logical masks as in R — 2026-12-24
+
+- **Comparing numbers is about 10x faster** (`x > 2`, `x == y`, matrices and data
+  frames too), and `&` and `|` about 30x. `which(x > 2)`, `x[x > 2]`, `sum(x > 2)`,
+  `ifelse` and `m[m > 2]` gain 2 to 8x.
+
+**Wrong answers fixed**
+
+- `any(FALSE, TRUE)` was FALSE and `all(TRUE, FALSE)` was TRUE: only the first
+  argument was read. Both now read every argument, give NA when a missing value
+  leaves the answer open, and take `na.rm = TRUE`.
+- `df[c(TRUE, FALSE), ]` and `m[c(TRUE, FALSE), ]` repeat the mask down the rows;
+  they returned one row. `df[, c(FALSE, TRUE)]` gives the second column, not the first.
+- `df[df$a > 1, ]` shows a row of NA where the test is NA, as R does; the row was
+  dropped. `subset()` still drops it, as in R.
+- `NA^0` and `1^NA` are 1.
+- Missing text in a data frame prints as `<NA>`.
+
 ### Matrices of text and logical cells — 2026-12-23
 
 - **`matrix()` takes text**, and logical data stays logical. `cbind`, `rbind`,

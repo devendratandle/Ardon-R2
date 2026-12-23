@@ -90,6 +90,7 @@ mod registry;
 mod registry_tables;
 mod packages;
 mod ops;
+mod ops_compare;    // comparisons of numbers, `&` and `|`
 mod ops_attrs;  // what operators carry besides values: names, dim, date arithmetic
 mod recycle;        // operand lengths and shapes: what recycles, warns or stops
 mod ops_frame;      // operators on data frames and factors

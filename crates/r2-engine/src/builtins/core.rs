@@ -281,17 +281,17 @@ pub(crate) fn bi_rep(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 pub(crate) fn bi_which(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a,0);
     let RVal::Logical(v, at) = &x else { return err!(Type, "which requires logical") };
-    let hits: Vec<usize> = v.iter().enumerate().filter(|(_, b)| **b == Some(true)).map(|(i, _)| i).collect();
+    let hits = r2_kernel::positions(v);
     let arr_ind = gn(a,"arr.ind").map(|b| matches!(b, RVal::Logical(ref l, _) if l.first() == Some(&Some(true)))).unwrap_or(false);
     if let (true, Some(&[nrow, _])) = (arr_ind, at.dim.as_deref()) {
-        let mut data: Vec<f64> = hits.iter().map(|i| (i % nrow + 1) as f64).collect();
-        data.extend(hits.iter().map(|i| (i / nrow + 1) as f64));
+        let mut data: Vec<f64> = hits.iter().map(|&i| ((i as usize - 1) % nrow + 1) as f64).collect();
+        data.extend(hits.iter().map(|&i| ((i as usize - 1) / nrow + 1) as f64));
         let mut m = Matrix::new(data, hits.len(), 2);
         m.col_names = Some(vec![Arc::from("row"), Arc::from("col")]);
         return Ok(RVal::Matrix(m));
     }
-    let names = at.names.as_ref().map(|n| hits.iter().map(|&i| n[i].clone()).collect());
-    Ok(RVal::Integer(hits.iter().map(|&i| Some(i as i32 + 1)).collect(), Attrs { names, ..Default::default() }))
+    let names = at.names.as_ref().map(|n| hits.iter().map(|&i| n[i as usize - 1].clone()).collect());
+    Ok(RVal::Integer(Ints::from_dense_i32(hits), Attrs { names, ..Default::default() }))
 }
 // Phase K.2: map-kernel dispatch — Rayon decision lives below this layer.
 /// R "Math group" shape preservation: element-wise math keeps the input's

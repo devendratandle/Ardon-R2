@@ -125,9 +125,10 @@ impl Engine {
         for (j, (name, _)) in df.columns.iter().enumerate() {
             let out = self.binary_op(op, &l.column(j, nrow), &r.column(j, nrow))?;
             if arithmetic { columns.push((name.clone(), out)); continue; }
-            let out = out.as_logicals()?;
+            let RVal::Logical(out, _) = out else { return err!(Runtime, "'{}' did not give logical values", op_name(op)) };
             // a comparison with nothing is unknown in every row
-            if out.is_empty() { cells.extend(vec![None; nrow]); } else { cells.extend(out); }
+            if j == 0 { cells.reserve_exact(nrow * ncol); }
+            if out.is_empty() { cells.resize(cells.len() + nrow, None); } else { cells.extend_from_slice(&out); }
         }
         if !arithmetic { return Ok(Some(logical_matrix(df, cells))); }
         let row_names = match (lhs, rhs) {
@@ -228,12 +229,25 @@ fn is_mask(df: &DataFrame, idx: &RVal) -> bool {
     matches!(idx, RVal::Logical(..)) && shape_of(idx).is_some_and(|s| s.nrow == df.nrow() && s.ncol == df.ncol())
 }
 
+/// `frame_masked` when nothing is missing and every column holds doubles.
+fn masked_dense(df: &DataFrame, mask: &[Logical], nrow: usize) -> Option<RVal> {
+    if nrow == 0 || mask.iter().any(|m| m.is_none()) { return None; }
+    let mut out = Vec::new();
+    for ((_, col), part) in df.columns.iter().zip(mask.chunks(nrow)) {
+        let RVal::Numeric(x, _) = col else { return None };
+        let cells = x.dense_form().filter(|c| c.is_dense())?;
+        out.extend(r2_kernel::pick(cells.values(), part));
+    }
+    Some(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()))
+}
+
 /// `df[mask]`: the cells where it is TRUE, column by column (NA where it is
 /// NA): numbers, or text when any column holds text.
 pub(crate) fn frame_masked(df: &DataFrame, idx: &RVal) -> Option<RVal> {
     if !is_mask(df, idx) { return None; }
     let RVal::Logical(mask, _) = idx else { return None };
     let nrow = df.nrow();
+    if let Some(out) = masked_dense(df, mask, nrow) { return Some(out); }
     let all = |f: fn(&RVal) -> bool| df.columns.iter().all(|(_, c)| f(c));
     let numeric = all(number_like);
     let logical = all(|c| matches!(c, RVal::Logical(..)));

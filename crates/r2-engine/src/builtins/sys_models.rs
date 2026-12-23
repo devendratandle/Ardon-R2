@@ -749,15 +749,26 @@ pub(crate) fn bi_range(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 }
 
 
-pub(crate) fn bi_any(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_logicals(&gv(a,0))?;
-    Ok(rbool(v.iter().any(|x| *x == Some(true))))
+/// `any` and `all` over every argument: `decides` settles the answer as soon
+/// as it is seen; otherwise a missing value leaves it NA unless `na.rm`.
+fn any_all(a: &[EvalArg], decides: bool) -> Result<RVal, R2Err> {
+    use r2_types::na::{data_args, na_rm, Na};
+    let skip_na = na_rm(a)? == Na::Remove;
+    let mut missing = false;
+    for arg in data_args(a) {
+        let own;
+        let v: &[Logical] = match &arg.value { RVal::Logical(x, _) => x, other => { own = other.as_logicals()?; &own } };
+        for x in v {
+            if *x == Some(decides) { return Ok(rbool(decides)); }
+            missing |= x.is_none();
+        }
+    }
+    Ok(if missing && !skip_na { RVal::Logical(vec![None].into(), Attrs::default()) } else { rbool(!decides) })
 }
 
-pub(crate) fn bi_all(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let v = e.as_logicals(&gv(a,0))?;
-    Ok(rbool(v.iter().all(|x| *x == Some(true))))
-}
+pub(crate) fn bi_any(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { any_all(a, true) }
+
+pub(crate) fn bi_all(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { any_all(a, false) }
 
 // ═══════════════════════════════════════════════════════════════════════
 // sprintf(), trimws(), startsWith(), endsWith(), nrow/ncol for matrix

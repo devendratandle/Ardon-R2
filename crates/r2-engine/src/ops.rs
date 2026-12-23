@@ -95,54 +95,13 @@ impl Engine {
         // double `&&` → Token::AndShort. So:
         //   - `BinOp::And` / `BinOp::Or`           → R's `&` / `|`  (elementwise)
         //   - `BinOp::AndShort` / `BinOp::OrShort` → R's `&&` / `||` (scalar short-circuit)
-        if matches!(op, BinOp::AndShort | BinOp::OrShort | BinOp::And | BinOp::Or) {
-            let l = self.as_logicals(lhs)?;
-            let r = self.as_logicals(rhs)?;
+        if matches!(op, BinOp::And | BinOp::Or) { return self.logic_elementwise(op == BinOp::Or, lhs, rhs); }
+        if matches!(op, BinOp::AndShort | BinOp::OrShort) {
             // Scalar short-circuit forms `&&` / `||`: take first element of each side.
-            if matches!(op, BinOp::AndShort | BinOp::OrShort) {
-                let a = l.first().copied().flatten();
-                let b = r.first().copied().flatten();
-                let result = match op {
-                    BinOp::AndShort => match (a, b) {
-                        (Some(false), _) | (_, Some(false)) => Some(false),
-                        (Some(true), Some(true)) => Some(true),
-                        _ => None, // any NA with non-FALSE → NA
-                    },
-                    BinOp::OrShort => match (a, b) {
-                        (Some(true), _) | (_, Some(true)) => Some(true),
-                        (Some(false), Some(false)) => Some(false),
-                        _ => None,
-                    },
-                    _ => unreachable!(),
-                };
-                return Ok(RVal::Logical(vec![result].into(), Attrs::default()));
-            }
-            // Elementwise vector forms `&` and `|`.
-            let (ll, rl) = (l.len(), r.len());
-            if ll == 0 || rl == 0 {
-                return Ok(RVal::Logical(Vec::<Logical>::new().into(), Attrs::default()));
-            }
-            let len = self.recycled_len(ll, rl)?;
-            let out: Vec<Logical> = (0..len).map(|i| {
-                let a = l[i % ll];
-                let b = r[i % rl];
-                match op {
-                    // R: TRUE & NA = NA; FALSE & NA = FALSE; NA & NA = NA
-                    BinOp::And => match (a, b) {
-                        (Some(false), _) | (_, Some(false)) => Some(false),
-                        (Some(true), Some(true)) => Some(true),
-                        _ => None,
-                    },
-                    // R: TRUE | NA = TRUE; FALSE | NA = NA; NA | NA = NA
-                    BinOp::Or => match (a, b) {
-                        (Some(true), _) | (_, Some(true)) => Some(true),
-                        (Some(false), Some(false)) => Some(false),
-                        _ => None,
-                    },
-                    _ => unreachable!(),
-                }
-            }).collect();
-            return Ok(RVal::Logical(out.into(), Attrs::default()));
+            let a = self.as_logicals(lhs)?.first().copied().flatten();
+            let b = self.as_logicals(rhs)?.first().copied().flatten();
+            let result = if op == BinOp::OrShort { r2_kernel::or3(a, b) } else { r2_kernel::and3(a, b) };
+            return Ok(RVal::Logical(vec![result].into(), Attrs::default()));
         }
 
         // ── Phase F.7: Single (f32) promotion semantics ────────────────
@@ -212,9 +171,11 @@ impl Engine {
                         let out = r2_kernel::binary_dense(kernel_op(op), ac.values(), bc.values());
                         return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
                     }
-                    let result = match arrow_op { Some(o) => ac.binary(o, &bc), None => ac.binary_with(&bc, r2_kernel::smath::pow) }
-                        .map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
-                    return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
+                    // a power with NA goes the general way: NA^0 is 1
+                    if let Some(o) = arrow_op {
+                        let result = ac.binary(o, &bc).map_err(|e| R2Err { msg: e, kind: ErrKind::Runtime })?;
+                        return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
+                    }
                 }
                 // A shorter vector recycled over a longer one: laid out to the
                 // full length, then the same dense kernel.
@@ -249,8 +210,9 @@ impl Engine {
                             let out = r2_kernel::binary_dense_scalar(kernel_op(op), ac.values(), s);
                             return Ok(RVal::Numeric(Reals::from_dense_f64(out), Attrs::default()));
                         }
-                        let result = match arrow_op { Some(o) => ac.binary_scalar(o, s), None => ac.binary_scalar_with(s, r2_kernel::smath::pow) };
-                        return Ok(RVal::Numeric(Reals::from_columnar(result), Attrs::default()));
+                        if let Some(o) = arrow_op {
+                            return Ok(RVal::Numeric(Reals::from_columnar(ac.binary_scalar(o, s)), Attrs::default()));
+                        }
                     }
                 }
             }
@@ -299,6 +261,14 @@ impl Engine {
                 };
                 return Ok(RVal::Logical(out.into(), Attrs::default()));
             }
+            if ll == rl && matches!(op, BinOp::Eq | BinOp::Ne) {
+                let same = op == BinOp::Eq;
+                let out: Vec<Logical> = ls.iter().zip(rs.iter()).map(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => Some(r2_types::str_eq(a, b) == same),
+                    _ => None,
+                }).collect();
+                return Ok(RVal::Logical(out.into(), Attrs::default()));
+            }
             let len = self.recycled_len(ll, rl)?;
             let out: Vec<Logical> = (0..len).map(|i| match (&ls[i % ll], &rs[i % rl]) {
                 (Some(a), Some(b)) => Some(match op {
@@ -315,20 +285,24 @@ impl Engine {
         if matches!(lhs, RVal::Character(..)) || matches!(rhs, RVal::Character(..)) {
             return err!(Runtime, "non-numeric argument to binary operator");
         }
+        if let Some(out) = self.compare_numbers(op, lhs, rhs)? { return Ok(out); }
         let l = self.as_reals(lhs)?; let r = self.as_reals(rhs)?;
         let (ll, rl) = (l.len(), r.len());
         // a zero-length operand gives a zero-length result, as in R
         let len = self.recycled_len(ll, rl)?;
         match op {
-            BinOp::Eq|BinOp::Ne|BinOp::Lt|BinOp::Gt|BinOp::Le|BinOp::Ge => {
-                let r: Vec<Logical> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => if a.is_nan() || b.is_nan() { None } else { Some(match op { BinOp::Eq => a==b, BinOp::Ne => a!=b, BinOp::Lt => a<b, BinOp::Gt => a>b, BinOp::Le => a<=b, BinOp::Ge => a>=b, _ => false }) }, _ => None } }).collect();
-                Ok(RVal::Logical(r.into(), Attrs::default()))
-            }
+            // NA^0 and 1^NA are 1, whatever the missing value was
+            BinOp::Pow => Ok(RVal::Numeric((0..len).map(|i| match (l[i % ll], r[i % rl]) {
+                (Some(a), Some(b)) => Some(smath::pow(a, b)),
+                (None, Some(b)) if b == 0.0 => Some(1.0),
+                (Some(a), None) if a == 1.0 => Some(1.0),
+                _ => None,
+            }).collect(), Attrs::default())),
             _ => {
                 // R semantics: division by zero is IEEE (1/0 = Inf, 0/0 = NaN),
                 // never an error. %% is FLOORED modulo (sign of the divisor):
                 // -7 %% 3 = 2, matching R, not Rust's truncated `%`.
-                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Pow => smath::pow(a, b), BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
+                let r: Vec<Real> = (0..len).map(|i| { let (a,b) = (l[i%ll], r[i%rl]); match (a,b) { (Some(a),Some(b)) => Some(match op { BinOp::Add => a+b, BinOp::Sub => a-b, BinOp::Mul => a*b, BinOp::Div => a/b, BinOp::Mod => a - (a/b).floor()*b, BinOp::IntDiv => (a/b).floor(), _ => 0.0 }), _ => None } }).collect(); Ok(RVal::Numeric(r.into(), Attrs::default()))
             }
         }
     }

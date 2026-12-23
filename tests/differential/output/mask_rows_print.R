@@ -1,0 +1,10 @@
+# Rows and cells chosen by a mask, printed: rows of NA, <NA> for missing text.
+d <- data.frame(a = c(1, 2, NA, 4, 5), b = c("p", "q", NA, "s", "t"))
+print(d)
+print(d[c(TRUE, FALSE), ])
+print(d[d$a > 1, ])
+print(d[c(TRUE, NA, FALSE, NA, TRUE), ])
+print(subset(d, a > 1))
+m <- matrix(1:6, 3, dimnames = list(c("x", "y", "z"), NULL))
+print(m[c(TRUE, FALSE), ])
+print(m > 2)
