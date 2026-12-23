@@ -8,6 +8,27 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### rpois() and rbinom() give R's numbers; every generator is faster — 2026-12-23
+
+- After `set.seed(k)`, `rpois` and `rbinom` now draw the numbers R draws. They
+  had the right distribution but their own numbers, so **a seeded script that
+  uses either gets different numbers than in v0.4.3**, now the same as in R.
+  `rbinom` with a `size` that is not a whole number gives NA, as R.
+- A count above the integer range (`rpois(3, 1e10)`) is returned as a double,
+  as R does; it was NA.
+- `rbinom` keeps the right distribution at very large sizes, where R 4.6.2
+  returns about three times too many far-tail values
+  (`docs/KNOWN_LIMITATIONS.md`).
+- Time per value on a 6-core laptop, 2 million values, before / now / R 4.6.2,
+  in ns: `runif` 21 / 9 / 15, `rnorm` 42 / 21 / 45, `rpois(4)` 98 / 29 / 30,
+  `rbinom(10)` 183 / 32 / 60, `rbinom(200)` 3586 / 71 / 95, `rlnorm`
+  52 / 23 / 70, `rweibull` 29 / 11 / 60, `rlogis` 24 / 11 / 40, `rcauchy`
+  40 / 12 / 30. The other generators take 0.6 to 0.9 of their old time. With a
+  different parameter for every value, `rnorm` is level with R (30 ns) and
+  `rpois` and `rbinom` are still 1.3 to 1.4 times slower than R.
+- `format(x, trim = TRUE)` drops the padding of numbers and logicals; the
+  argument was ignored.
+
 ### args() names a builtin's arguments — 2026-12-23
 
 - `args(rapply)`, or printing `rapply`, now shows `function(object, f,

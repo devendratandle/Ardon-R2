@@ -27,7 +27,7 @@ to be worse than documented and was fixed here rather than scheduled.
 | `ecdf(x)` is not implemented (the last item of the old `MISSING_FUNCTIONS.md` roadmap; the other 15 shipped) | Low | **next release** |
 | Mixed-effects models — `lmer` fits one random intercept, `(1\|group)`; random slopes and crossed or nested terms stop with an error | Medium | **v0.5.0** |
 | Addon package system (load R2-script packages; optional-domain feature flags) | Medium — ecosystem | **v0.5.0** |
-| `rgamma`, `rbeta`, `rbinom`, `rpois` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
+| `rgamma`, `rbeta` and the generators built on them (`rchisq`, `rt`, `rf`, `rgeom`, `rnbinom`, `rhyper`) draw the right distribution but not R's numbers after `set.seed` (their algorithms are not R's); `sample(replace = TRUE, prob =)` with more than 200 non-negligible probabilities likewise (R switches to Walker's alias). `runif`, `rnorm`, `rexp`, `rpois`, `rbinom`, `rweibull`, `rlnorm`, `rcauchy`, `rlogis` and `sample` match R exactly | Medium — reproducibility against R | **v0.5.0** |
 | `hist(breaks = "Scott" / "FD" / a function)` is not supported (Sturges, a number of cells or a vector of breaks are); `hist(x, plot = FALSE)` typed at the console does not print the object (assign it); `freq =` / `right =` / `include.lowest =` are not read | Low | **next release** |
 | Parquet corpora must be converted first (`r2-arrow/parquet_io.rs` is unwired from training) | Low — memmap path now ships | **v0.5.0** |
 | LLM tokens have no end-of-text marker, so `llm.generate` runs on past a learned answer for the `n` it was asked for | Medium — fine-tuned answers need trimming | **next release** |
@@ -178,6 +178,12 @@ answer `class()` more simply than in R:
 - **`shapiro.test` is approximate.** Neither `W` nor the p-value comes from
   Royston's algorithm: for `c(2.1, 3.4, 1.9, 5.6, 4.4, 3.8, 2.7)` R2 gives
   W = 0.938, p = 0.715 where R gives 0.956 and 0.785.
+- **`rbinom` at very large sizes differs from R on purpose.** When a value lies
+  more than 46,340 from the mode, R 4.6.2 squares that distance in a 32-bit
+  integer; it overflows and R accepts every candidate. With `size = 1e9`,
+  `prob = 0.4`, R puts 0.0084 of its values out there; the exact share
+  (`pbinom`) is 0.0028 and R2 gives 0.0028. The numbers match R's while
+  `size * prob * (1 - prob)` is below about 3e7.
 - **Non-central distributions** (`ncp != 0` in the chi-squared, t, F and beta
   functions) are not implemented and say so with an error.
 - **`lmer` fits one random intercept only.** `lmer(y ~ x + (1|g))` gives the

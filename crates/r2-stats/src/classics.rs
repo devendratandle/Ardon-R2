@@ -168,10 +168,15 @@ pub fn bi_qbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
         if binom_bad(n, pb) { return f64::NAN; }
         let n = n.round();
         let Some((t_lo, t_up)) = p_in(pr, lower, logp) else { return f64::NAN };
-        if pb == 0.0 || n == 0.0 || t_lo == f64::NEG_INFINITY { return 0.0; }
-        if pb == 1.0 || t_up == f64::NEG_INFINITY { return n; }
-        discrete_q(n * pb, 0.0, n, |k| { let (lp, lq) = binom_tails(k, n, pb); reached(lp, lq, t_lo, t_up) })
+        qbinom_tails(t_lo, t_up, n, pb)
     })
+}
+
+/// The binomial quantile, from the logs of both tail probabilities.
+pub(crate) fn qbinom_tails(t_lo: f64, t_up: f64, n: f64, pb: f64) -> f64 {
+    if pb == 0.0 || n == 0.0 || t_lo == f64::NEG_INFINITY { return 0.0; }
+    if pb == 1.0 || t_up == f64::NEG_INFINITY { return n; }
+    discrete_q(n * pb, 0.0, n, |k| { let (lp, lq) = binom_tails(k, n, pb); reached(lp, lq, t_lo, t_up) })
 }
 
 // ── Poisson ─────────────────────────────────────────────────────────────

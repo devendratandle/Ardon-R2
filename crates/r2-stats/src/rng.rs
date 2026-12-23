@@ -86,6 +86,12 @@ pub fn next_random() -> f64 {
     crate::mt::unif_rand()
 }
 
+/// Run a generator's loop holding the session stream (`mt::hold`). A worker
+/// draws from its own stream and must not make the others wait.
+pub(crate) fn hold_stream<R>(f: impl FnOnce() -> R) -> R {
+    if WORKER_SEED.with(|c| c.get()).is_some() { f() } else { crate::mt::hold(f) }
+}
+
 /// Advance a CALLER-OWNED seed (no shared state). Use in parallel sections
 /// where each thread carries its own seed.
 pub fn parallel_random(seed: &mut u64) -> f64 {

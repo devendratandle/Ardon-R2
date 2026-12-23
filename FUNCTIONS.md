@@ -236,8 +236,8 @@ manova(formula,data) Multivariate ANOVA
 confint(model, level=0.95)  Coefficient confidence intervals as a p x 2 matrix (t quantile for lm, normal for glm)
 rnorm(n)        Random normal
 runif(n)        Random uniform
-rbinom(n,size,prob) Random binomial
-rpois(n,lambda) Random Poisson
+rbinom(n,size,prob) Random binomial (R's numbers after set.seed)
+rpois(n,lambda) Random Poisson (R's numbers after set.seed)
 dnorm(x)        Normal density
 pnorm(x)        Normal CDF
 qnorm(p)        Normal quantile

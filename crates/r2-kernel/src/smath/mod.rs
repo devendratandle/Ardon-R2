@@ -12,6 +12,9 @@
 //! for step, so a value gets the same bits alone or inside a vector.
 //! Special values follow C99 Annex F, as R gets them from its libm.
 
+// `(x - x) / (x - x)` is how fdlibm raises NaN; pi/2 is split into exact parts.
+#![allow(clippy::eq_op, clippy::approx_constant)]
+
 mod explog;
 mod inverse;
 mod pio2;

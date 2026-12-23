@@ -410,6 +410,10 @@ pub(crate) fn bi_format(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
         RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) => at.names.clone(),
         _ => None,
     };
+    // `trim = TRUE`: numbers and logicals without the common width's padding.
+    let trim = matches!(v, RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..))
+        && gn(a, "trim").is_some_and(|x| matches!(e.scalar_f64(&x), Ok(Some(t)) if t != 0.0));
+    let strs: Vec<String> = if trim { strs.iter().map(|s| s.trim_start().to_string()).collect() } else { strs };
     Ok(RVal::Character(strs.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(),
         Attrs { names, ..Default::default() }))
 }

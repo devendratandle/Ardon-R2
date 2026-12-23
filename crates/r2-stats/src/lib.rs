@@ -59,6 +59,7 @@ pub mod models;
 pub mod anova_lm;
 pub mod rng;
 pub mod mt;
+pub(crate) mod rcounts;
 pub mod sample;
 pub mod terms;
 pub mod strata;

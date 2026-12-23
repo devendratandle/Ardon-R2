@@ -154,7 +154,7 @@ pub fn bi_sample(a: &[EvalArg]) -> Result<RVal, R2Err> {
         Some(v) => Some(v.as_reals()?.iter().map(|p| p.unwrap_or(f64::NAN)).collect()),
     };
     if n == 0 && size > 0 { return Err(err("cannot take a sample larger than the population when 'replace = FALSE'")); }
-    let idx = indices(n, size, replace, prob)?;
+    let idx = crate::rng::hold_stream(|| indices(n, size, replace, prob))?;
     if int_pop.is_some() {
         return Ok(RVal::Integer(idx.iter().map(|&i| Some(i as i32 + 1)).collect::<Vec<_>>().into(), Attrs::default()));
     }
