@@ -109,19 +109,38 @@ impl Lexer {
     /// like a path pasted from Explorer with SINGLE backslashes —
     /// `C:\Users\...` or `\\server\share`? R reads `\U`, `\n`, `\t` in such
     /// a string as escapes (an error, or the wrong path); R2 reads it
-    /// literally. Correctly escaped R (`"C:\\Users"`, `"\\\\server"`) does
+    /// literally. A network path counts only when R would reject the string,
+    /// so `"\\d+"`, `"\\."` and `"\\hline\n"` stay R. Correctly escaped R (`"C:\\Users"`, `"\\\\server"`) does
     /// not match, so it keeps R's meaning; other platforms follow R.
-    fn is_pasted_windows_path(&self) -> bool {
+    fn is_pasted_windows_path(&self, q: char) -> bool {
         if !cfg!(windows) { return false; }
         let at = |k: usize| self.src.get(self.pos + k).copied();
         let drive = matches!(at(0), Some(c) if c.is_ascii_alphabetic()) && at(1) == Some(':')
             && at(2) == Some('\\') && at(3) != Some('\\');
-        let unc = at(0) == Some('\\') && at(1) == Some('\\') && !matches!(at(2), Some('\\') | None);
+        let unc = at(0) == Some('\\') && at(1) == Some('\\') && {
+            let host = (2..).take_while(|&k| matches!(at(k), Some(c) if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))).count();
+            host >= 2 && at(2 + host) == Some('\\') && self.has_escape_r_rejects(2 + host, q)
+        };
         drive || unc
+    }
+
+    /// Is there, from offset `k` to the closing quote, a backslash before a
+    /// character that is no escape in R?
+    fn has_escape_r_rejects(&self, mut k: usize, q: char) -> bool {
+        while let Some(&c) = self.src.get(self.pos + k) {
+            if c == q { return false; }
+            k += 1;
+            if c != '\\' { continue; }
+            match self.src.get(self.pos + k) {
+                Some('n' | 't' | 'r' | 'a' | 'b' | 'f' | 'v' | '\\' | '"' | '\'' | '`' | ' ' | '\n' | '0'..='7' | 'x' | 'u' | 'U') => k += 1,
+                _ => return true,
+            }
+        }
+        false
     }
     fn read_string(&mut self, q: char) -> Result<Token, LexErr> {
         self.advance(); let mut s = String::new();
-        if self.is_pasted_windows_path() {
+        if self.is_pasted_windows_path(q) {
             loop { match self.advance() {
                 None => return Err(LexErr { msg: "unterminated string".into(), line: self.line, col: self.col }),
                 Some(c) if c == q => return Ok(Token::Str(s)),
@@ -241,6 +260,10 @@ mod tests {
 
     #[test]
     fn r_escapes_are_read() {
+        for (written, read) in [(r#""\\d+""#, r"\d+"), (r#""\\.""#, r"\."), (r#""\\""#, r"\"), (r#""\\bab\\b""#, r"\bab\b"),
+                                (r#""\\hline\n""#, "\\hline\n"), (r#""\\hline\nfoo""#, "\\hline\nfoo"), (r#""\\\\""#, r"\\")] {
+            assert_eq!(string_of(written), read, "{written}");
+        }
         assert_eq!(string_of(r#""say \"hi\"""#), "say \"hi\"");
         assert_eq!(string_of(r#""a\tb\nc""#), "a\tb\nc");
         assert_eq!(string_of(r#""C:\\Users\\deven""#), r"C:\Users\deven");

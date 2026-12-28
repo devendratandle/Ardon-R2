@@ -148,45 +148,49 @@ fn compile_pattern(pattern: &str, fixed: bool, icase: bool) -> Option<regex_lite
 }
 
 /// `ignore.case = TRUE` (grep, grepl, sub, gsub, regexpr, list.files).
-fn ignore_case_arg(a: &[EvalArg]) -> bool {
-    a.iter().find(|x| x.name.as_deref() == Some("ignore.case"))
+fn ignore_case_arg(a: &[EvalArg]) -> bool { flag(a, "ignore.case") }
+
+/// A named TRUE/FALSE argument, FALSE when absent.
+fn flag(a: &[EvalArg], name: &str) -> bool {
+    a.iter().find(|x| x.name.as_deref() == Some(name))
         .and_then(|x| x.value.as_logicals().ok()).and_then(|v| v.first().copied().flatten()).unwrap_or(false)
 }
 
 #[cfg(not(feature = "regex"))]
 fn compile_pattern(_pattern: &str, _fixed: bool, _icase: bool) -> Option<()> { None }
 
-fn fixed_arg(a: &[EvalArg]) -> bool {
-    a.iter().find(|x| x.name.as_ref().map(|n| n.as_ref()) == Some("fixed"))
-        .and_then(|x| match &x.value {
-            RVal::Logical(v, _) => v.first().copied().flatten(),
-            _ => None,
-        }).unwrap_or(false)
-}
+fn fixed_arg(a: &[EvalArg]) -> bool { flag(a, "fixed") }
 
+/// `grep(pattern, x)`: the positions that match, or with `value = TRUE` the
+/// text itself. `invert = TRUE` takes those that do not match.
 pub fn bi_grep(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let pattern = match &gv(a, 0) {
         RVal::Character(v, _) => v.first().and_then(|x| x.as_ref()).map(|s| s.to_string()).unwrap_or_default(),
         _ => return Err(type_err("grep needs pattern")),
     };
-    let x = match &gv(a, 1) {
-        RVal::Character(v, _) => v.clone(),
+    let (x, names) = match &gv(a, 1) {
+        RVal::Character(v, at) => (v.clone(), at.names.clone()),
         _ => return Err(type_err("grep needs character vector")),
     };
+    let invert = flag(a, "invert");
     let fixed = fixed_arg(a);
     let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
-    let indices: Vec<Integer> = x.iter().enumerate().filter_map(|(i, s)| {
-        s.as_ref().and_then(|s| {
-            let hit = match &re {
-                #[cfg(feature = "regex")]
-                Some(re) => re.is_match(s),
-                #[cfg(not(feature = "regex"))]
-                Some(_) => unreachable!(),
-                None => s.contains(pattern.as_str()),
-            };
-            if hit { Some(Some((i + 1) as i32)) } else { None }
-        })
-    }).collect();
+    let hits: Vec<usize> = x.iter().enumerate().filter(|(_, s)| {
+        let hit = s.as_ref().is_some_and(|s| match &re {
+            #[cfg(feature = "regex")]
+            Some(re) => re.is_match(s),
+            #[cfg(not(feature = "regex"))]
+            Some(_) => unreachable!(),
+            None => s.contains(pattern.as_str()),
+        });
+        hit != invert
+    }).map(|(i, _)| i).collect();
+    if flag(a, "value") {
+        let mut attrs = Attrs::default();
+        attrs.names = names.map(|n| hits.iter().map(|&i| n[i].clone()).collect());
+        return Ok(RVal::Character(hits.iter().map(|&i| x[i].clone()).collect(), attrs));
+    }
+    let indices: Vec<Integer> = hits.iter().map(|&i| Some(i as i32 + 1)).collect();
     Ok(RVal::Integer(indices.into(), Attrs::default()))
 }
 
@@ -377,26 +381,53 @@ pub fn bi_regmatches(a: &[EvalArg]) -> Result<RVal, R2Err> {
     }
 }
 
+/// `strsplit(x, split)`: a list, one character vector per string. `split` is
+/// a pattern unless `fixed = TRUE`; an empty one splits into characters.
 pub fn bi_strsplit(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    // R's strsplit returns a LIST (one character vector per input string).
-    // An empty separator splits into individual characters.
-    let strings: Vec<Character> = match &gv(a, 0) {
-        RVal::Character(v, _) => v.to_vec(),
+    let (strings, names) = match &gv(a, 0) {
+        RVal::Character(v, at) => (v.to_vec(), at.names.clone()),
         _ => return Err(type_err("strsplit needs character")),
     };
-    let split = match &gv(a, 1) {
-        RVal::Character(v, _) => v.first().and_then(|x| x.as_ref()).map(|s| s.to_string()).unwrap_or_else(|| " ".into()),
-        _ => " ".into(),
+    let splits: Vec<String> = match gn(a, "split").unwrap_or_else(|| gv(a, 1)) {
+        RVal::Character(v, _) if !v.is_empty() => v.iter().map(|s| s.as_deref().unwrap_or("").to_string()).collect(),
+        _ => vec![String::new()],
     };
-    let items: Vec<(Option<Arc<str>>, RVal)> = strings.iter().map(|s| {
+    let fixed = fixed_arg(a);
+    let compiled: Vec<_> = splits.iter().map(|s| compile_pattern(s, fixed, false)).collect();
+    let mut items: Vec<(Option<Arc<str>>, RVal)> = Vec::with_capacity(strings.len());
+    for (i, s) in strings.iter().enumerate() {
+        let k = i % splits.len();
         let parts: Vec<Character> = match s {
-            Some(st) if split.is_empty() => st.chars().map(|c| Some(Arc::from(c.to_string().as_str()))).collect(),
-            Some(st) => st.split(split.as_str()).map(|p| Some(Arc::from(p))).collect(),
             None => vec![None],
+            Some(st) if splits[k].is_empty() => st.chars().map(|c| Some(Arc::from(c.to_string().as_str()))).collect(),
+            Some(st) => split_at_matches(st, |rest| match &compiled[k] {
+                #[cfg(feature = "regex")]
+                Some(re) => re.find(rest).map(|m| (m.start(), m.end())),
+                #[cfg(not(feature = "regex"))]
+                Some(_) => unreachable!(),
+                None => rest.find(splits[k].as_str()).map(|at| (at, at + splits[k].len())),
+            }).into_iter().map(|p| Some(Arc::from(p))).collect(),
         };
-        (None, RVal::Character(parts.into(), Attrs::default()))
-    }).collect();
+        items.push((names.as_ref().and_then(|n| n.get(i).cloned()), RVal::Character(parts.into(), Attrs::default())));
+    }
     Ok(RVal::list(items))
+}
+
+/// The pieces of `s` between matches, by R's rule: each search starts afresh
+/// on what is left, an empty match takes one character, and nothing follows
+/// a match at the very end.
+fn split_at_matches(s: &str, find: impl Fn(&str) -> Option<(usize, usize)>) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(first) = rest.chars().next() {
+        match find(rest) {
+            Some((_, end)) if end == 0 => { out.push(&rest[..first.len_utf8()]); rest = &rest[first.len_utf8()..]; }
+            Some((start, end)) if end > start => { out.push(&rest[..start]); rest = &rest[end..]; }
+            Some(_) => { out.push(&rest[..first.len_utf8()]); rest = &rest[first.len_utf8()..]; }
+            None => { out.push(rest); break; }
+        }
+    }
+    out
 }
 
 // ─────────────────────────────────────────────────────────────────────
