@@ -53,6 +53,8 @@ about 70 of them are checked against R on NA, NaN, empty and mixed data.
   is NA. `gamma(Inf)` is Inf. `all.equal` finds NA and NaN equal.
 - `r2 --serve` and the editor link read emoji and other characters sent as a
   pair of `\u` escapes; they were dropped.
+- The JIT works on Apple Silicon and ARM Linux (Cranelift 0.134). On GitHub's Mac
+  a 100,000-step loop takes 0.10 ms, 74 ms interpreted.
 - The desktop app sleeps while nothing happens. It redrew without pause: 12% of a
   core here, all cores on a PC that draws on its processor. Now under 1%.
 - `R2_SIMD=sse2`, `avx`, `fma` or `avx2` runs the code an older processor would,

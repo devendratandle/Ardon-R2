@@ -39,7 +39,7 @@ to be worse than documented and was fixed here rather than scheduled.
 | `confint(glm)` is the Wald interval (R's `confint.default`), not the profile-likelihood interval R's `confint.glm` computes | Low — they agree away from the boundary | **v0.5.0** |
 | `format(Sys.time())` prints UTC where R prints local time; `Sys.time() - t` is numeric, not `difftime` | Low | **next release** |
 | Oracle parallelism-threshold auto-calibration (hardware awareness) | Low — perf tuning | **v1.0+** |
-| Apple-Silicon JIT (falls back to interpreter — upstream Cranelift aarch64 PLT) | Low — correct, just slower on ARM Mac | upstream |
+| On ARM a function that is only `x * y` runs about 3-4x slower compiled than the built-in multiply; the `exp`, `log` and matrix kernels there are plain Rust, not hand-written | Low — correct, slower than it could be | **next release** |
 
 ---
 
@@ -224,10 +224,9 @@ viewer and the GUI window. Not yet:
 
 ## Platform
 
-- **Apple Silicon JIT.** Ardon-R2 runs fully on M-series Macs, but the
-  Cranelift JIT falls back to the interpreter there (upstream Cranelift
-  doesn't yet implement aarch64 PLT relocation). Results are identical;
-  only the JIT speedup is unavailable until the upstream fix lands.
+- **ARM speed.** The JIT covers Apple Silicon and ARM Linux. The hand-written
+  vector and matrix kernels are for x86-64; ARM runs the plain Rust form of
+  each. Results are the same.
 
 ## Performance tuning
 

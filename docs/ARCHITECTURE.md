@@ -176,7 +176,7 @@ Shipped layers:
 
 - **Frontend / IR / JIT** — type inferencer, R2-IR (typed SSA), Cranelift
   JIT for user functions (scalar + vector reductions + fused composed
-  arithmetic bodies). aarch64 falls back to the interpreter.
+  arithmetic bodies). Covers x86-64 and 64-bit ARM (Apple Silicon, ARM Linux).
 - **Oracle V1** — hardware-scaled serial/Rayon dispatcher
   (`dispatch(Op, Shape) → Backend`); `R2_FORCE_SERIAL` knob for A/B.
 - **Kernel layer** (`r2-kernel`) — `reduce`/`map`/`binary`/`par_for`,
