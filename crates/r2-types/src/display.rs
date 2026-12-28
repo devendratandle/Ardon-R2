@@ -104,6 +104,7 @@ pub(crate) fn write_attributes(v: &RVal, f: &mut fmt::Formatter<'_>) -> fmt::Res
 
 impl fmt::Display for RVal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(t) = crate::dist_text::dist_text(self) { return write!(f, "{t}"); }
         self.fmt_value(f)?;
         write_attributes(self, f)
     }

@@ -24,7 +24,17 @@ where
     F: Fn(usize) -> T + Send + Sync,
     T: Send,
 {
-    match r2_oracle::dispatch(kind, Shape::n(n)) {
+    par_for_shaped(kind, Shape::n(n), n, f)
+}
+
+/// [`par_for`] over `n` items whose whole work `shape` gives, for items
+/// that are themselves large (a row of distances).
+pub fn par_for_shaped<T, F>(kind: Op, shape: Shape, n: usize, f: F) -> Vec<T>
+where
+    F: Fn(usize) -> T + Send + Sync,
+    T: Send,
+{
+    match r2_oracle::dispatch(kind, shape) {
         Backend::Serial => (0..n).map(f).collect(),
         // The Oracle only returns Gpu for matmul, never for these ops;
 

@@ -95,11 +95,11 @@ answer `class()` more simply than in R:
   e^-4500). In the other direction, `qt` at very large `df` is good to about 1e-12
   here, where R reaches 1e-16.
 - **Missing distributions**: the non-central densities, quantiles and generators
-  (`ncp != 0` stops with an error; `pt`, `pf`, `pchisq` and `pbeta` have it), `ptukey`, the Wilcoxon and signed-rank families, and `rmultinom`.
+  (`ncp != 0` stops with an error; `pt`, `pf`, `pchisq` and `pbeta` have it), the Wilcoxon and signed-rank families, and `rmultinom`.
   R's generators draw different streams from R2's by design, so a seeded script
   gets the right distribution but not R's numbers.
 - **`rf` is two functions.** `rf(n, df1, df2)` with single numbers is R's F
-  generator; with a formula or vectors it is R2's random forest. A forest needs
+  generator; with a formula or vectors it is `randomForest` by its older name. A forest needs
   more than one row, so the two never collide.
 - **`qr()` differs from R in three places.** R2 chooses its own routine, so
   `LAPACK = TRUE` is accepted and changes nothing; R's LAPACK object (full column
@@ -171,8 +171,17 @@ answer `class()` more simply than in R:
 
 ## Statistics
 
-- **`rpart`, `rf` and `gbm` leave out rows with a missing value.** R's `rpart`
-  keeps them through surrogate splits; `randomForest` stops with an error.
+- **The models leave out rows with a missing value**, where R's `rpart`
+  keeps them through surrogate splits and `randomForest` stops with an error.
+- **Not in the tree models yet**: surrogate splits, `$variable.importance` and the
+  cross-validated columns of `rpart`'s `$cptable`, `prune`; proximity and forests without a
+  response in `randomForest`.
+- **Not in `svm` yet**: `probability = TRUE`, the `nu` types and one-class machines.
+  `nnet` does not print its progress.
+- **`apriori` returns a data frame**, not arules' own object: use `sort(r, by = "lift")`,
+  `head`, `subset` and `order` on it.
+- **`qtukey` is exact to about 12 digits**, where R gives 4 or 5, so the last digit
+  printed by `TukeyHSD` can differ.
 - **Options the tests refuse**, with an error: `simulate.p.value` (`fisher.test`,
   `chisq.test`, `ks.test`), `hybrid`, the Edgeworth corrections of `wilcox.test`,
   and `ansari.test(conf.int = TRUE)`.

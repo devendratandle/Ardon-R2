@@ -3361,8 +3361,10 @@ version = "0.1.1"
 dependencies = [
  "r2-kernel",
  "r2-linalg",
+ "r2-numerics",
  "r2-oracle",
  "r2-stats",
+ "r2-strings",
  "r2-types",
  "rayon",
 ]

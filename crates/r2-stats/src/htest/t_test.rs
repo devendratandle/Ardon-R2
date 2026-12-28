@@ -6,8 +6,9 @@
 use super::input::{refuse, Input};
 use super::options::{t_result, TOptions, TResult};
 use super::report::{one, HTest, Interval};
+use super::samples::{pooled, se_shared, welch, Sample};
 use super::*;
-use crate::moments::{centred1_dense, centred2_dense};
+use crate::moments::centred2_dense;
 use r2_types::{na, EvalArg, Factor, R2Err, RVal, Real};
 
 /// The parts of a formula the engine evaluated: `y`, the groups, and the
@@ -37,28 +38,22 @@ fn found(estimate: f64, se: f64, df: f64, size: f64, o: &TOptions) -> Result<HTe
 const ORDER: [&str; 10] = ["statistic", "parameter", "p.value", "conf.int", "estimate", "null.value", "stderr", "alternative", "method", "data.name"];
 
 fn one_sample(x: &[f64], o: &TOptions) -> Result<HTest, R2Err> {
-    let (n, mean, ss) = centred1_dense(x);
-    if n < 2 { return refuse("not enough 'x' observations"); }
-    let n = n as f64;
-    let t = found(mean, (ss / (n - 1.0) / n).sqrt(), n - 1.0, mean.abs(), o)?;
+    if x.len() < 2 { return refuse("not enough 'x' observations"); }
+    let s = Sample::of(x);
+    let mean = s.mean;
+    let t = found(mean, s.var_mean().sqrt(), s.n - 1.0, mean.abs(), o)?;
     Ok(HTest { estimate: one("mean of x", mean), null: one("mean", o.mu), method: "One Sample t-test".into(), ..t })
 }
 
 /// Two samples; `mu` is the difference under test, which moves the statistic
 /// and not the interval.
 fn two_samples(x: &[f64], y: &[f64], levels: Option<&[String; 2]>, equal: bool, o: &TOptions) -> Result<HTest, R2Err> {
-    let ((nx, mx, sx), (ny, my, sy)) = (centred1_dense(x), centred1_dense(y));
+    let (a, b, nx, ny) = (Sample::of(x), Sample::of(y), x.len(), y.len());
+    let (mx, my) = (a.mean, b.mean);
     if nx < 1 || (!equal && nx < 2) { return refuse("not enough 'x' observations"); }
     if ny < 1 || (!equal && ny < 2) { return refuse("not enough 'y' observations"); }
     if equal && nx + ny < 3 { return refuse("not enough observations"); }
-    let (nx, ny) = (nx as f64, ny as f64);
-    let (se, df) = if equal {
-        let df = nx + ny - 2.0;
-        (((sx + sy) / df * (1.0 / nx + 1.0 / ny)).sqrt(), df)
-    } else {
-        let (u, v) = (sx / (nx - 1.0) / nx, sy / (ny - 1.0) / ny);
-        ((u + v).sqrt(), (u + v).powi(2) / (u * u / (nx - 1.0) + v * v / (ny - 1.0)))
-    };
+    let (se, df) = if equal { let (var, df) = pooled(&[a, b]); (se_shared(var, a.n, b.n), df) } else { welch(&a, &b) };
     let mut t = found(mx - my, se, df, mx.abs().max(my.abs()), o)?;
     let null = match levels {
         None => {

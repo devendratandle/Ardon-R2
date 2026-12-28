@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 607 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 636 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -248,6 +248,26 @@ p.adjust(p, method="holm", n=length(p))  p-values adjusted for several compariso
 pairwise.t.test(x, g, p.adjust.method="holm", pool.sd=!paired, paired=FALSE, alternative="two.sided")  t tests of every pair of groups, adjusted
 pairwise.wilcox.test(x, g, p.adjust.method="holm", paired=FALSE)  Wilcoxon tests of every pair of groups, adjusted
 pairwise.prop.test(x, n, p.adjust.method="holm")  Tests of every pair of proportions, adjusted
+roc(response, predictor, levels, direction="auto")  ROC curve and the area under it; also roc(y ~ score, data=df); plot() draws it
+auc(response, predictor)  Area under the ROC curve; also auc(roc)
+ci.auc(response, conf.level=0.95)  DeLong's confidence interval of the area; takes roc() or response, predictor
+coords(roc, x="best")  Threshold, specificity and sensitivity: the best (Youden), all, or at given thresholds
+roc.test(roc1, roc2, paired, alternative="two.sided")  DeLong's test of two areas
+dist(x, method="euclidean", diag=FALSE, upper=FALSE, p=2)  Distances between rows: euclidean, maximum, manhattan, canberra, binary, minkowski
+as.dist(m, diag=FALSE, upper=FALSE)  Distances from a square matrix, e.g. as.dist(1 - cor(x))
+hclust(d, method="complete", members=NULL)  Hierarchical clustering: ward.D, ward.D2, single, complete, average, mcquitty, median, centroid; plot() draws the dendrogram
+cutree(tree, k=NULL, h=NULL)  Clusters of an hclust() tree, by number or by height
+cophenetic(x)  The height at which each pair joins in an hclust() tree
+rect.hclust(tree, k, border="red")  Boxes round k clusters of a drawn dendrogram
+TukeyHSD(x, which, ordered=FALSE, conf.level=0.95)  Tukey's honest significant differences between the means of each factor of an aov() fit
+PostHocTest(x, which, method="hsd", conf.level=0.95)  Every pair of means of an aov() fit: hsd, bonferroni, lsd, scheffe, newmankeuls or duncan
+ScheffeTest(x, which, conf.level=0.95)  Scheffe's test of every pair of means of an aov() fit
+DunnettTest(x, g, control, conf.level=0.95, alternative="two.sided")  Each group against a control; also DunnettTest(y ~ g, data=df, control="A")
+DunnTest(x, g, method="holm", alternative="two.sided")  Pairs of mean ranks after kruskal.test; also DunnTest(y ~ g, data=df)
+GamesHowellTest(x, g, conf.level=0.95)  Pairs of means when the variances differ; also GamesHowellTest(y ~ g, data=df)
+cld(object, level=0.05, decreasing=FALSE)  Letters for the groups of a post-hoc test: groups that share one do not differ
+ptukey(q, nmeans, df, nranges=1, lower.tail=TRUE, log.p=FALSE)  Distribution of the studentized range
+qtukey(p, nmeans, df, nranges=1, lower.tail=TRUE, log.p=FALSE)  Quantiles of the studentized range
 power.t.test(n=NULL, delta=NULL, sd=1, sig.level=0.05, power=NULL, type="two.sample", alternative="two.sided", strict=FALSE)  Power or sample size of a t test: leave out the one to find
 power.prop.test(n=NULL, p1=NULL, p2=NULL, sig.level=0.05, power=NULL, alternative="two.sided", strict=FALSE)  Power or sample size of a test of two proportions
 power.anova.test(groups=NULL, n=NULL, between.var=NULL, within.var=NULL, sig.level=0.05, power=NULL)  Power or sample size of a one-way analysis of variance
@@ -354,8 +374,15 @@ hnc.date(date)     Hindu National Calendar form SSSS-MM-P-TT (Saka year, month, 
 ## Machine Learning (34)
 ```
 rpart(y~.,data)         Decision tree (CART)
-rf(y~.,data,ntrees)     Random forest (rf(n,df1,df2) with single numbers draws F variates, as in R)
-gbm(y~.,data,ntrees)    Gradient boosted trees
+rpart.control(minsplit=20, minbucket, cp=0.01, maxdepth=30)  When rpart() stops splitting
+randomForest(y~., data, ntree=500, mtry, nodesize, importance=FALSE)  Random forest with out-of-bag error; predict(fit, newdata, type="prob")
+importance(forest, scale=TRUE)  What shuffling each predictor costs, and what its splits gain
+rf(y~.,data,ntrees)     randomForest by its older name (rf(n,df1,df2) with single numbers draws F variates, as in R)
+gbm(y~.,data,ntrees)    Gradient boosted trees; predict(fit, newdata, type="prob")
+nnet(y~., data, size, decay=0, maxit=100, linout=FALSE, skip=FALSE)  Neural network with one hidden layer; predict(fit, newdata, type="class")
+svm(y~., data, kernel="radial", cost=1, gamma, epsilon=0.1)  Support vector machine, for classes or numbers
+apriori(data, parameter=list(supp=0.1, conf=0.8, minlen=1, maxlen=10, target="rules"), appearance)  Association rules or frequent item sets, as a data frame
+inspect(rules)          Show the rules; sort(rules, by="lift") orders them
 kmeans(x,centers)       K-means clustering
 knn(train,test,labels,k) K-nearest neighbors
 naive.bayes(x,y)        Gaussian naive Bayes
@@ -633,6 +660,8 @@ Sys.time()          Current time
 Sys.getenv(var)     Environment variable
 Sys.sleep(n)        Pause n seconds
 system.time(expr)   Time an expression
+proc.time()         The clock, in seconds: subtract two readings for a time
+force(x)            Evaluate an argument now
 capture.output(...)  Run expressions; return what they print as a character vector
 strict() / lenient()   strict: an operator stops when operand lengths do not fit; lenient (default): it recycles and warns, as R
 clear() / cls() / clr()   Clear the console

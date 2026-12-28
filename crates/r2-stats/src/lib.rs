@@ -72,6 +72,8 @@ pub(crate) mod rcontinuous;
 pub(crate) mod rhyper;
 pub mod sample;
 pub mod terms;
+pub mod term_means;
+pub mod tukey;
 pub mod strata;
 pub mod multivariate;
 pub mod mixed;

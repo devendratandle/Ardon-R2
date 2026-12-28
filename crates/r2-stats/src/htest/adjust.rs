@@ -7,10 +7,10 @@ use super::options::Tail;
 use super::report::{format_pvals, object};
 use super::wilcox::{Exactness, Wilcoxon};
 use super::*;
-use crate::moments::centred1_dense;
+use super::samples::{pooled, se_shared, welch, Sample};
 use r2_types::{na, Attrs, EvalArg, Factor, Matrix, R2Err, RVal, Real};
 
-const METHODS: [&str; 8] = ["holm", "hochberg", "hommel", "bonferroni", "BH", "BY", "fdr", "none"];
+pub(super) const METHODS: [&str; 8] = ["holm", "hochberg", "hommel", "bonferroni", "BH", "BY", "fdr", "none"];
 
 /// The p-values adjusted for `n` comparisons by one of `METHODS`; a missing
 /// one stays missing.
@@ -118,24 +118,21 @@ pub fn bi_pairwise_t_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if paired && pool { return refuse("pooling of SD is incompatible with paired tests"); }
     let (levels, s) = grouped(&q)?;
     let of = |t: f64, df: f64| match tail { Tail::Two => 2.0 * t_cdf(-t.abs(), df), Tail::Less => t_cdf(t, df), Tail::Greater => t_cdf(-t, df) };
-    let each: Vec<(f64, f64, f64)> = s.iter().map(|v| { let (n, m, ss) = centred1_dense(&na::present(v)); (n as f64, m, ss) }).collect();
-    let df: f64 = each.iter().map(|e| e.0 - 1.0).sum();
-    let sd = (each.iter().filter(|e| e.0 > 1.0).map(|e| e.2).sum::<f64>() / df).sqrt();
+    let each: Vec<Sample> = s.iter().map(|v| Sample::of(&na::present(v))).collect();
+    let (shared, df) = pooled(&each);
     let equal = q.flag("var.equal", false);
     let method = if pool { "t tests with pooled SD" } else if paired { "paired t tests" } else { "t tests with non-pooled SD" };
     pairwise(&levels, adjustment, || method.to_string(), q.pair_name("x", "g"), |i, j| {
-        let ((n, m, a), (k, l, b)) = (each[i], each[j]);
-        if pool { return Ok(of((m - l) / (sd * (1.0 / n + 1.0 / k).sqrt()), df)); }
+        let (a, b) = (each[i], each[j]);
+        if pool { return Ok(of((a.mean - b.mean) / se_shared(shared, a.n, b.n), df)); }
         if paired {
             if s[i].len() != s[j].len() { return refuse("'x' and 'y' must have the same length"); }
             let (x, y) = na::complete_pairs(&s[i], &s[j]);
-            let (n, m, ss) = centred1_dense(&x.iter().zip(&y).map(|(x, y)| x - y).collect::<Vec<_>>());
-            let n = n as f64;
-            return Ok(of(m / (ss / (n - 1.0) / n).sqrt(), n - 1.0));
+            let d = Sample::of(&x.iter().zip(&y).map(|(x, y)| x - y).collect::<Vec<_>>());
+            return Ok(of(d.mean / d.var_mean().sqrt(), d.n - 1.0));
         }
-        if equal { let df = n + k - 2.0; return Ok(of((m - l) / ((a + b) / df * (1.0 / n + 1.0 / k)).sqrt(), df)); }
-        let (u, v) = (a / (n - 1.0) / n, b / (k - 1.0) / k);
-        Ok(of((m - l) / (u + v).sqrt(), (u + v).powi(2) / (u * u / (n - 1.0) + v * v / (k - 1.0))))
+        let (se, df) = if equal { let (var, df) = pooled(&[a, b]); (se_shared(var, a.n, b.n), df) } else { welch(&a, &b) };
+        Ok(of((a.mean - b.mean) / se, df))
     })
 }
 

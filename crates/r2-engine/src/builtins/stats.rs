@@ -4,7 +4,6 @@
 //! Engine helpers (`bi_median`, `bi_summary`, etc.) remain in `lib.rs`.
 
 #![allow(clippy::all)]
-use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
 use crate::{gv, err};
@@ -335,75 +334,6 @@ pub(crate) fn bi_colSums(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 pub(crate) fn bi_rowMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { row_reduce(e, a, true) }
 pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { col_reduce(e, a, true) }
 
-// ── confusion.matrix() — classification evaluation ───────────────────
-
-pub(crate) fn bi_confusion_matrix(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    // confusion.matrix(predicted, actual) or confusion.matrix(model)
-    let (pred, actual) = (e.as_reals(&gv(a,0))?, e.as_reals(&gv(a,1))?);
-    if pred.len() != actual.len() { return err!(Runtime, "confusion.matrix: lengths must match"); }
-    // a case with either label missing leaves whole
-    let (pred, actual): (Vec<f64>, Vec<f64>) = pred.into_iter().zip(actual)
-        .filter_map(|(p, a)| Some((p?, a?))).filter(|(p, a)| !p.is_nan() && !a.is_nan()).unzip();
-
-    // Find unique classes
-    let mut classes: Vec<i64> = Vec::new();
-    for v in pred.iter().chain(actual.iter()) {
-        let c = *v as i64;
-        if !classes.contains(&c) { classes.push(c); }
-    }
-    classes.sort();
-    let k = classes.len();
-
-    // Build confusion matrix
-    let mut cm = vec![0i32; k * k];
-    for i in 0..pred.len() {
-        let pi = classes.iter().position(|&c| c == pred[i] as i64).unwrap_or(0);
-        let ai = classes.iter().position(|&c| c == actual[i] as i64).unwrap_or(0);
-        cm[ai * k + pi] += 1; // row = actual, col = predicted
-    }
-
-    // Print
-    soutln!("\nConfusion Matrix:");
-    sout!("{:>12}", "Predicted→");
-    for c in &classes { sout!("{:>8}", c); }
-    soutln!("{:>10}", "Total");
-    
-
-    let n = pred.len();
-    let mut correct = 0;
-    for (ai, ac) in classes.iter().enumerate() {
-        sout!("Actual {:>4} ", ac);
-        let mut row_total = 0;
-        for pi in 0..k {
-            sout!("{:>8}", cm[ai * k + pi]);
-            row_total += cm[ai * k + pi];
-            if ai == pi { correct += cm[ai * k + pi]; }
-        }
-        soutln!("{:>10}", row_total);
-    }
-
-    
-    let accuracy = correct as f64 / n as f64;
-    soutln!("Accuracy: {}/{} ({}%)", correct, n, fmt_num(accuracy * 100.0));
-
-    // Per-class precision and recall
-    soutln!("\n{:>8} {:>10} {:>10} {:>10}", "Class", "Precision", "Recall", "F1");
-    for (ci, c) in classes.iter().enumerate() {
-        let tp = cm[ci * k + ci] as f64;
-        let pred_total: f64 = (0..k).map(|ai| cm[ai * k + ci] as f64).sum();
-        let actual_total: f64 = (0..k).map(|pi| cm[ci * k + pi] as f64).sum();
-        let precision = if pred_total > 0.0 { tp / pred_total } else { 0.0 };
-        let recall = if actual_total > 0.0 { tp / actual_total } else { 0.0 };
-        let f1 = if precision + recall > 0.0 { 2.0 * precision * recall / (precision + recall) } else { 0.0 };
-        soutln!("{:>8} {:>10} {:>10} {:>10}", c, fmt_num(precision), fmt_num(recall), fmt_num(f1));
-    }
-
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("accuracy"), rnum(accuracy));
-    fields.insert(Arc::from("matrix"), RVal::Matrix(Matrix::new(cm.iter().map(|&x| x as f64).collect(), k, k)));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("confusion"), fields }))
-}
-
 // ── aov() / anova() and the hypothesis tests ─────────────────────────
 
 pub(crate) fn bi_aov(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::models::bi_aov(a) }
@@ -440,7 +370,12 @@ tests! {
     bi_mantelhaen_test bi_mcnemar_test bi_mood_test bi_oneway_test bi_p_adjust bi_pairwise_prop_test
     bi_pairwise_t_test bi_pairwise_wilcox_test bi_poisson_test bi_power_anova_test bi_power_prop_test
     bi_power_t_test bi_pp_test bi_prop_test bi_prop_trend_test bi_quade_test bi_var_test
+    bi_cld bi_dunn_test bi_dunnett_test bi_games_howell_test bi_post_hoc_test bi_scheffe_test bi_tukey_hsd
+    bi_auc bi_ci_auc bi_coords bi_roc bi_roc_test
 }
+
+pub(crate) fn bi_ptukey(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::tukey::bi_ptukey(a) }
+pub(crate) fn bi_qtukey(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::tukey::bi_qtukey(a) }
 
 /// `ks.test(x, y)`, or `ks.test(x, "pnorm", mean, sd)`: a distribution to
 /// test against is a function, called here on the sorted sample.

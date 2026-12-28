@@ -42,6 +42,9 @@ pub(crate) fn bi_transpose(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
 /// logical columns a logical matrix; else numbers.
 pub(crate) fn bi_as_matrix(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a, 0);
+    if let Some((cells, shape)) = r2_types::dist_square(&x) {
+        return Ok(RVal::Matrix(shape.matrix(cells.into_iter().map(r2_types::na::to_cell).collect())));
+    }
     let RVal::DataFrame(df) = &x else {
         if shape_of(&x).is_some() { return Ok(x); }
         let rows = match &x {

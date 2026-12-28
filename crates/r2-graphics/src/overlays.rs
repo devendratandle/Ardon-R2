@@ -178,6 +178,8 @@ pub fn bi_text(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => "",
     };
     let fs = 12.0 * cex;
+    // srt: the text turned by so many degrees about its point
+    let turn = argf(a, "srt").filter(|t| *t != 0.0);
     let c = coords();
 
     let mut elems = String::new();
@@ -198,11 +200,12 @@ pub fn bi_text(a: &[EvalArg]) -> Result<RVal, R2Err> {
             Some(2) => { px -= off; anchor = "end"; }
             Some(3) => { py -= off; }
             Some(4) => { px += off; anchor = "start"; }
+            _ if turn == Some(90.0) => { px += fs * 0.35; if anchor == "end" { py += 3.0; } }
             _ => { py += fs * 0.35; } // vertical-centre the glyph
         }
         elems.push_str(&format!(
-            r#"<text x="{:.1}" y="{:.1}" text-anchor="{}" font-family="Arial, Helvetica, sans-serif" font-size="{:.1}px"{} fill="{}">{}</text>"#,
-            px, py, anchor, fs, font_attr, col, escape_xml(&label)));
+            r#"<text x="{:.1}" y="{:.1}" text-anchor="{}" font-family="Arial, Helvetica, sans-serif" font-size="{:.1}px"{}{} fill="{}">{}</text>"#,
+            px, py, anchor, fs, font_attr, turn.map(|t| format!(r#" transform="rotate({:.1} {px:.1} {py:.1})""#, -t)).unwrap_or_default(), col, escape_xml(&label)));
     }
     append_svg(&elems)?;
     let _ = save_to_file("plot.svg");

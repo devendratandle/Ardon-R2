@@ -140,7 +140,9 @@ pub fn bi_plot(a: &[EvalArg]) -> Result<RVal, R2Err> {
     frag.push_str(&render_chrome(&panel, &title, &sub, &xlab, &ylab, &opts));
 
     // Axis tick labels with `las` rotation support.
-    frag.push_str(&render_axis_ticks(&panel, xmin, xmax, ymin, ymax, xrange, yrange, &opts));
+    // `xaxt = "n"` and `yaxt = "n"` leave an axis without its numbers.
+    let ticks = |k: &str| gn(a, k).map(|v| val_to_str(&v)).as_deref() != Some("n");
+    frag.push_str(&crate::chrome::render_axis_ticks_xy(&panel, xmin, ymin, xrange, yrange, &opts, ticks("xaxt"), ticks("yaxt")));
 
     // Pixel coordinates for each (x,y).
     let n = x.len().min(y.len());

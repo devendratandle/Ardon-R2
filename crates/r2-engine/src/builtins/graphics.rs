@@ -11,8 +11,9 @@
 
 use std::sync::Arc;
 
-use r2_types::{Attrs, EnvRef, EvalArg, R2Err, RVal};
+use r2_types::{Attrs, EnvRef, ErrKind, EvalArg, R2Err, RVal, TypeInstance};
 
+use crate::err;
 use crate::Engine;
 
 #[inline] fn rstr(s: &str) -> RVal {
@@ -48,6 +49,8 @@ pub(crate) fn bi_plot(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
                     return bi_plot(e, &fake_args, &env);
                 }
             }
+            "hclust" => return plot_dendrogram(inst, a),
+            "roc" => return plot_roc(inst, a),
             "lm" | "glm" => {
                 if let (Some(fitted), Some(resid)) =
                     (inst.fields.get("fitted.values"), inst.fields.get("residuals"))
@@ -83,6 +86,73 @@ pub(crate) fn bi_plot(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     }
     let _ = e;
     r2_graphics::plots::bi_plot(a)
+}
+
+/// `plot(hclust(d), labels =, hang = 0.1, main =, ...)`.
+fn plot_dendrogram(tree: &TypeInstance, a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let given = |k: &str| a.iter().find(|x| x.name.as_deref() == Some(k)).map(|x| x.value.clone());
+    let hang = given("hang").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(0.1);
+    let mut d = r2_ml::cluster::dendrogram(tree, hang)?;
+    let n = d.leaves.len() as f64;
+    match given("labels") {
+        Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)) => d.leaves.clear(),
+        Some(RVal::Character(l, _)) => {
+            // labels are given by observation, leaves are kept by place
+            let order = tree.fields.get("order").and_then(|o| o.as_reals().ok()).unwrap_or_default();
+            for leaf in &mut d.leaves {
+                let i = order.get(leaf.0 as usize - 1).copied().flatten().unwrap_or(1.0) as usize - 1;
+                leaf.2 = l.get(i).cloned().flatten().map(|s| s.to_string()).unwrap_or_default();
+            }
+        }
+        _ => {}
+    }
+    let named = |k: &str, v: RVal| EvalArg { name: Some(Arc::from(k)), value: v };
+    let word = |k: &str| match tree.fields.get(k) { Some(RVal::Character(s, _)) => s.first().cloned().flatten().map(|s| s.to_string()), _ => None }.unwrap_or_default();
+    let (low, top) = (d.y.iter().copied().fold(f64::INFINITY, f64::min), d.y.iter().copied().fold(0.0, f64::max));
+    let mut args = vec![EvalArg { name: None, value: rnums(&d.x) }, EvalArg { name: None, value: rnums(&d.y) }];
+    args.extend(a.iter().skip(1).filter(|x| x.name.is_some() && !matches!(x.name.as_deref(), Some("hang" | "labels" | "cex"))).cloned());
+    // room under the leaves for their labels
+    let deepest = d.leaves.iter().map(|l| l.2.chars().count()).max().unwrap_or(0) as f64;
+    for (k, v) in [("type", rstr("l")), ("main", rstr("Cluster Dendrogram")), ("xlab", rstr("")), ("sub", rstr(&format!("hclust (*, \"{}\")", word("method")))),
+        ("ylab", rstr("Height")), ("xaxt", rstr("n")), ("xlim", rnums(&[0.5, n + 0.5])), ("ylim", rnums(&[low - (top - low) * 0.02 * deepest.min(15.0), top]))] {
+        if given(k).is_none() { args.push(named(k, v)); }
+    }
+    let out = r2_graphics::plots::bi_plot(&args)?;
+    if !d.leaves.is_empty() {
+        let cex = given("cex").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or((40.0 / n).clamp(0.3, 1.0));
+        r2_graphics::overlays::bi_text(&[
+            EvalArg { name: None, value: rnums(&d.leaves.iter().map(|l| l.0).collect::<Vec<_>>()) },
+            EvalArg { name: None, value: rnums(&d.leaves.iter().map(|l| l.1).collect::<Vec<_>>()) },
+            named("labels", RVal::Character(d.leaves.iter().map(|l| Some(Arc::from(l.2.as_str()))).collect(), Attrs::default())),
+            named("srt", rnums(&[90.0])), named("adj", rnums(&[1.0])), named("cex", rnums(&[cex]))])?;
+    }
+    Ok(out)
+}
+
+/// `plot(roc(y, score))`: sensitivity against 1 - specificity, with the
+/// diagonal a score without information follows.
+fn plot_roc(r: &TypeInstance, a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let field = |k: &str| r.fields.get(k).unwrap_or(&RVal::Null).as_reals().map(|v| v.into_iter().map(r2_types::na::to_cell).collect::<Vec<f64>>());
+    let (sens, spec) = (field("sensitivities")?, field("specificities")?);
+    let named = |k: &str, v: RVal| EvalArg { name: Some(Arc::from(k)), value: v };
+    let mut args = vec![EvalArg { name: None, value: rnums(&spec.iter().map(|s| 1.0 - s).collect::<Vec<_>>()) }, EvalArg { name: None, value: rnums(&sens) }];
+    args.extend(a.iter().skip(1).filter(|x| x.name.is_some()).cloned());
+    for (k, v) in [("type", rstr("l")), ("xlab", rstr("1 - Specificity")), ("ylab", rstr("Sensitivity")), ("xlim", rnums(&[0.0, 1.0])), ("ylim", rnums(&[0.0, 1.0])), ("lwd", rnums(&[2.0]))] {
+        if !args.iter().any(|x| x.name.as_deref() == Some(k)) { args.push(named(k, v)); }
+    }
+    let out = r2_graphics::plots::bi_plot(&args)?;
+    r2_graphics::overlays::bi_abline(&[named("a", rnums(&[0.0])), named("b", rnums(&[1.0])), named("col", rstr("gray"))])?;
+    Ok(out)
+}
+
+/// `rect.hclust(tree, k, border = 2)`: boxes round the clusters of a drawn tree.
+pub(crate) fn bi_rect_hclust(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let given = |k: &str, pos: usize| a.iter().find(|x| x.name.as_deref() == Some(k)).or_else(|| a.iter().filter(|x| x.name.is_none()).nth(pos)).map(|x| x.value.clone());
+    let Some(k) = given("k", 1).and_then(|v| v.scalar_f64().ok().flatten()) else { return err!(Runtime, "rect.hclust: specify the number of clusters, k") };
+    let b = r2_ml::cluster::boxes(&given("tree", 0).unwrap_or(RVal::Null), k as usize)?;
+    let side = |f: fn(&(f64, f64, f64)) -> f64| EvalArg { name: None, value: rnums(&b.iter().map(f).collect::<Vec<_>>()) };
+    r2_graphics::overlays::bi_rect(&[side(|b| b.0), side(|_| 0.0), side(|b| b.1), side(|b| b.2),
+        EvalArg { name: Some(Arc::from("border")), value: given("border", 4).unwrap_or_else(|| rstr("red")) }])
 }
 
 pub(crate) fn bi_hist(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {

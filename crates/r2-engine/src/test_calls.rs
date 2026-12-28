@@ -10,16 +10,20 @@ use crate::Engine;
 /// Tests that take `y ~ g`, or `~ x + y` for `cor.test` (`t.test` has a formula reader of its own).
 pub(crate) fn is_formula_test(name: &str) -> bool {
     matches!(name, "wilcox.test" | "var.test" | "ks.test" | "kruskal.test" | "bartlett.test" | "fligner.test"
-        | "oneway.test" | "mood.test" | "ansari.test" | "friedman.test" | "quade.test" | "cor.test")
+        | "oneway.test" | "mood.test" | "ansari.test" | "friedman.test" | "quade.test" | "cor.test"
+        | "DunnTest" | "DunnettTest" | "GamesHowellTest" | "roc" | "auc")
 }
 
 /// Tests whose result carries a report that names the data.
 pub(crate) fn names_its_data(name: &str) -> bool {
-    name.ends_with(".test") && (is_formula_test(name) || matches!(name, "t.test" | "chisq.test" | "shapiro.test"
+    (name.ends_with(".test") || name.ends_with("Test") || name == "TukeyHSD") && (is_formula_test(name) || matches!(name, "t.test" | "chisq.test" | "shapiro.test"
         | "fisher.test" | "prop.test" | "prop.trend.test" | "binom.test" | "poisson.test" | "mcnemar.test" | "mantelhaen.test"
         | "Box.test" | "PP.test" | "pairwise.t.test" | "pairwise.wilcox.test" | "pairwise.prop.test"
-        | "power.t.test" | "power.prop.test" | "power.anova.test"))
+        | "power.t.test" | "power.prop.test" | "power.anova.test" | "TukeyHSD" | "PostHocTest" | "ScheffeTest" | "roc.test"))
 }
+
+/// Other functions whose result says how it was made.
+pub(crate) fn keeps_its_call(name: &str) -> bool { matches!(name, "dist" | "hclust" | "roc" | "randomForest" | "rf" | "svm") }
 
 /// What a report calls the data of a formula.
 pub(crate) fn data_name(said: String) -> EvalArg { hidden(".data.name", text(vec![Some(Arc::from(said))])) }

@@ -70,7 +70,7 @@ impl Engine {
             "with" if args.len() >= 2 => self.nse_with(args, env)?,
             "switch" if !args.is_empty() => self.nse_switch(args, env)?,
             "curve" if !args.is_empty() => self.nse_curve(args, env)?,
-            "lm" | "glm" | "t.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
+            "lm" | "glm" | "t.test" | "rpart" | "rf" | "randomForest" | "nnet" | "svm" | "gbm" | "cv" | "aov" | "manova"
                 | "lmer" | "aggregate" | "boxplot" => return self.formula_call(fname, func, args, env),
             _ if crate::test_calls::is_formula_test(fname) => return self.formula_call(fname, func, args, env),
             "system.time" if !args.is_empty() => self.nse_system_time(&args[0].value, env)?,
@@ -494,17 +494,26 @@ impl Engine {
     fn nse_system_time(&mut self, expr: &Expr, env: &EnvRef) -> Result<RVal, R2Err> {
         let start = std::time::Instant::now();
         let _ = self.eval_in(expr, env)?;
-        let s = start.elapsed().as_secs_f64();
-        // R's proc_time: a named vector (so `[["elapsed"]]` works), printed
-        // as `user system elapsed` only when shown. CPU time is not
-        // measured separately; user time reports the wall clock.
-        let names = ["user.self", "sys.self", "elapsed", "user.child", "sys.child"];
-        Ok(RVal::Numeric(vec![Some(s), Some(0.0), Some(s), None, None].into(), Attrs {
-            names: Some(names.iter().map(|n| Arc::from(*n)).collect()),
-            class: Some(Arc::from("proc_time")),
-            ..Default::default()
-        }))
+        Ok(proc_time(start.elapsed().as_secs_f64()))
     }
+}
+
+/// R's proc_time: a named vector (so `[["elapsed"]]` works), printed as
+/// `user system elapsed`. CPU time is not measured separately; user time
+/// reports the wall clock.
+fn proc_time(s: f64) -> RVal {
+    let names = ["user.self", "sys.self", "elapsed", "user.child", "sys.child"];
+    RVal::Numeric(vec![Some(s), Some(0.0), Some(s), None, None].into(), Attrs {
+        names: Some(names.iter().map(|n| Arc::from(*n)).collect()),
+        class: Some(Arc::from("proc_time")),
+        ..Default::default()
+    })
+}
+
+/// `proc.time()`: seconds since the first call or the start of the clock.
+pub(crate) fn bi_proc_time(_: &mut Engine, _: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    Ok(proc_time(START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()))
 }
 
 /// An error condition as R hands it to a handler: a list with `message` and

@@ -281,6 +281,8 @@ pub fn aov_multi(a: &[EvalArg]) -> Result<RVal, R2Err> {
         ] { fields.insert(Arc::from(k), RVal::Numeric(vec![Some(v)].into(), Default::default())); }
     }
     if let Some(c) = a.iter().find(|x| x.name.as_deref() == Some("_call")) { fields.insert(Arc::from("call"), c.value.clone()); }
+    // the comparisons of means (`TukeyHSD`) refit from the formula's columns
+    if let Some(f) = a.first() { fields.insert(Arc::from(".formula"), f.value.clone()); }
     Ok(RVal::TypeInstance(r2_types::TypeInstance { type_name: Arc::from("aov"), fields }))
 }
 

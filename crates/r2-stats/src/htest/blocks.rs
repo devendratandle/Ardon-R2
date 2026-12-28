@@ -42,7 +42,7 @@ pub fn bi_friedman_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (rows, k, data) = blocks("friedman.test", a)?;
     let ranked: Vec<_> = rows.iter().map(|r| midranks(r)).collect();
     let (n, kf) = (rows.len() as f64, k as f64);
-    let ties: f64 = ranked.iter().flat_map(|r| &r.1).map(|t| t * t * t - t).sum();
+    let ties: f64 = ranked.iter().map(|r| super::samples::tie_sum(&r.1)).sum();
     let ranks: Vec<Vec<f64>> = ranked.into_iter().map(|r| r.0).collect();
     let off: f64 = column_sums(&ranks, k).iter().map(|s| (s - n * (kf + 1.0) / 2.0).powi(2)).sum();
     let r = chi_squared("Friedman chi-squared", 12.0 * off / (n * kf * (kf + 1.0) - ties / (kf - 1.0)), kf - 1.0);

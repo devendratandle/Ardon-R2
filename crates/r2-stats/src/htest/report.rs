@@ -143,7 +143,7 @@ impl HTest {
 }
 
 /// An object of `class` whose fields keep the order given.
-pub(super) fn object(class: &str, parts: Vec<(&str, RVal)>) -> RVal {
+pub fn object(class: &str, parts: Vec<(&str, RVal)>) -> RVal {
     let order = RVal::Character(parts.iter().map(|(n, _)| Some(Arc::from(*n))).collect(), Attrs::default());
     let mut fields: HashMap<Arc<str>, RVal> = parts.into_iter().map(|(n, v)| (Arc::from(n), v)).collect();
     fields.insert(Arc::from(".order"), order);

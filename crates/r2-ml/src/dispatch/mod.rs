@@ -8,7 +8,6 @@
 //! The adapter is FFI glue, not bloat. The function below is the actual
 //! definition of `rpart` — language dispatch happens here.
 
-use crate::tree::{build_tree, tree_predict_one, next_random};
 use r2_types::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,22 +18,6 @@ fn gn(args: &[EvalArg], name: &str) -> Option<RVal> {
         .map(|a| a.value.clone())
 }
 
-/// Inline single-value-to-string converter (was `val_to_str` in engine).
-fn rval_to_string(v: &RVal) -> String {
-    match v {
-        RVal::Character(v, _) => v.iter()
-            .map(|x| x.as_ref().map(|s| s.to_string()).unwrap_or("NA".into()))
-            .collect::<Vec<_>>().join(" "),
-        RVal::Numeric(v, _) => v.iter()
-            .map(|x| x.map(fmt_num).unwrap_or("NA".into()))
-            .collect::<Vec<_>>().join(" "),
-        _ => format!("<{}>", v.type_name()),
-    }
-}
-
-// Tree models (rpart/rf/gbm) moved to dispatch/trees.rs.
-mod trees;
-pub use trees::*;
 
 /// K-means clustering. Per-point centroid assignment is parallelized via
 /// `kernel::par_for(Op::PerPointDistance, m, ...)`. Centroid recompute and
@@ -177,142 +160,6 @@ pub fn bi_kmeans(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("kmeans"), fields }))
 }
 
-/// k-fold cross-validation. Folds run in parallel via
-/// `kernel::par_for(Op::KFoldCV, k, ...)`. Each fold trains a model on
-/// k-1 partitions, evaluates on the held-out fold, returns MSE.
-pub fn bi_cv(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let arg0 = a.first().map(|e| &e.value).unwrap_or(&RVal::Null);
-    let mat = match arg0 {
-        RVal::Matrix(m) => m.clone(),
-        _ => return Err(R2Err { msg: "cv: x must be matrix".into(), kind: ErrKind::Runtime }),
-    };
-    let y_arg = a.get(1).map(|e| e.value.clone()).unwrap_or(RVal::Null);
-    let (y, mat) = crate::data::complete_rows(crate::data::aligned(&y_arg)?, mat);
-    let model_type = gn(a, "model").map(|v| rval_to_string(&v)).unwrap_or("lm".into());
-    let k = gn(a, "k").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(5.0) as usize;
-
-    let (m, n) = (mat.nrow, mat.ncol);
-    if y.len() != m {
-        return Err(R2Err { msg: "cv: y length must match x rows".into(), kind: ErrKind::Runtime });
-    }
-    if k < 2 || k > m {
-        return Err(R2Err { msg: "cv: k must be between 2 and nrow".into(), kind: ErrKind::Runtime });
-    }
-
-    soutln!("{}-fold cross-validation (model: {})", k, model_type);
-    let fold_size = m / k;
-
-    // Per-fold worker — pure function over its inputs, no shared mutable state.
-    // Captured by clone for Send+Sync compliance in the parallel path.
-    let mat_data = mat.data.clone();
-    let mat_nrow = mat.nrow;
-    let y_clone = y.clone();
-    let model = model_type.clone();
-
-    let run_fold = move |fold: usize| -> Result<f64, R2Err> {
-        let test_start = fold * fold_size;
-        let test_end = if fold == k - 1 { m } else { test_start + fold_size };
-
-        // Split into train/test (row-major intermediate)
-        let mut train_x = Vec::new();
-        let mut train_y = Vec::new();
-        let mut test_x = Vec::new();
-        let mut test_y = Vec::new();
-        let mut train_rows = 0;
-        let mut test_rows = 0;
-
-        for i in 0..m {
-            // mat is column-major: mat.get(i,j) = mat_data[j*nrow + i]
-            if i >= test_start && i < test_end {
-                for c in 0..n { test_x.push(mat_data[c * mat_nrow + i]); }
-                test_y.push(y_clone[i]);
-                test_rows += 1;
-            } else {
-                for c in 0..n { train_x.push(mat_data[c * mat_nrow + i]); }
-                train_y.push(y_clone[i]);
-                train_rows += 1;
-            }
-        }
-
-        // Rebuild matrices column-major
-        let mut train_cm = vec![0.0; train_rows * n];
-        let mut test_cm = vec![0.0; test_rows * n];
-        for c in 0..n {
-            for r in 0..train_rows { train_cm[c * train_rows + r] = train_x[r * n + c]; }
-            for r in 0..test_rows { test_cm[c * test_rows + r] = test_x[r * n + c]; }
-        }
-
-        let metric = match model.as_str() {
-            "lm" => {
-                let mut x_int = vec![1.0; train_rows];
-                x_int.extend(&train_cm);
-                let p = n + 1;
-                let coeffs = r2_linalg::dlsq_fused(train_rows, p, &x_int, &train_y)
-                    .map_err(|e| R2Err {
-                        msg: format!("cv lm failed: {}", e),
-                        kind: ErrKind::Runtime,
-                    })?;
-                let mut preds = vec![0.0; test_rows];
-                for i in 0..test_rows {
-                    preds[i] = coeffs[0];
-                    for j in 0..n { preds[i] += coeffs[j + 1] * test_cm[j * test_rows + i]; }
-                }
-                preds.iter().zip(test_y.iter())
-                    .map(|(p, y)| (p - y).powi(2)).sum::<f64>() / test_rows as f64
-            }
-            "rf" => {
-                let train_mat_data = train_cm.clone();
-                let mut all_preds = vec![vec![0.0; test_rows]; 50];
-                for t in 0..50 {
-                    let mut bmask = vec![false; train_rows];
-                    for _ in 0..train_rows {
-                        bmask[(next_random() * train_rows as f64) as usize % train_rows] = true;
-                    }
-                    let tree = build_tree(&train_mat_data, &train_y, train_rows, n, &bmask, 5, 2, 0, false);
-                    for i in 0..test_rows {
-                        all_preds[t][i] = tree_predict_one(&tree, &test_cm, test_rows, i);
-                    }
-                }
-                let mut preds = vec![0.0; test_rows];
-                for i in 0..test_rows {
-                    preds[i] = all_preds.iter().map(|p| p[i]).sum::<f64>() / 50.0;
-                }
-                preds.iter().zip(test_y.iter())
-                    .map(|(p, y)| (p - y).powi(2)).sum::<f64>() / test_rows as f64
-            }
-            other => {
-                return Err(R2Err {
-                    msg: format!("cv: model '{}' not supported (use lm, rf)", other),
-                    kind: ErrKind::Runtime,
-                });
-            }
-        };
-
-        soutln!("  Fold {}: MSE = {}", fold + 1, fmt_num(metric));
-        Ok(metric)
-    };
-
-    // Kernel-dispatched parallel folds. Each fold returns Result; we
-    // collect, then surface the first error if any.
-    let fold_results: Vec<Result<f64, R2Err>> =
-        r2_kernel::par_for(r2_oracle::Op::KFoldCV, k, run_fold);
-
-    let mut fold_metrics = Vec::with_capacity(k);
-    for r in fold_results {
-        fold_metrics.push(r?);
-    }
-
-    let avg = r2_stats::moments::mean(&fold_metrics);
-    let sd = r2_stats::moments::var(&fold_metrics).sqrt();
-    soutln!("\nAverage MSE: {} (±{})", fmt_num(avg), fmt_num(sd));
-
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("mse"), rnums(&fold_metrics));
-    fields.insert(Arc::from("mean.mse"), rnum(avg));
-    fields.insert(Arc::from("sd.mse"), rnum(sd));
-    fields.insert(Arc::from("k"), rnum(k as f64));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("cv"), fields }))
-}
 
 /// k-nearest-neighbours classification. No parallelism — direct migration.
 /// (Future K.5 could par_for over test points; not now.)

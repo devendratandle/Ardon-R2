@@ -80,17 +80,9 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
             }
             match inst.type_name.as_ref() {
                 "lm" | "glm" => model_report(e, inst),
-                "rpart" => {
-                    soutln!("\nDecision Tree Summary:");
-                    if let Some(tp) = inst.fields.get("type") { soutln!("Type: {}", tp); }
-                    if let Some(md) = inst.fields.get("max_depth") { soutln!("Max depth: {}", md); }
-                    if let Some(pred) = inst.fields.get("predictions") { soutln!("Training samples: {}", rval_length(pred)); }
-                }
-                "rf" => {
-                    soutln!("\nRandom Forest Summary:");
-                    if let Some(nt) = inst.fields.get("ntrees") { soutln!("Number of trees: {}", nt); }
-                    if let Some(tp) = inst.fields.get("type") { soutln!("Type: {}", tp); }
-                    if let Some(pred) = inst.fields.get("predictions") { soutln!("Training samples: {}", rval_length(pred)); }
+                "rpart" | "randomForest" => {
+                    soutln!("{v}");
+                    for k in ["cptable", "importance"] { if let Some(t) = inst.fields.get(k) { soutln!("\n{k}:\n{t}"); } }
                 }
                 "gbm" => {
                     soutln!("\nGradient Boosted Trees Summary:");

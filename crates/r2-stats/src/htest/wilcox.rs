@@ -47,7 +47,7 @@ impl RankSum {
         let (ranks, ties) = midranks(&all);
         let (n, m) = (x.len() as f64, y.len() as f64);
         let total = n + m;
-        let tied: f64 = ties.iter().map(|t| t * t * t - t).sum::<f64>() / (total * (total - 1.0));
+        let tied = super::samples::tie_sum(&ties) / (total * (total - 1.0));
         (RankSum {
             stat: ranks[..x.len()].iter().sum::<f64>() - n * (n + 1.0) / 2.0,
             centre: n * m / 2.0, sd: (n * m / 12.0 * ((total + 1.0) - tied)).sqrt(), distinct: ties.iter().all(|t| *t == 1.0),
@@ -59,7 +59,7 @@ impl RankSum {
         let d: Vec<f64> = d.iter().map(|v| v - shift).filter(|v| !drop || *v != 0.0).collect();
         let (ranks, ties) = midranks(&d.iter().map(|v| v.abs()).collect::<Vec<_>>());
         let n = d.len() as f64;
-        let tied: f64 = ties.iter().map(|t| t * t * t - t).sum::<f64>() / 48.0;
+        let tied = super::samples::tie_sum(&ties) / 48.0;
         let stat = ranks.iter().zip(&d).filter(|(_, d)| **d > 0.0).map(|(r, _)| r).sum();
         let distinct = ties.iter().all(|t| *t == 1.0) && d.iter().all(|v| *v != 0.0);
         let counted: Vec<f64> = ranks.iter().zip(&d).filter(|(_, d)| **d != 0.0).map(|(r, _)| *r).collect();

@@ -87,15 +87,13 @@ impl Engine {
         };
         let df = &df;
 
-        // `.` is every column the other side does not name. The tree
-        // functions take a lone dot as a numeric matrix.
-        let trees = matches!(fname, "rpart" | "rf" | "gbm" | "cv");
+        // `.` is every column the other side does not name.
         let others = |side: &Expr| {
             let mut used = Vec::new();
             names_in(side, &mut used);
             df.columns.iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect::<Vec<_>>()
         };
-        let whole = if trees && is_dot(rhs) { None } else { expand_dot(rhs, &sum_of(&others(lhs))) };
+        let whole = expand_dot(rhs, &sum_of(&others(lhs)));
         let rhs = whole.as_ref().unwrap_or(rhs);
         // `aggregate(. ~ g, df, mean)`: every other column is a response
         let bound = (fname == "aggregate" && is_dot(lhs)).then(|| Expr::Call {
@@ -115,12 +113,7 @@ impl Engine {
         if is_formula_test(fname) {
             return self.formula_test(fname, func, lhs, rhs, df, args, env).map(Some);
         }
-        let v = if is_dot(rhs) {
-            self.dot_formula_call(func, lhs, df, args, env)?
-        } else {
-            self.named_formula_call(func, lhs, rhs, df, args, env)?
-        };
-        Ok(Some(v))
+        self.named_formula_call(func, lhs, rhs, df, args, env).map(Some)
     }
 
     /// The variables a formula names, as a data frame: `aggregate(y ~ g, FUN = mean)`.
@@ -215,44 +208,6 @@ impl Engine {
 
     /// `y ~ .` for the tree functions: y is the LHS column, the predictors
     /// every OTHER numeric column, passed as (x, y).
-    fn dot_formula_call(&mut self, func: &Expr, lhs: &Expr, df: &DataFrame,
-                        args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
-        let lhs_name = match lhs {
-            Expr::Symbol(s) => s.clone(),
-            _ => return err!(Runtime, "formula LHS must be a column name"),
-        };
-        let y_col = df.get_col(&lhs_name).ok_or(R2Err{msg:format!("column '{}' not found", lhs_name),kind:ErrKind::Runtime})?;
-
-        // Build x matrix from all OTHER numeric columns
-        let nrow = df.nrow();
-        let mut x_data = Vec::new();
-        let mut x_names = Vec::new();
-        let mut ncol = 0;
-        for (cn, cv) in &df.columns {
-            if cn.as_ref() == lhs_name.as_ref() { continue; }
-            if let Ok(vals) = self.as_reals(cv) {
-                let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
-                if nums.len() == nrow { x_data.extend(nums); x_names.push(cn.clone()); ncol += 1; }
-            }
-        }
-        let mut mat = Matrix::new(x_data, nrow, ncol);
-        mat.col_names = Some(x_names);
-        let x_mat = RVal::Matrix(mat);
-
-        let f = self.eval_in(func, env)?;
-        // For ML functions: pass (x_matrix, y_vector, ...other args)
-        let mut ea = vec![
-            EvalArg { name: None, value: x_mat },
-            EvalArg { name: None, value: y_col.clone() },
-        ];
-        for a in args.iter().skip(1) {
-            if a.name.as_ref().map(|n| n.as_ref()) != Some("data") {
-                ea.push(EvalArg { name: a.name.clone(), value: self.eval_in(&a.value, env)? });
-            }
-        }
-        self.call_fn(&f, &ea, env)
-    }
-
     /// Named columns, resolved against the frame. Phase R.S.1 splits out
     /// any Error(...) stratum first so it is not treated as a predictor;
     /// Phase R.S.3 then splits out (1|group) random-effect terms, so

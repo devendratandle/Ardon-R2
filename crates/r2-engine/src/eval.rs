@@ -349,7 +349,7 @@ impl Engine {
                               value: rstr(&crate::formula::fmt_expr(&args[0].value)) });
         }
         // a test's report names its data as the call wrote them
-        if matches!(&f, RVal::BuiltinFn(n) if crate::test_calls::names_its_data(n)) {
+        if matches!(&f, RVal::BuiltinFn(n) if crate::test_calls::names_its_data(n) || crate::test_calls::keeps_its_call(n)) {
             let texts = self.written_args(args, env);
             ea.push(texts);
         }
@@ -479,7 +479,7 @@ impl Engine {
 pub(crate) fn is_htest_builtin(name: &str) -> bool {
     matches!(name,
         "hotelling.test" | "anova" | "aov" | "manova" |
-        "kmeans" | "lmer" | "plssem" | "rpart" | "rf" | "gbm" | "naive.bayes" | "knn" | "cv")
+        "hclust" | "roc" | "confusion.matrix" | "kmeans" | "lmer" | "plssem" | "rpart" | "rf" | "randomForest" | "nnet" | "svm" | "gbm" | "naive.bayes" | "knn" | "cv")
         || crate::test_calls::names_its_data(name)
 }
 

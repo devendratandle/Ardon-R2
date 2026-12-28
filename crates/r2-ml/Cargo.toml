@@ -12,4 +12,6 @@ r2-kernel = { path = "../r2-kernel" }
 r2-stats  = { path = "../r2-stats" }
 r2-linalg = { path = "../r2-linalg" }
 r2-oracle = { path = "../r2-oracle" }
+r2-numerics = { path = "../r2-numerics" }
+r2-strings = { path = "../r2-strings" }
 rayon = "1.10"

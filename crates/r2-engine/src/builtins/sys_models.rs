@@ -445,39 +445,12 @@ pub(crate) fn bi_predict(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
 
     match &model {
         RVal::TypeInstance(inst) => {
+            if let Some(r) = r2_ml::model::predict(inst, a) { return r; }
             match inst.type_name.as_ref() {
                 "lm" | "glm" => {
                     super::predict::predict_linear(e, a, inst, newdata.as_ref(), env)
                 }
-                "rpart" => {
-                    // Predict using serialized tree
-                    if let Some(RVal::Matrix(xnew)) = &newdata {
-                        let feat: Vec<f64> = e.as_reals(inst.fields.get("_tree_feat").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let thresh: Vec<f64> = e.as_reals(inst.fields.get("_tree_thresh").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let pred: Vec<f64> = e.as_reals(inst.fields.get("_tree_pred").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let leaf: Vec<f64> = e.as_reals(inst.fields.get("_tree_leaf").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let left: Vec<f64> = e.as_reals(inst.fields.get("_tree_left").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-                        let right: Vec<f64> = e.as_reals(inst.fields.get("_tree_right").unwrap_or(&RVal::Null))?.into_iter().filter_map(|x| x).collect();
-
-                        let mut preds = Vec::new();
-                        for i in 0..xnew.nrow {
-                            let mut node = 0usize;
-                            loop {
-                                if node >= leaf.len() || leaf[node] == 1.0 { break; }
-                                let f = feat[node] as usize;
-                                let t = thresh[node];
-                                if xnew.get(i, f) <= t { node = left[node] as usize; }
-                                else { node = right[node] as usize; }
-                            }
-                            preds.push(if node < pred.len() { pred[node] } else { 0.0 });
-                        }
-                        Ok(rnums(&preds))
-                    } else {
-                        if newdata.as_ref().is_some_and(|v| !matches!(v, RVal::Null)) { return err!(Type, "predict(rpart): 'newdata' must be a matrix of the predictors"); }
-                        inst.fields.get("predictions").cloned().ok_or(R2Err{msg:"no predictions".into(),kind:ErrKind::Runtime})
-                    }
-                }
-                "rf" | "kmeans" | "naive.bayes" | "gbm" => {
+                "kmeans" | "naive.bayes" => {
                     if newdata.as_ref().is_some_and(|v| !matches!(v, RVal::Null)) { return err!(Runtime, "predict(): 'newdata' is not supported yet for {}", inst.type_name); }
                     inst.fields.get("predictions").or(inst.fields.get("cluster")).cloned()
                         .ok_or(R2Err{msg:"no predictions".into(),kind:ErrKind::Runtime})

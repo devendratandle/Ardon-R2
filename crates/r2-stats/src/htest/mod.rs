@@ -55,9 +55,11 @@ mod wilcox;
 pub use wilcox::bi_wilcox_test;
 // what the tests share
 mod exact;
-mod input;
+pub mod input;
 mod odds;
 mod report;
+mod roc;
+mod samples;
 mod shift;
 // the tests, by family
 mod adjust;
@@ -66,6 +68,7 @@ mod counts;
 mod k_samples;
 mod ks;
 mod mantel;
+mod posthoc;
 mod power;
 mod series;
 mod spread;
@@ -75,6 +78,9 @@ pub use counts::{bi_binom_test, bi_mcnemar_test, bi_poisson_test, bi_prop_test, 
 pub use k_samples::{bi_bartlett_test, bi_fligner_test, bi_kruskal_test, bi_oneway_test};
 pub use ks::{bi_ks_test, ks_one_sample, ks_test_one};
 pub use mantel::bi_mantelhaen_test;
+pub use report::object;
+pub use roc::{bi_auc, bi_ci_auc, bi_coords, bi_roc, bi_roc_test};
+pub use posthoc::{bi_cld, bi_dunn_test, bi_dunnett_test, bi_games_howell_test, bi_post_hoc_test, bi_scheffe_test, bi_tukey_hsd};
 pub use power::{bi_power_anova_test, bi_power_prop_test, bi_power_t_test};
 pub use series::{bi_box_test, bi_pp_test};
 pub use spread::{bi_ansari_test, bi_mood_test, bi_var_test};

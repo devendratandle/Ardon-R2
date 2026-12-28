@@ -4,7 +4,8 @@
 //! and equality they use live in `r2_types::sort`, shared with factor
 //! levels and the grouping functions.
 
-use r2_types::{order_indices, take, Attrs, ErrKind, EvalArg, Logical, NaLast, R2Err, RVal, Real, SortCol};
+use std::sync::Arc;
+use r2_types::{order_indices, take, take_classed, Attrs, DataFrame, ErrKind, EvalArg, Logical, NaLast, R2Err, RVal, Real, SortCol};
 
 #[inline]
 fn first_arg(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
@@ -60,6 +61,13 @@ pub fn bi_unique(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// NaN are dropped unless `na.last` says where to put them.
 pub fn bi_sort(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let x = first_arg(a);
+    // `sort(rules, by = "lift")`: a data frame by its columns, the largest first
+    if let (RVal::DataFrame(df), Some(RVal::Character(by, _))) = (&x, a.iter().find(|a| a.name.as_deref() == Some("by")).map(|a| &a.value)) {
+        let keys = by.iter().flatten().map(|n| df.get_col(n).and_then(SortCol::new).ok_or_else(|| R2Err { msg: format!("sort: no column '{n}' to sort by"), kind: ErrKind::Runtime })).collect::<Result<Vec<_>, _>>()?;
+        let idx = order_indices(&keys, !a.iter().any(|a| a.name.as_deref() == Some("decreasing")) || flag(a, "decreasing"), NaLast::Last);
+        let row_names = Some(idx.iter().map(|&i| df.row_names.as_ref().map_or_else(|| Arc::from((i + 1).to_string()), |r| r[i].clone())).collect());
+        return Ok(RVal::DataFrame(DataFrame { columns: df.columns.iter().map(|(n, v)| (n.clone(), take_classed(v, &idx))).collect(), row_names }));
+    }
     let col = SortCol::new(&x).ok_or_else(|| type_err("sort", &x))?;
     let idx = order_indices(&[col], flag(a, "decreasing"), na_last(a, NaLast::Remove));
     Ok(take(&x, &idx))

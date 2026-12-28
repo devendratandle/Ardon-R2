@@ -148,6 +148,30 @@ pub(crate) fn cells_text(cells: &[String], shape: &Shape, left: bool) -> String 
     }
 }
 
+/// A numeric matrix from a matrix, a data frame or a vector (one column),
+/// a missing value as NaN. Text is missing, with R's warning.
+pub fn numeric_matrix(v: &RVal) -> Result<Matrix, R2Err> {
+    if let RVal::DataFrame(df) = v {
+        let mut data = Vec::with_capacity(df.nrow() * df.columns.len());
+        for (_, c) in &df.columns {
+            if matches!(c, RVal::Factor(_) | RVal::Character(..)) {
+                na::warn("NAs introduced by coercion");
+                data.extend(std::iter::repeat_n(na::NA_CELL, df.nrow()));
+            } else { data.extend(c.as_reals()?.into_iter().map(na::to_cell)); }
+        }
+        let mut m = Matrix::new(data, df.nrow(), df.columns.len());
+        m.row_names = df.row_names.clone();
+        m.col_names = Some(df.columns.iter().map(|(n, _)| n.clone()).collect());
+        return Ok(m);
+    }
+    if let RVal::Matrix(m) = v { return Ok(m.clone()); }
+    let cells: Vec<f64> = v.as_reals()?.into_iter().map(na::to_cell).collect();
+    if let Some(s) = shape_of(v) { return Ok(s.matrix(cells)); }
+    let mut m = Matrix::new(cells, rval_length(v), 1);
+    m.row_names = match v { RVal::Numeric(_, at) | RVal::Integer(_, at) => at.names.clone(), _ => None };
+    Ok(m)
+}
+
 /// The result of an element-wise maths function in the shape of its input:
 /// a matrix with its labels, or a vector with its names and dimensions.
 pub fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {

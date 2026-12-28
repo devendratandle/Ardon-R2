@@ -6,7 +6,7 @@ use r2_types::R2Err;
 
 /// R's `alternative =`.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) enum Tail { Two, Less, Greater }
+pub enum Tail { Two, Less, Greater }
 
 impl Tail {
 

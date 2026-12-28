@@ -8,6 +8,42 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Post-hoc tests, clustering and data mining — 2026-12-28
+
+**Added**
+
+- After an ANOVA: `TukeyHSD`, `ScheffeTest`, `PostHocTest` (`lsd`, `bonferroni`, `hsd`,
+  `scheffe`, `newmankeuls`, `duncan`), `DunnettTest` against a control, `GamesHowellTest` for
+  unequal variances, `DunnTest` after `kruskal.test`, and `cld` for the letters that group
+  the means. `ptukey` and `qtukey`.
+- Clustering: `dist` (six measures), `as.dist`, `hclust` (eight linkages), `cutree`,
+  `cophenetic`, `plot()` of the tree and `rect.hclust`.
+- ROC curves: `roc`, `auc`, `ci.auc`, `coords`, `roc.test` (DeLong), and `plot()` of a curve.
+- `randomForest` with out-of-bag error, `importance`, votes, and predictions for new data.
+- `nnet` (one hidden layer, the same fit as R's for the same seed), `svm` (classes and numbers,
+  four kernels), `apriori` (rules or frequent item sets, as a data frame).
+- `predict(fit, newdata)` for `rpart`, `randomForest`, `gbm`, `nnet` and `svm`, by column name,
+  with classes or their chances.
+- `rpart.control`, `proc.time`, `force`; `text(srt = )`.
+
+**Changed**
+
+- `rpart` has R's defaults (`minsplit` 20, `cp` 0.01, `maxdepth` 30), prunes by complexity,
+  prints R's tree and returns `$frame` and `$cptable`. A response of numbers gives a tree of
+  means; use `method = "class"` or a factor for classes. It guessed from the number of
+  distinct values.
+- `rf` is `randomForest` by its older name: a few predictors are tried at each node, the
+  reported error is that of rows a tree did not see, and `predict(fit)` is by those trees.
+- `confusion.matrix` takes factors and text and names the classes; it returns `$byClass` too.
+- `cv` shuffles the rows into folds and also takes a factor response (error rate).
+- `gbm` takes a factor of two classes and reports influence by what the splits gained.
+
+**Fixed**
+
+- `rpart`, `rf` and `gbm` use text and factor columns as categories. They left them out
+  without a word, or, as numbered codes, split them by the alphabet.
+- `aov(y, g)` keeps the factor's level names.
+
 ### R's classical hypothesis tests — 2026-12-28
 
 **Added**

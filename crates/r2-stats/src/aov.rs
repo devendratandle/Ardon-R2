@@ -66,8 +66,7 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let keep: Vec<usize> = (0..y.len()).filter(|&i| y[i].is_some_and(|v| !v.is_nan()) && !r2_types::na::is_na_at(&g, i)).collect();
         let y: Vec<f64> = keep.iter().filter_map(|&i| y[i]).collect();
         let groups: Vec<String> = match &r2_types::take(&g, &keep) {
-            RVal::Character(v, _) => v.iter().map(|x| x.as_ref().map(|s| s.to_string()).unwrap_or("NA".into())).collect(),
-            v => v.as_reals()?.iter().map(|x| x.map(fmt_num).unwrap_or("NA".into())).collect(),
+            v => extract_labels(v)?,
         };
         (y, groups)
     };
@@ -132,6 +131,10 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from("ms.between"), rnum(ms_between));
     fields.insert(Arc::from("ms.within"), rnum(ms_within));
     if let Some(call_str) = gn(a, "_call") { fields.insert(Arc::from("call"), call_str); }
+    let labels: Vec<Option<Arc<str>>> = group_vec.iter().map(|g| Some(Arc::from(g.as_str()))).collect();
+    let group = RVal::list(vec![(Some(Arc::from("group")), RVal::Character(labels.into(), Default::default()))]);
+    fields.insert(Arc::from(".formula"), RVal::list(vec![
+        (Some(Arc::from("~lhs")), RVal::list(vec![(Some(Arc::from("y")), rnums(&y_vec))])), (Some(Arc::from("~rhs")), group)]));
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("aov"), fields }))
 }
 

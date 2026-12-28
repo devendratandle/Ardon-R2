@@ -3,7 +3,7 @@
 
 use super::input::{refuse, Input};
 use super::report::{one, HTest};
-use super::wilcox::midranks;
+use super::samples::{pooled, pooled_ranks, tie_sum, Sample};
 use super::*;
 use crate::moments::centred1_dense;
 use r2_kernel::smath;
@@ -15,31 +15,22 @@ pub(super) fn chi_squared(name: &str, stat: f64, df: f64) -> HTest {
 }
 
 /// n, mean and variance of each sample.
-fn summaries(s: &[Vec<f64>]) -> Vec<(f64, f64, f64)> {
-    s.iter().map(|v| { let (n, m, ss) = centred1_dense(v); (n as f64, m, ss / (n as f64 - 1.0)) }).collect()
-}
+fn summaries(s: &[Vec<f64>]) -> Vec<(f64, f64, f64)> { Sample::all(s).iter().map(|s| (s.n, s.mean, s.var())).collect() }
 
 /// `bartlett.test(x, g)`: equal variances of normal samples.
 pub fn bi_bartlett_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (s, data) = Input::read("bartlett.test", a, &["x", "g", "..."])?.groups()?;
     if s.iter().any(|v| v.len() < 2) { return refuse("there must be at least 2 observations in each group"); }
-    let each: Vec<(f64, f64)> = summaries(&s).iter().map(|&(n, _, v)| (n - 1.0, v)).collect();
+    let all = Sample::all(&s);
+    let each: Vec<(f64, f64)> = all.iter().map(|s| (s.n - 1.0, s.var())).collect();
     let k = s.len() as f64;
-    let total: f64 = each.iter().map(|x| x.0).sum();
-    let pooled = each.iter().map(|(n, v)| n * v).sum::<f64>() / total;
-    let spread = total * smath::ln(pooled) - each.iter().map(|(n, v)| n * smath::ln(*v)).sum::<f64>();
+    let (shared, total) = pooled(&all);
+    let spread = total * smath::ln(shared) - each.iter().map(|(n, v)| n * smath::ln(*v)).sum::<f64>();
     let scale = 1.0 + (each.iter().map(|x| 1.0 / x.0).sum::<f64>() - 1.0 / total) / (3.0 * (k - 1.0));
     let r = chi_squared("Bartlett's K-squared", spread / scale, k - 1.0);
     Ok(HTest { method: "Bartlett test of homogeneity of variances".into(), data, ..r }.finish())
 }
 
-/// The ranks of all the values together, sample by sample, and the tie sizes.
-fn pooled_ranks(s: &[Vec<f64>]) -> (Vec<Vec<f64>>, Vec<f64>) {
-    let (r, ties) = midranks(&s.concat());
-    let mut rest = &r[..];
-    let by = s.iter().map(|v| { let (own, after) = rest.split_at(v.len()); rest = after; own.to_vec() }).collect();
-    (by, ties)
-}
 
 /// `kruskal.test(x, g)`: Kruskal and Wallis's rank sum test.
 pub fn bi_kruskal_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
@@ -47,7 +38,7 @@ pub fn bi_kruskal_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let (ranks, ties) = pooled_ranks(&s);
     let n: f64 = ranks.iter().map(|r| r.len() as f64).sum();
     let between: f64 = ranks.iter().map(|r| r.iter().sum::<f64>().powi(2) / r.len() as f64).sum();
-    let tied = 1.0 - ties.iter().map(|t| t * t * t - t).sum::<f64>() / (n * n * n - n);
+    let tied = 1.0 - tie_sum(&ties) / (n * n * n - n);
     let stat = (12.0 * between / (n * (n + 1.0)) - 3.0 * (n + 1.0)) / tied;
     let r = chi_squared("Kruskal-Wallis chi-squared", stat, s.len() as f64 - 1.0);
     Ok(HTest { method: "Kruskal-Wallis rank sum test".into(), data, ..r }.finish())

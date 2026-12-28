@@ -154,12 +154,16 @@ pub(crate) fn stats_table() -> Vec<(&'static str, BuiltinFn)> {
         ("svd",bi_svd),("chol",bi_chol),("eigen",bi_eigen),("prcomp",bi_prcomp),("solve",bi_solve),("det",bi_det),("backsolve",bi_backsolve),("forwardsolve",bi_forwardsolve),("rcond",bi_rcond),("kappa",bi_kappa),("mmap.write",bi_mmap_write),("mmap.col",bi_mmap_col),("mmap.map",bi_mmap_map),("mmap.csv",bi_mmap_csv),("mmap.lm",bi_mmap_lm),("read.parquet",bi_read_parquet),("mem.budget",bi_mem_budget),("mem.status",bi_mem_status),("mem.spill",bi_mem_spill),("mem.restore",bi_mem_restore),("gpu.enable",bi_gpu_enable),("gpu.status",bi_gpu_status),("gpu.map",bi_gpu_map),
         ("llm.new",bi_llm_new),("llm.train",bi_llm_train),("llm.generate",bi_llm_generate),("llm.save",bi_llm_save),("llm.load",bi_llm_load),("llm.resume",bi_llm_resume),("llm.finetune",bi_llm_finetune),("llm.freeze",bi_llm_freeze),("llm.lora",bi_llm_lora),("llm.save.adapter",bi_llm_save_adapter),("llm.load.adapter",bi_llm_load_adapter),("llm.info",bi_llm_info),("llm.inspect",bi_llm_inspect),("llm.free",bi_llm_free),
         ("kmeans",bi_kmeans),("knn",bi_knn),("naive.bayes",bi_naive_bayes),("scale",bi_scale),
-        ("rpart",bi_rpart),("rf",bi_rf),("gbm",bi_gbm),("cv",bi_cv),("aov",bi_aov),("anova",bi_anova),("cor.test",bi_cor_test),("shapiro.test",bi_shapiro_test),("wilcox.test",bi_wilcox_test),("fisher.test",bi_fisher_test),
+        ("rpart",bi_rpart),("rpart.control",bi_rpart_control),("randomForest",bi_random_forest),("importance",bi_importance),("nnet",bi_nnet),("svm",bi_svm),("apriori",bi_apriori),("inspect",bi_inspect),("rf",bi_rf),("gbm",bi_gbm),("cv",bi_cv),("aov",bi_aov),("anova",bi_anova),("cor.test",bi_cor_test),("shapiro.test",bi_shapiro_test),("wilcox.test",bi_wilcox_test),("fisher.test",bi_fisher_test),
         ("ansari.test",bi_ansari_test),("bartlett.test",bi_bartlett_test),("binom.test",bi_binom_test),("Box.test",bi_box_test),("fligner.test",bi_fligner_test),("friedman.test",bi_friedman_test),
         ("kruskal.test",bi_kruskal_test),("ks.test",bi_ks_test),("mantelhaen.test",bi_mantelhaen_test),("mcnemar.test",bi_mcnemar_test),("mood.test",bi_mood_test),("oneway.test",bi_oneway_test),
         ("p.adjust",bi_p_adjust),("pairwise.prop.test",bi_pairwise_prop_test),("pairwise.t.test",bi_pairwise_t_test),("pairwise.wilcox.test",bi_pairwise_wilcox_test),("poisson.test",bi_poisson_test),
         ("power.anova.test",bi_power_anova_test),("power.prop.test",bi_power_prop_test),("power.t.test",bi_power_t_test),("PP.test",bi_pp_test),("prop.test",bi_prop_test),
         ("prop.trend.test",bi_prop_trend_test),("quade.test",bi_quade_test),("var.test",bi_var_test),("weighted.mean",bi_weighted_mean),("IQR",bi_iqr),("confusion.matrix",bi_confusion_matrix),
+        ("TukeyHSD",bi_tukey_hsd),("PostHocTest",bi_post_hoc_test),("ScheffeTest",bi_scheffe_test),("DunnettTest",bi_dunnett_test),("DunnTest",bi_dunn_test),("GamesHowellTest",bi_games_howell_test),
+        ("dist",bi_dist),("as.dist",bi_as_dist),("hclust",bi_hclust),("cutree",bi_cutree),("cophenetic",bi_cophenetic),("rect.hclust",bi_rect_hclust),
+        ("roc",bi_roc),("auc",bi_auc),("ci.auc",bi_ci_auc),("coords",bi_coords),("roc.test",bi_roc_test),
+        ("cld",bi_cld),("ptukey",bi_ptukey),("qtukey",bi_qtukey),
     ]
 }
 
@@ -190,7 +194,7 @@ pub(crate) fn utils_table() -> Vec<(&'static str, BuiltinFn)> {
         ("head",bi_head),("tail",bi_tail),("str",bi_str),
         ("read.csv",bi_read_csv_v2),("write.csv",bi_write_csv),("make.names",bi_make_names),
         ("search",bi_search),("t",bi_transpose),("crossprod",bi_crossprod),
-        ("source",bi_source),("system.time",bi_system_time),
+        ("source",bi_source),("force",bi_paren),("proc.time",crate::special_forms::bi_proc_time),("system.time",bi_system_time),
         ("read.table",bi_read_table),("write.table",bi_write_table),("read.delim",bi_read_delim),
         ("help",bi_help),("getwd",bi_getwd),("setwd",bi_setwd),
         ("tempfile",bi_tempfile),("tempdir",bi_tempdir),("file.exists",bi_file_exists),("list.files",bi_list_files),("dir",bi_list_files),("file.path",bi_file_path),("basename",bi_basename),("dirname",bi_dirname),("Sys.getenv",bi_sys_getenv),("save",bi_save),("load",bi_load),("version",bi_version),(".Internal",bi_internal),
