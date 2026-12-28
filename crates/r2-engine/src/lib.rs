@@ -83,6 +83,7 @@ use crate::builtins::vectors::*;
 use builtins::strings::*;
 use builtins::lang::*;
 use builtins::coerce::*;
+use builtins::{attr_access::*, describe::*, frames::*, special_maths::*};
 use builtins::summary::*;
 
 // PackageLayer / PackageTier / FunctionRegistry moved to `registry.rs`.

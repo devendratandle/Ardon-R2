@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use r2_types::*;
 
-use super::coerce::set_one_attr;
+use super::attr_access::set_one_attr;
 use super::core::str_vec;
 use crate::{err, gv, Engine};
 

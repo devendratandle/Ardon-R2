@@ -5,7 +5,7 @@
 //! A numeric vector gives R's six-number `summaryDefault` (plus `NAs`);
 //! a fitted `lm`/`glm` gives `summary.lm`/`summary.glm` carrying the fit's
 //! fields and R's four-column `coefficients` matrix; a data frame gives a
-//! `table`. The report text is still produced by `coerce::summary_report`
+//! `table`. The report text is still produced by `describe::summary_report`
 //! — it is captured and kept on the result as `.report`, the way the
 //! hypothesis tests keep theirs.
 
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
 use crate::{gv, Engine};
-use super::coerce::summary_report;
+use super::describe::summary_report;
 
 pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let x = gv(a, 0);

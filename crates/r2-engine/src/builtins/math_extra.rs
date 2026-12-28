@@ -82,5 +82,5 @@ pub(crate) fn bi_lchoose(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 
 /// `lfactorial(x)` = lgamma(x + 1).
 pub(crate) fn bi_lfactorial(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    super::coerce::map1(e, a, |x| lgamma_r(x + 1.0))
+    super::special_maths::map1(e, a, |x| lgamma_r(x + 1.0))
 }
