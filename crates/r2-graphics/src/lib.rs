@@ -37,6 +37,9 @@ pub mod device;
 pub mod histogram;
 pub mod overlays;
 pub mod params;
+mod bars;
+mod chrome;
+mod pairs;
 pub mod plots;
 pub mod server;
 
