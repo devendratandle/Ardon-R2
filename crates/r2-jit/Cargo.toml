@@ -11,8 +11,8 @@ r2-ir    = { path = "../r2-ir" }
 r2-kernel = { path = "../r2-kernel" } # smath: the JIT calls the interpreter's maths
 
 # Pure-Rust JIT — honours §4.5 (no C/C++ deps).
-cranelift          = "0.105"
-cranelift-jit      = "0.105"
-cranelift-module   = "0.105"
-cranelift-codegen  = "0.105"
-cranelift-frontend = "0.105"
+cranelift          = "0.134"
+cranelift-jit      = "0.134"
+cranelift-module   = "0.134"
+cranelift-codegen  = "0.134"
+cranelift-frontend = "0.134"

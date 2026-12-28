@@ -1,6 +1,7 @@
 //! AST-based reduction & vector-output kernels (Phase J.4 bricks 2-4): multi-reduction scalar kernels, vector-local fusion, CSE + wave fusion (scalar & SIMD), and vector-returning map kernels. Emits Cranelift directly from the R2 AST.
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use r2_types::BinOp;
@@ -100,7 +101,7 @@ fn collect_carried_vectors(stmts: &[r2_types::Expr], param_names: &[std::sync::A
 /// Load the current element of every carried vector buffer into `env`
 /// (F64 scalar or F64X2 two-lane, matching the surrounding loop).
 fn load_carried_elems(bcx: &mut FunctionBuilder, k: &Kctx, off: Value, simd: bool, env: &mut HashMap<std::sync::Arc<str>, Value>) {
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     for (nm, ptr) in k.carried.borrow().iter() {
         let addr = bcx.ins().iadd(*ptr, off);
         let v = if simd { bcx.ins().load(types::F64X2, mf, addr, 0) }
@@ -208,20 +209,20 @@ fn emit_reduction(bcx: &mut FunctionBuilder, k: &Kctx, elem: &r2_types::Expr, op
     let identity = match op { FusedReduceOp::Sum => 0.0, FusedReduceOp::Prod => 1.0 };
     let zero_i = bcx.ins().iconst(types::I64, 0);
     let id_v = bcx.ins().f64const(identity);
-    bcx.ins().jump(header, &[zero_i, id_v]);
+    bcx.ins().jump(header, &block_args(&[zero_i, id_v]));
 
     bcx.switch_to_block(header);
     let i_h = bcx.block_params(header)[0];
     let acc_h = bcx.block_params(header)[1];
     let lt = bcx.ins().icmp(IntCC::SignedLessThan, i_h, k.len);
-    bcx.ins().brif(lt, body, &[i_h, acc_h], exit, &[acc_h]);
+    bcx.ins().brif(lt, body, &block_args(&[i_h, acc_h]), exit, &block_args(&[acc_h]));
 
     bcx.switch_to_block(body);
     let i_b = bcx.block_params(body)[0];
     let acc_b = bcx.block_params(body)[1];
     let eight = bcx.ins().iconst(types::I64, 8);
     let off = bcx.ins().imul(i_b, eight);
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     let mut env = scalar_env.clone();
     let xa = bcx.ins().iadd(k.x_ptr, off);
     let xv = bcx.ins().load(types::F64, mf, xa, 0);
@@ -236,7 +237,7 @@ fn emit_reduction(bcx: &mut FunctionBuilder, k: &Kctx, elem: &r2_types::Expr, op
     let new_acc = match op { FusedReduceOp::Sum => bcx.ins().fadd(acc_b, e), FusedReduceOp::Prod => bcx.ins().fmul(acc_b, e) };
     let one = bcx.ins().iconst(types::I64, 1);
     let i_next = bcx.ins().iadd(i_b, one);
-    bcx.ins().jump(header, &[i_next, new_acc]);
+    bcx.ins().jump(header, &block_args(&[i_next, new_acc]));
 
     bcx.switch_to_block(exit);
     Ok(bcx.block_params(exit)[0])
@@ -318,14 +319,14 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
     for _ in 0..n { bcx.append_block_param(exit, types::F64); }
 
     // simd_end = len rounded down to even.
-    let simd_end = bcx.ins().band_imm(k.len, -2);
+    let simd_end = bcx.ins().band_imm_s(k.len, -2);
     let mut init = Vec::with_capacity(n + 1);
     init.push(bcx.ins().iconst(types::I64, 0));
     for (_, op) in reds {
         let s = bcx.ins().f64const(match op { FusedReduceOp::Sum => 0.0, FusedReduceOp::Prod => 1.0 });
         init.push(bcx.ins().splat(types::F64X2, s));
     }
-    bcx.ins().jump(simd_hdr, &init);
+    bcx.ins().jump(simd_hdr, &block_args(&init));
 
     // SIMD header: while i < simd_end.
     bcx.switch_to_block(simd_hdr);
@@ -333,7 +334,7 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
     let cond = bcx.ins().icmp(IntCC::SignedLessThan, hp[0], simd_end);
     // simd_body has no params (it reads the header's param Values directly via
     // dominance); simd_exit takes (i, accs...).
-    bcx.ins().brif(cond, simd_body, &[], simd_exit, &hp);
+    bcx.ins().brif(cond, simd_body, &[], simd_exit, &block_args(&hp));
 
     // SIMD body: load 2 lanes, accumulate.
     bcx.switch_to_block(simd_body);
@@ -341,7 +342,7 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
     let i_b = bp[0];
     let eight = bcx.ins().iconst(types::I64, 8);
     let off = bcx.ins().imul(i_b, eight);
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     let mut env: HashMap<std::sync::Arc<str>, Value> = HashMap::new();
     for (nm, v) in scalar_env { let sp = bcx.ins().splat(types::F64X2, *v); env.insert(nm.clone(), sp); }
     let xa = bcx.ins().iadd(k.x_ptr, off);
@@ -360,7 +361,7 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
         let acc = bp[1 + j];
         nxt.push(match op { FusedReduceOp::Sum => bcx.ins().fadd(acc, e), FusedReduceOp::Prod => bcx.ins().fmul(acc, e) });
     }
-    bcx.ins().jump(simd_hdr, &nxt);
+    bcx.ins().jump(simd_hdr, &block_args(&nxt));
 
     // SIMD exit: horizontal-reduce each vector accumulator to a scalar.
     bcx.switch_to_block(simd_exit);
@@ -374,14 +375,14 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
         let l1 = bcx.ins().extractlane(v, 1);
         scalars.push(match op { FusedReduceOp::Sum => bcx.ins().fadd(l0, l1), FusedReduceOp::Prod => bcx.ins().fmul(l0, l1) });
     }
-    bcx.ins().jump(rem_hdr, &scalars);
+    bcx.ins().jump(rem_hdr, &block_args(&scalars));
 
     // Remainder header: while i < len (0 or 1 iterations).
     bcx.switch_to_block(rem_hdr);
     let rp: Vec<Value> = bcx.block_params(rem_hdr).to_vec();
     let rcond = bcx.ins().icmp(IntCC::SignedLessThan, rp[0], k.len);
     // rem_body has no params (reads rem_hdr's directly); exit takes (accs...).
-    bcx.ins().brif(rcond, rem_body, &[], exit, &rp[1..]);
+    bcx.ins().brif(rcond, rem_body, &[], exit, &block_args(&rp[1..]));
 
     // Remainder body: scalar accumulate one element.
     bcx.switch_to_block(rem_body);
@@ -406,7 +407,7 @@ fn emit_reduction_wave_simd(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_ty
         let acc = rbp[1 + j];
         nxt_r.push(match op { FusedReduceOp::Sum => bcx.ins().fadd(acc, e), FusedReduceOp::Prod => bcx.ins().fmul(acc, e) });
     }
-    bcx.ins().jump(rem_hdr, &nxt_r);
+    bcx.ins().jump(rem_hdr, &block_args(&nxt_r));
 
     bcx.switch_to_block(exit);
     Ok(Some(bcx.block_params(exit).to_vec()))
@@ -431,7 +432,7 @@ fn emit_reduction_wave(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_types::
     let mut init_args = Vec::with_capacity(n + 1);
     init_args.push(bcx.ins().iconst(types::I64, 0));
     for (_, op) in reds { init_args.push(bcx.ins().f64const(match op { FusedReduceOp::Sum => 0.0, FusedReduceOp::Prod => 1.0 })); }
-    bcx.ins().jump(header, &init_args);
+    bcx.ins().jump(header, &block_args(&init_args));
 
     bcx.switch_to_block(header);
     let hp: Vec<Value> = bcx.block_params(header).to_vec();
@@ -439,14 +440,14 @@ fn emit_reduction_wave(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_types::
     let lt = bcx.ins().icmp(IntCC::SignedLessThan, i_h, k.len);
     let then_args: Vec<Value> = hp.clone();          // (i, accs...)
     let else_args: Vec<Value> = hp[1..].to_vec();    // (accs...)
-    bcx.ins().brif(lt, body, &then_args, exit, &else_args);
+    bcx.ins().brif(lt, body, &block_args(&then_args), exit, &block_args(&else_args));
 
     bcx.switch_to_block(body);
     let bp: Vec<Value> = bcx.block_params(body).to_vec();
     let i_b = bp[0];
     let eight = bcx.ins().iconst(types::I64, 8);
     let off = bcx.ins().imul(i_b, eight);
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     let mut env = scalar_env.clone();
     let xa = bcx.ins().iadd(k.x_ptr, off);
     let xv = bcx.ins().load(types::F64, mf, xa, 0);
@@ -465,7 +466,7 @@ fn emit_reduction_wave(bcx: &mut FunctionBuilder, k: &Kctx, reds: &[(&r2_types::
         let acc = bp[1 + j];
         next.push(match op { FusedReduceOp::Sum => bcx.ins().fadd(acc, e), FusedReduceOp::Prod => bcx.ins().fmul(acc, e) });
     }
-    bcx.ins().jump(header, &next);
+    bcx.ins().jump(header, &block_args(&next));
 
     bcx.switch_to_block(exit);
     Ok(bcx.block_params(exit).to_vec())
@@ -589,7 +590,7 @@ fn emit_map_pass(
     out_ptr: Value,
 ) -> JitResult<()> {
     let simd_ok = elem_simd_ok(elem);
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     let rhdr = bcx.create_block();
     let rbody = bcx.create_block();
     let exit = bcx.create_block();
@@ -599,14 +600,14 @@ fn emit_map_pass(
         let shdr = bcx.create_block();
         let sbody = bcx.create_block();
         bcx.append_block_param(shdr, types::I64);
-        let simd_end = bcx.ins().band_imm(k.len, -2);
+        let simd_end = bcx.ins().band_imm_s(k.len, -2);
         let zero = bcx.ins().iconst(types::I64, 0);
-        bcx.ins().jump(shdr, &[zero]);
+        bcx.ins().jump(shdr, &block_args(&[zero]));
 
         bcx.switch_to_block(shdr);
         let i_sh = bcx.block_params(shdr)[0];
         let scond = bcx.ins().icmp(IntCC::SignedLessThan, i_sh, simd_end);
-        bcx.ins().brif(scond, sbody, &[], rhdr, &[i_sh]);
+        bcx.ins().brif(scond, sbody, &[], rhdr, &block_args(&[i_sh]));
 
         bcx.switch_to_block(sbody);
         let eight = bcx.ins().iconst(types::I64, 8);
@@ -626,10 +627,10 @@ fn emit_map_pass(
         bcx.ins().store(mf, v, oa, 0);
         let two = bcx.ins().iconst(types::I64, 2);
         let nx = bcx.ins().iadd(i_sh, two);
-        bcx.ins().jump(shdr, &[nx]);
+        bcx.ins().jump(shdr, &block_args(&[nx]));
     } else {
         let zero = bcx.ins().iconst(types::I64, 0);
-        bcx.ins().jump(rhdr, &[zero]);
+        bcx.ins().jump(rhdr, &block_args(&[zero]));
     }
 
     bcx.switch_to_block(rhdr);
@@ -654,7 +655,7 @@ fn emit_map_pass(
     bcx.ins().store(mf, v, oar, 0);
     let one = bcx.ins().iconst(types::I64, 1);
     let nx = bcx.ins().iadd(i_rh, one);
-    bcx.ins().jump(rhdr, &[nx]);
+    bcx.ins().jump(rhdr, &block_args(&[nx]));
 
     bcx.switch_to_block(exit);
     Ok(())
@@ -767,7 +768,7 @@ fn emit_scalar_loop(
     for c in &carried {
         init_args.push(scalar_env.get(c).copied().unwrap_or(zero));
     }
-    bcx.ins().jump(header, &init_args);
+    bcx.ins().jump(header, &block_args(&init_args));
 
     // Header: continue while (i - hi) * step <= 0 (runs 1..=hi both directions).
     bcx.switch_to_block(header);
@@ -775,8 +776,8 @@ fn emit_scalar_loop(
     let i_h = hp[0];
     let diff = bcx.ins().isub(i_h, hi_i);
     let prod = bcx.ins().imul(diff, step);
-    let cond = bcx.ins().icmp_imm(IntCC::SignedLessThan, prod, 1);
-    bcx.ins().brif(cond, bodyb, &[], exit, &hp[1..]);
+    let cond = bcx.ins().icmp_imm_s(IntCC::SignedLessThan, prod, 1);
+    bcx.ins().brif(cond, bodyb, &[], exit, &block_args(&hp[1..]));
 
     // Body: bind carried + induction var, run the statements (waves + scalars),
     // loop back with the updated carried values.
@@ -790,7 +791,7 @@ fn emit_scalar_loop(
     for c in &carried {
         next.push(*env2.get(c).ok_or_else(|| JitError::Unsupported("iterative kernel: carried scalar lost".into()))?);
     }
-    bcx.ins().jump(header, &next);
+    bcx.ins().jump(header, &block_args(&next));
 
     // Exit: carried values become the post-loop scalars; `var` ends at hi (R).
     bcx.switch_to_block(exit);
@@ -859,7 +860,7 @@ fn emit_scalar_while(
     let init_args: Vec<Value> = carried.iter()
         .map(|c| scalar_env.get(c).copied().unwrap_or(zero))
         .collect();
-    bcx.ins().jump(header, &init_args);
+    bcx.ins().jump(header, &block_args(&init_args));
 
     // Header: bind carried, evaluate the condition (waves allowed), branch.
     bcx.switch_to_block(header);
@@ -869,7 +870,7 @@ fn emit_scalar_while(
     let cv = emit_scalar(bcx, k, cond, &env_h)?;
     let z = bcx.ins().f64const(0.0);
     let nz = bcx.ins().fcmp(FloatCC::NotEqual, cv, z);
-    bcx.ins().brif(nz, bodyb, &[], exit, &hp);
+    bcx.ins().brif(nz, bodyb, &[], exit, &block_args(&hp));
 
     // Body: run the statements against the carried values, loop back.
     bcx.switch_to_block(bodyb);
@@ -879,7 +880,7 @@ fn emit_scalar_while(
     let next: Vec<Value> = carried.iter()
         .map(|c| env2.get(c).copied().ok_or_else(|| JitError::Unsupported("while kernel: carried scalar lost".into())))
         .collect::<JitResult<Vec<_>>>()?;
-    bcx.ins().jump(header, &next);
+    bcx.ins().jump(header, &block_args(&next));
 
     bcx.switch_to_block(exit);
     let xp: Vec<Value> = bcx.block_params(exit).to_vec();
@@ -1027,7 +1028,7 @@ pub(crate) fn compile_reduction_map_kernel(body: &r2_types::Expr, param_names: &
         for p in ptrs { bcx.ins().call(fref, &[p, bytes_e]); }
         bcx.ins().return_(&[]);
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
     module.define_function(func_id, &mut ctx).map_err(|e| JitError::CraneliftError(format!("define: {:?}", e)))?;
     module.clear_context(&mut ctx);
@@ -1111,7 +1112,7 @@ pub(crate) fn compile_reduction_kernel(body: &r2_types::Expr, param_names: &[std
         for p in ptrs { bcx.ins().call(fref, &[p, bytes_e]); }
         bcx.ins().return_(&[result]);
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
     module.define_function(func_id, &mut ctx).map_err(|e| JitError::CraneliftError(format!("define: {:?}", e)))?;
     module.clear_context(&mut ctx);

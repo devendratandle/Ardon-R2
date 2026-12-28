@@ -13,16 +13,10 @@ type Handle = Arc<dyn r2_types::JitHandle>;
 /// not its shape or its compile fails.
 type Strategy = fn(&Closure, &Expr) -> Option<Handle>;
 
-/// Compile-time constant: is the Cranelift JIT functional on this target?
-///
-/// `cranelift-jit` 0.105 only implements PLT relocation on `x86_64`. On
-/// aarch64 (Apple Silicon, ARM Linux, etc.) `JITModule::new()` panics
-/// when it encounters any function that needs a PLT entry. We gate the
-/// public entry point on this constant so the engine cleanly falls back
-/// to the interpreter on unsupported targets, without ever touching
-/// Cranelift's PLT path. Lifting this gate is a v0.2.0 task that
-/// involves upgrading Cranelift to a version with aarch64 PLT support.
-pub const JIT_SUPPORTED: bool = cfg!(target_arch = "x86_64");
+/// Compile-time constant: does the JIT work on this processor? x86-64 and
+/// 64-bit ARM (Apple Silicon, ARM Linux); elsewhere every closure is
+/// interpreted, with the same answers.
+pub const JIT_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
 
 /// Tried BEFORE the lowerability gate, which would reject their `x[i]`
 /// indexing: the indexed-loop shapes.
@@ -56,9 +50,7 @@ const GENERAL: &[Strategy] = &[
 /// On success, the engine should cache the returned handle keyed by
 /// `Arc::as_ptr(&closure.body)` so re-calls reuse the compiled code.
 pub fn try_compile_closure(cl: &Closure) -> Option<Handle> {
-    // Phase R.M — gate the JIT on supported architectures. On aarch64 the
-    // engine falls back to the interpreter; statistical outputs are
-    // bit-identical, only wall-clock performance differs.
+    // Elsewhere the engine interprets: same answers, only slower.
     if !JIT_SUPPORTED { return None; }
     // Phase C.5 admits 3-param closures for the ternary vector-map path.
     if cl.params.len() > 3 { return None; }

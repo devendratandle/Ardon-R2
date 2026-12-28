@@ -38,8 +38,8 @@ fn gradient_descent_jits_and_matches_interpreter() {
     let ex = string(eval_last(
         r#"explain(function(x) { b <- 0; for(it in 1:50) b <- b + 0.5*mean(x - b); b })"#,
     ));
-    // JIT is x86_64-only (Cranelift PLT gate); on aarch64 these run interpreted.
-    if cfg!(target_arch = "x86_64") { assert!(ex.contains("JIT-compiled"), "expected JIT, got: {ex}"); }
+    // The JIT covers x86-64 and 64-bit ARM; elsewhere these run interpreted.
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) { assert!(ex.contains("JIT-compiled"), "expected JIT, got: {ex}"); }
 
     let d = scalar(eval_last(
         r#"
@@ -137,8 +137,8 @@ fn carried_vector_map_matches() {
     let ex = string(eval_last(
         r#"explain(function(x) { v <- x; for(it in 1:20) { m <- mean(v); v <- v - 0.5*(v - m) }; v })"#,
     ));
-    // JIT is x86_64-only (Cranelift PLT gate); on aarch64 these run interpreted.
-    if cfg!(target_arch = "x86_64") { assert!(ex.contains("JIT-compiled"), "expected JIT, got: {ex}"); }
+    // The JIT covers x86-64 and 64-bit ARM; elsewhere these run interpreted.
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) { assert!(ex.contains("JIT-compiled"), "expected JIT, got: {ex}"); }
     let d = scalar(eval_last(
         r#"
 set.seed(7); x <- rnorm(301)

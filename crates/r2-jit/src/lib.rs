@@ -33,6 +33,7 @@
 //! (indexed-loop shapes). Everything is re-exported flat so the only
 //! externally-used path, `r2_jit::try_compile_closure`, is unchanged.
 
+mod clif;
 mod error;
 mod handle;
 mod compiler;
@@ -64,5 +65,5 @@ pub(crate) use kernel_matrix::*;
 pub(crate) use externs::*;
 pub(crate) use lower::*;
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(test, any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod tests;

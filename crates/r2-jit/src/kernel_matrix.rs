@@ -25,6 +25,7 @@
 //! both directions.
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use r2_types::BinOp;
@@ -202,18 +203,18 @@ fn mloop(
     if let Some(op) = red {
         init.push(bcx.ins().f64const(match op { FusedReduceOp::Sum => 0.0, FusedReduceOp::Prod => 1.0 }));
     }
-    bcx.ins().jump(header, &init);
+    bcx.ins().jump(header, &block_args(&init));
 
     bcx.switch_to_block(header);
     let hp: Vec<Value> = bcx.block_params(header).to_vec();
     let cond = bcx.ins().icmp(IntCC::SignedLessThan, hp[0], len);
-    bcx.ins().brif(cond, bodyb, &[], exit, &hp[1..]);
+    bcx.ins().brif(cond, bodyb, &[], exit, &block_args(&hp[1..]));
 
     bcx.switch_to_block(bodyb);
     let i = hp[0];
     let eight = bcx.ins().iconst(types::I64, 8);
     let off = bcx.ins().imul(i, eight);
-    let mf = MemFlags::trusted();
+    let mf = MemFlagsData::trusted();
     let mut elem_env: HashMap<Arc<str>, Value> = HashMap::new();
     let mut refs = Vec::new();
     elem_refs(elem, ctx, class, &mut refs);
@@ -234,7 +235,7 @@ fn mloop(
         let addr = bcx.ins().iadd(d, off);
         bcx.ins().store(mf, v, addr, 0);
     }
-    bcx.ins().jump(header, &next);
+    bcx.ins().jump(header, &block_args(&next));
 
     bcx.switch_to_block(exit);
     if red.is_some() { Ok(Some(bcx.block_params(exit)[0])) } else { Ok(None) }
@@ -422,14 +423,14 @@ fn emit_mstmt(bcx: &mut FunctionBuilder, ctx: &MCtx, st: &r2_types::Expr, scalar
             let zero = bcx.ins().f64const(0.0);
             let mut init = vec![one];
             for c in &carried { init.push(scalars.get(c.as_ref()).copied().unwrap_or(zero)); }
-            bcx.ins().jump(header, &init);
+            bcx.ins().jump(header, &block_args(&init));
 
             bcx.switch_to_block(header);
             let hp: Vec<Value> = bcx.block_params(header).to_vec();
             let diff = bcx.ins().isub(hp[0], hi_i);
             let prod = bcx.ins().imul(diff, step);
-            let cond = bcx.ins().icmp_imm(IntCC::SignedLessThan, prod, 1);
-            bcx.ins().brif(cond, bodyb, &[], exit, &hp[1..]);
+            let cond = bcx.ins().icmp_imm_s(IntCC::SignedLessThan, prod, 1);
+            bcx.ins().brif(cond, bodyb, &[], exit, &block_args(&hp[1..]));
 
             bcx.switch_to_block(bodyb);
             let mut env2 = scalars.clone();
@@ -441,7 +442,7 @@ fn emit_mstmt(bcx: &mut FunctionBuilder, ctx: &MCtx, st: &r2_types::Expr, scalar
             for c in &carried {
                 next.push(*env2.get(c.as_ref()).ok_or_else(|| JitError::Unsupported("matrix kernel: carried lost".into()))?);
             }
-            bcx.ins().jump(header, &next);
+            bcx.ins().jump(header, &block_args(&next));
 
             bcx.switch_to_block(exit);
             let xp: Vec<Value> = bcx.block_params(exit).to_vec();
@@ -655,7 +656,7 @@ pub(crate) fn compile_matvec_kernel(body: &r2_types::Expr, mat_name: &Arc<str>, 
         }
         bcx.ins().return_(&[]);
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
     module.define_function(func_id, &mut fctx).map_err(|e| JitError::CraneliftError(format!("define: {:?}", e)))?;
     module.clear_context(&mut fctx);

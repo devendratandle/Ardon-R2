@@ -38,8 +38,8 @@ fn two_input_store_jits_and_matches() {
     let ex = string(eval_last(
         r#"explain(function(x, w){ y <- numeric(length(x)); for(i in 1:length(x)) y[i] <- x[i] + w[i]; y })"#,
     ));
-    // JIT is x86_64-only (Cranelift PLT gate); on aarch64 these run interpreted.
-    if cfg!(target_arch = "x86_64") { assert!(ex.contains("IndexedStoreMap2") || ex.contains("VectorBinaryMap"), "expected store-map or vectorized JIT, got: {ex}"); }
+    // The JIT covers x86-64 and 64-bit ARM; elsewhere these run interpreted.
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) { assert!(ex.contains("IndexedStoreMap2") || ex.contains("VectorBinaryMap"), "expected store-map or vectorized JIT, got: {ex}"); }
 
     let d = scalar(eval_last(
         r#"

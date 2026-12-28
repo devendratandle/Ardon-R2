@@ -37,8 +37,8 @@ const GD: &str = "gd <- function(X, y) {\n  b <- rep(0, ncol(X))\n  for (it in 1
 #[test]
 fn matrix_gd_jits_and_matches_interpreter() {
     let ex = string(eval_last(&format!("{GD}\nexplain(gd)")));
-    // JIT is x86_64-only (Cranelift PLT gate); on aarch64 these run interpreted.
-    if cfg!(target_arch = "x86_64") { assert!(ex.contains("MatVecIterOut"), "expected matrix kernel, got: {ex}"); }
+    // The JIT covers x86-64 and 64-bit ARM; elsewhere these run interpreted.
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) { assert!(ex.contains("MatVecIterOut"), "expected matrix kernel, got: {ex}"); }
 
     let d = scalar(eval_last(&format!(
         "set.seed(1); X <- matrix(rnorm(300), 100, 3); y <- as.numeric(X %*% c(1,-2,0.5)) + 0.1*rnorm(100)\n\

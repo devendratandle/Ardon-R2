@@ -42,14 +42,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS Apple Silicon (aarch64) is fully tested. The JIT entry
-        # point is gated by `cfg!(target_arch = "x86_64")` so the engine
-        # falls back to the interpreter on aarch64 instead of touching
-        # Cranelift's PLT path (which panics on non-x86_64). Statistical
-        # outputs are bit-identical across architectures; only the JIT
-        # speed-up is absent on Apple Silicon. Lifting that gate is a
-        # v0.2.0 task that involves upgrading Cranelift to a version
-        # with aarch64 PLT support.
+        # macOS runs on Apple Silicon (aarch64): the JIT tests there cover
+        # the ARM code generator, which no other job does.
         os: [ ubuntu-latest, windows-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
