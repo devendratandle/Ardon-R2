@@ -78,6 +78,7 @@ impl Engine {
         }
         if other > cells {
             if cells == 1 && arithmetic {
+                if [lhs, rhs].iter().any(|v| matches!(v, RVal::Character(..))) { return err!(Type, "non-numeric argument to binary operator"); }
                 self.warnings.push(format!("Warning: {ARRAY_OF_ONE}"));
                 return self.binary_values(op, &without_dims(lhs)?, &without_dims(rhs)?).map(Some);
             }

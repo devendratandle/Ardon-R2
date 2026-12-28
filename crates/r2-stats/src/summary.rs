@@ -164,6 +164,7 @@ pub fn bi_diff(a: &[EvalArg]) -> Result<RVal, R2Err> {
     if let RVal::Matrix(m) = first(a) {
         let mut m = m.clone();
         for _ in 0..differences {
+            if m.nrow == 0 { break; }
             let rows = m.nrow.saturating_sub(lag);
             let at = |i: usize, j: usize| m.data[j * m.nrow + i];
             let cells = (0..m.ncol).flat_map(|j| (0..rows).map(move |i| (i, j)))
@@ -176,6 +177,7 @@ pub fn bi_diff(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Ok(RVal::Matrix(m));
     }
     for _ in 0..differences {
+        if v.is_empty() { break; }
         v = (lag..v.len()).map(|i| Some(v[i]? - v[i - lag]?)).collect();
     }
     Ok(RVal::Numeric(v.into(), Attrs::default()))

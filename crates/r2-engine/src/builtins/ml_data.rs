@@ -42,11 +42,11 @@ pub(crate) fn bi_cummin(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 
 pub(crate) fn bi_read_csv_v2(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let path = match &gv(a,0) {
-        RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).ok_or(R2Err{msg:"NA path".into(),kind:ErrKind::Runtime})?,
+        RVal::Character(v,_) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()).ok_or(R2Err{msg:"NA path".into(),kind:ErrKind::Runtime})?,
         _ => return err!(Runtime, "read.csv needs path"),
     };
     let header = gn(a,"header").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
-    let sep = gn(a,"sep").and_then(|v| match v { RVal::Character(s,_) => s[0].as_ref().map(|s| s.to_string()), _ => None }).unwrap_or(",".into());
+    let sep = gn(a,"sep").and_then(|v| match v { RVal::Character(s,_) => s.first().and_then(|s| s.as_ref()).map(|s| s.to_string()), _ => None }).unwrap_or(",".into());
     // `na.strings` replaces R2's broader default list, as R's replaces "NA"
     let na_strings: Vec<String> = match gn(a, "na.strings") {
         Some(RVal::Character(s, _)) => s.iter().flatten().map(|x| x.to_string()).collect(),

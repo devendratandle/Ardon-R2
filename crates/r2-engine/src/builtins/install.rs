@@ -25,7 +25,7 @@ use crate::{err, gv, Engine};
 
 pub(crate) fn bi_install_from_dir(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let path = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA path".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "install.from.dir() needs a path (character string)"),
     };
@@ -38,7 +38,7 @@ pub(crate) fn bi_install_from_dir(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) ->
 
 pub(crate) fn bi_install_from_zip(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let zip_path = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA path".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "install.from.zip() needs a zip path"),
     };
@@ -82,7 +82,7 @@ pub(crate) fn bi_install_from_zip(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) ->
 
 pub(crate) fn bi_install_from_github(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let spec = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA repo".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "install.from.github() needs a repo spec like \"user/repo\""),
     };
@@ -90,7 +90,7 @@ pub(crate) fn bi_install_from_github(_e: &mut Engine, a: &[EvalArg], _: &EnvRef)
     let git_ref: Option<String> = a.iter()
         .find(|x| x.name.as_deref() == Some("ref"))
         .and_then(|x| match &x.value {
-            RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string()),
+            RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()),
             _ => None,
         });
 
@@ -122,7 +122,7 @@ pub(crate) fn bi_install_from_github(_e: &mut Engine, a: &[EvalArg], _: &EnvRef)
     let subdir: Option<String> = a.iter()
         .find(|x| x.name.as_deref() == Some("subdir"))
         .and_then(|x| match &x.value {
-            RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string()),
+            RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()),
             _ => None,
         });
 
@@ -149,7 +149,7 @@ pub(crate) fn bi_install_from_github(_e: &mut Engine, a: &[EvalArg], _: &EnvRef)
 
 pub(crate) fn bi_uninstall(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let name = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA package name".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "uninstall() needs a package name"),
     };
@@ -191,14 +191,14 @@ pub(crate) fn bi_uninstall(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result
 
 pub(crate) fn bi_install_packages(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let name = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA package name".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "install.packages() needs a package name (character string)"),
     };
     let path: Option<String> = a.iter()
         .find(|x| x.name.as_deref() == Some("path"))
         .and_then(|x| match &x.value {
-            RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string()),
+            RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()),
             _ => None,
         });
 

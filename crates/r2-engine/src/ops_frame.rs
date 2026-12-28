@@ -135,6 +135,10 @@ impl Engine {
             (RVal::DataFrame(a), RVal::DataFrame(b)) => a.row_names.clone().or_else(|| b.row_names.clone()),
             _ => df.row_names.clone(),
         };
+        let rows: Vec<usize> = columns.iter().map(|(_, v)| rval_length(v)).collect();
+        if let Some(other) = rows.iter().find(|n| **n != rows[0]) {
+            return err!(Runtime, "arguments imply differing number of rows: {}, {}", rows[0], other);
+        }
         let out = DataFrame { columns, row_names };
         let kept = out.nrow() == nrow;
         Ok(Some(RVal::DataFrame(if kept { out } else { DataFrame { row_names: None, ..out } })))

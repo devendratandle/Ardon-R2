@@ -109,7 +109,8 @@ pub fn bi_hsv(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let alpha: Vec<f64> = gn(a, "alpha")
         .map(|v| v.as_reals().ok().unwrap_or_default().into_iter().filter_map(|x| x).collect())
         .unwrap_or_else(|| vec![1.0]);
-    let n = h.len().max(s.len()).max(v.len()).max(alpha.len());
+    let some = ![&h, &s, &v, &alpha].iter().any(|x| x.is_empty());
+    let n = if some { h.len().max(s.len()).max(v.len()).max(alpha.len()) } else { 0 };
     let any_alpha = alpha.iter().any(|&a| a < 1.0);
     let mut out = Vec::with_capacity(n);
     for i in 0..n {

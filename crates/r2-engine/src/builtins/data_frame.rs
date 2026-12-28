@@ -126,7 +126,7 @@ fn frame_of(a: &[EvalArg]) -> Result<(DataFrame, bool), R2Err> {
         // one name or number: the column that holds the row names
         Some(v) if nrow != 1 && rval_length(&v) == 1 => {
             let at = match &v {
-                RVal::Character(s, _) => columns.iter().position(|(n, _)| Some(n) == s[0].as_ref()),
+                RVal::Character(s, _) => columns.iter().position(|(n, _)| Some(n) == s.first().and_then(|s| s.as_ref())),
                 _ => v.scalar_f64()?.map(|k| k as usize).filter(|k| (1..=columns.len()).contains(k)).map(|k| k - 1),
             };
             let Some(at) = at else { return err!(Runtime, "row names supplied are of the wrong length") };

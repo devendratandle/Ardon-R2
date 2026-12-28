@@ -19,10 +19,10 @@ Modern data science wastes enormous computational resources:
 
 **One language. Minimal glue. Direct to hardware.**
 
-### V0.4.3 — Current Release (2026-12)
+### V0.4.4 — Current Release (2026-12)
 - **649 built-in functions and operators** across 29 crates — no packages
   to install; every one has `?help`, enforced by a test
-- Accuracy **matches R 4.6.2 on 85/85 differential cases**, now including a
+- Accuracy **matches R 4.6.2 on 124/124 differential cases**, now including a
   555-value grid of distribution functions (far tails, `log.p`), SVD
   accuracy, R's printing, sorting, factors and element assignment; R2's
   LLM gradients match an independent float64 implementation to f32
@@ -51,7 +51,7 @@ Modern data science wastes enormous computational resources:
 - Columnar memory layer with mmap-backed reader
 - Native desktop GUI (`R2Gui`), graphics to SVG/PNG/PDF
 - Runs on x86_64 and ARM (Windows, Linux, macOS)
-- **917 tests passing** across 89 binaries, clean build
+- **1,077 tests passing**, clean build
 - Rust-only dependencies, no C/C++/Fortran anywhere
 - AGPL v3
 
@@ -122,11 +122,15 @@ DONE       V0.4.2  →  Building blocks ported from R: least-squares QR,
                        RNG; group-wise statistics and pooled strings faster
                        than R; all 108 R datasets. 564 builtins, 917 tests,
                        73/73 differential.
-NOW        V0.4.3  →  R2's own maths (no system maths library; the same
+DONE       V0.4.3  →  R2's own maths (no system maths library; the same
                        bits on every OS with FMA), one NA module, lazy evaluation,
                        nlminb, R 4.6.2 as the reference, Linux downloads on
                        glibc 2.35. 578 builtins, 951 tests, 85/85
                        differential.
+NOW        V0.4.4  →  R's classical and post-hoc tests, contrasts, clustering,
+                       ROC and data-mining models from shared blocks; one set
+                       of NA rules; JIT on 64-bit ARM; package namespaces.
+                       649 builtins, 1,077 tests, 124/124 differential.
 Next       V0.5.0  →  Out-of-core training data (Arrow/Parquet + memmap),
                        so a corpus larger than RAM trains without a
                        preprocessing step. Closing the remaining sgemm

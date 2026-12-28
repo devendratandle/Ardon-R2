@@ -16,17 +16,7 @@ pub(crate) fn gamma_fn(x: f64) -> f64 {
         if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * smath::exp(ln_gamma(1.0 - x))) }
     }
 }
-pub(crate) fn choose_fn(n: f64, k: f64) -> f64 {
-    let k = k.round();
-    if k < 0.0 { return 0.0; }
-    if n >= 0.0 && (n - n.round()).abs() < 1e-9 && k <= n {
-        smath::exp(ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0)).round()
-    } else {
-        let mut r = 1.0;
-        for i in 0..(k as i64) { r *= (n - i as f64) / ((i + 1) as f64); }
-        r
-    }
-}
+
 pub(crate) fn map1(e: &mut Engine, a: &[EvalArg], f: impl Fn(f64) -> f64) -> Result<RVal, R2Err> {
     let xs = e.as_reals(&gv(a,0))?;
     let out: Vec<Option<f64>> = xs.into_iter().map(|o| o.map(&f)).collect();
@@ -45,14 +35,5 @@ pub(crate) fn bi_beta(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     }).collect();
     Ok(RVal::Numeric(out.into(), Attrs::default()))
 }
-pub(crate) fn bi_choose(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let ns = e.as_reals(&gv(a,0))?; let ks = e.as_reals(&gv(a,1))?;
-    if ns.is_empty() || ks.is_empty() { return Ok(RVal::Numeric(vec![].into(), Attrs::default())); }
-    let m = ns.len().max(ks.len());
-    let out: Vec<Option<f64>> = (0..m).map(|i| match (ns[i % ns.len()], ks[i % ks.len()]) {
-        (Some(n), Some(k)) => Some(choose_fn(n, k)),
-        _ => None,
-    }).collect();
-    Ok(RVal::Numeric(out.into(), Attrs::default()))
-}
+
 

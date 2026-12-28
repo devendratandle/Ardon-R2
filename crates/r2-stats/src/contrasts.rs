@@ -133,7 +133,8 @@ fn levels(n: Option<&RVal>) -> Result<Vec<Arc<str>>, R2Err> {
     let Some(v) = n else { return refuse("argument \"n\" is missing, with no default") };
     if let (false, Ok(x)) = (matches!(v, RVal::Character(..) | RVal::Factor(_)), v.as_reals()) {
         if let [Some(n)] = x[..] {
-            if !(n > 1.0 && n < 1e5) { return refuse("not enough degrees of freedom to define contrasts"); }
+            if n > 1e4 { return refuse("contrasts: more than 10000 levels"); }
+            if n.is_nan() || n <= 1.0 { return refuse("not enough degrees of freedom to define contrasts"); }
             return Ok((1..=n as usize).map(|i| Arc::from(i.to_string())).collect());
         }
     }

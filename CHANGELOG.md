@@ -6,7 +6,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ---
 
-## Unreleased
+## v0.4.4 (December 2026)
+
+The statistics release: R's classical tests, post-hoc tests, contrasts, clustering, ROC
+curves and data-mining models, built from shared blocks and compared with R 4.6.2; one set
+of rules for `NA` and `NaN`; the JIT on 64-bit ARM; and packages in namespaces of their own.
+
+### Input that ended the program — 2026-12-29
+
+- Every function was called with empty, missing and mistyped input. `hsv()`, `read.csv()`,
+  `startsWith()`, `endsWith()` and `exists()` ended the program on an empty vector, text
+  plus a one-cell text matrix overflowed the stack, and a data frame plus a list with
+  `NULL` in it could not be printed. They give R's answer or an error.
+- **Fixed:** `startsWith(x, c("a", "b"))` and `endsWith()` used only the first prefix. Both
+  sides are recycled, as in R.
+- `choose()` follows R's algorithm: large, negative and fractional `n`, and no endless loop
+  for a large `k`.
 
 ### Contrasts — 2026-12-28
 

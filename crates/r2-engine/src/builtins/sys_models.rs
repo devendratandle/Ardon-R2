@@ -14,7 +14,7 @@ use crate::{gv, gn, val_to_str, Engine};
 use crate::err;
 
 pub(crate) fn bi_source(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let path = match &gv(a,0) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).ok_or(R2Err{msg:"NA path".into(),kind:ErrKind::Runtime})?, _ => return err!(Runtime, "source() needs file path") };
+    let path = match &gv(a,0) { RVal::Character(v,_) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()).ok_or(R2Err{msg:"NA path".into(),kind:ErrKind::Runtime})?, _ => return err!(Runtime, "source() needs file path") };
     let content = r2_io::read_text_file(&path, r2_io::encoding_arg(a).as_deref())?;
     let stmts = r2_parser::Parser::parse(&content).map_err(|pe| R2Err{msg:format!("parse error in '{}': {}", path, pe),kind:ErrKind::Runtime})?;
     let mut last = RVal::Null;
@@ -159,17 +159,19 @@ pub(crate) fn bi_all(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 
 
 pub(crate) fn bi_starts_with(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x = match &gv(a,0) { RVal::Character(v,_) => v.clone(), _ => return err!(Type, "startsWith needs character") };
-    let prefix = match &gv(a,1) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Type, "startsWith needs prefix") };
-    let result: Vec<Logical> = x.iter().map(|s| s.as_ref().map(|s| s.starts_with(&prefix.as_str()))).collect();
-    Ok(RVal::Logical(result.into(), Attrs::default()))
+    ends(a, |x, part| x.starts_with(part))
+}
+
+/// `startsWith` and `endsWith`: text against text, the shorter recycled.
+fn ends(a: &[EvalArg], test: impl Fn(&str, &str) -> bool) -> Result<RVal, R2Err> {
+    let (RVal::Character(x, _), RVal::Character(part, _)) = (gv(a, 0), gv(a, 1)) else { return err!(Type, "non-character object(s)") };
+    let n = if x.is_empty() || part.is_empty() { 0 } else { x.len().max(part.len()) };
+    let out: Vec<Logical> = (0..n).map(|i| Some(test(x[i % x.len()].as_ref()?, part[i % part.len()].as_ref()?))).collect();
+    Ok(RVal::Logical(out.into(), Attrs::default()))
 }
 
 pub(crate) fn bi_ends_with(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x = match &gv(a,0) { RVal::Character(v,_) => v.clone(), _ => return err!(Type, "endsWith needs character") };
-    let suffix = match &gv(a,1) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Type, "endsWith needs suffix") };
-    let result: Vec<Logical> = x.iter().map(|s| s.as_ref().map(|s| s.ends_with(&suffix.as_str()))).collect();
-    Ok(RVal::Logical(result.into(), Attrs::default()))
+    ends(a, |x, part| x.ends_with(part))
 }
 
 pub(crate) fn bi_stop(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -200,13 +202,14 @@ pub(crate) fn bi_ls(e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 }
 
 pub(crate) fn bi_rm(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let name = match &gv(a,0) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Runtime, "rm needs name") };
+    let name = match &gv(a,0) { RVal::Character(v,_) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Runtime, "rm needs name") };
     e.global_env.remove(&name);
     Ok(RVal::Null)
 }
 
 pub(crate) fn bi_exists(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let name = match &gv(a,0) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Runtime, "exists needs name") };
+    let RVal::Character(v, _) = gv(a, 0) else { return err!(Runtime, "exists: invalid first argument") };
+    let Some(name) = v.first().cloned().flatten() else { return err!(Runtime, "exists: invalid first argument") };
     Ok(rbool(e.global_env.lookup(&name).is_some() || e.registry.resolve(&name).is_some()))
 }
 

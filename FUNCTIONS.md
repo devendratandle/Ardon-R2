@@ -1,6 +1,8 @@
 # Ardon-R2 Function Reference — 649 Built-in Functions and Operators
 
-## Core (105)
+## Core (113)
+
+Replacement forms, `f(x) <- value`: `names<-` `colnames<-` `rownames<-` `dimnames<-` `dim<-` `attr<-` `class<-` `diag<-` `contrasts<-`.
 ```
 seq(from,to,by=)   Regular sequence; also seq(along=x), seq_len(n)
 rep(x,times=,each=)   Repeat a vector
@@ -114,7 +116,7 @@ match.arg(arg,choices)  Match arg against choices (exact / unique prefix)
 nargs()             Number of arguments the enclosing call received
 ```
 
-## Math (52)
+## Math (59)
 ```
 abs(x)      Absolute value          sqrt(x)     Square root
 round(x,n)  Round to n digits       log(x)      Natural log
@@ -165,7 +167,7 @@ nlm(f,p,...)             Newton-type minimiser as R (UNCMIN line search, BFGS fa
 nlminb(start,objective,...) PORT minimiser as R (D. Gay; gradient=, hessian=, lower=, upper=, scale=, control=list(eval.max, iter.max, trace, abs.tol, rel.tol, x.tol, ...)) (→ $par, $objective, $convergence, $iterations, $evaluations, $message)
 ```
 
-## Statistics (91)
+## Statistics (148)
 ```
 cov(x,y)    Sample covariance (errors on unequal lengths, as R)
 dbinom(x,size,prob) / pbinom(q,size,prob)   Binomial density / CDF
@@ -196,6 +198,8 @@ rhyper(nn,m,n,k)              Random hypergeometric variates
 dt(x,df) / pt(q,df) / qt(p,df)              Student-t density / CDF / quantile
 binomial() / poisson() / gaussian()         glm family objects (family= argument)
 mean(x, trim=0)  Arithmetic mean, trimmed at each end
+weighted.mean(x, w)   Weighted arithmetic mean
+IQR(x)             Interquartile range, Q3 - Q1
 sd(x)           Standard deviation
 var(x)          Variance
 cor(x,y)        Correlation
@@ -313,7 +317,7 @@ rexp(n, rate)                    Exponential random variates
 density(x)                       Gaussian kernel density estimate (list $x/$y)
 ```
 
-## Dates & Time Series (57)
+## Dates & Time Series (56)
 ```
 as.Date(s)         Parse a date string → Date (days since 1970-01-01)
 as.POSIXct(s)      Parse a date-time string → POSIXct (seconds since epoch)
@@ -371,7 +375,7 @@ hindu.date(date)   Hindu calendar breakdown of a Date (lunar month, paksha, tith
 hnc.date(date)     Hindu National Calendar form SSSS-MM-P-TT (Saka year, month, paksha, tithi; "A" marks Adhik Maas)
 ```
 
-## Machine Learning (34)
+## Machine Learning (55)
 ```
 rpart(y~.,data)         Decision tree (CART)
 rpart.control(minsplit=20, minbucket, cp=0.01, maxdepth=30)  When rpart() stops splitting
@@ -442,7 +446,7 @@ cv(x,y,model,k)         K-fold cross-validation
 confusion.matrix(pred,actual) Confusion matrix + F1
 ```
 
-## Data Handling (35)
+## Data Handling (29)
 ```
 subset(df, cond)   Rows where cond is TRUE; cond may name columns directly (NSE)
 transform(df, z = x + y)   Add or overwrite columns from expressions over the frame
@@ -506,7 +510,7 @@ regexpr(pat,x)      Find match position
 substring(x,first,last) Substring (vectorized first/last)
 ```
 
-## Apply Family (20)
+## Apply Family (22)
 ```
 mapply(FUN, ...)   Apply FUN element-wise over several vectors in parallel
 vapply(x,FUN,FUN.VALUE)   sapply with a declared result type and length
@@ -530,7 +534,7 @@ Vectorize(FUN,vectorize.args,SIMPLIFY=TRUE,USE.NAMES=TRUE) A version of FUN that
 sweep(x,MARGIN,STATS,FUN="-") FUN(x, STATS spread over rows (1) or columns (2)) for a matrix
 ```
 
-## I/O (16)
+## I/O (21)
 ```
 read.csv(file, header=TRUE, sep=",", check.names=TRUE)   Read a CSV; header names go through make.names (a b -> a.b, 1x -> X1x, duplicates .1/.2) unless check.names=FALSE
 make.names(x, unique=FALSE)   R's valid-name rule: X prefix for a bad start, invalid characters to ".", reserved words get "."; unique=TRUE appends .1, .2 to duplicates
@@ -557,7 +561,7 @@ readLines(path,n=)  Read text file lines into a character vector
 writeLines(text,con=) Write a character vector as lines (file or console)
 ```
 
-## Graphics (41)
+## Graphics (42)
 ```
 plot.new()         Start a new, empty plot frame
 plot.window(xlim,ylim)   Set the coordinate system of the current frame
@@ -616,7 +620,7 @@ Supported `par()` parameters: `mfrow`, `mfcol`, `mar`, `oma`, `cex`,
 `cex.axis`, `cex.lab`, `cex.main`, `col`, `bg`, `fg`, `lty`, `lwd`,
 `pch`, `las`, `new`. Defaults match CRAN R 4.5.x.
 
-## Model Functions (15)
+## Model Functions (10)
 ```
 lmer(y ~ x + (1|g), data=)   Random-intercept mixed model by profiled REML
 plssem(model, data=, seed=) / csem(model, data=)   PLS path model (PLS-SEM, cSEM defaults) with bootstrap
@@ -654,7 +658,7 @@ gpu.status()        Adapter name, whether enabled, whether available
 gpu.map("relu", x)  Run an elementwise op on the GPU: identity, relu, sigmoid, tanh, exp, scale
 ```
 
-## System (26)
+## System (24)
 ```
 library(pkg)        Load package
 detach(pkg)         Unload package
@@ -719,7 +723,7 @@ llm.inspect(m, text, seq=16, batch=8)
 llm.free(m)         Release a handle's memory
 ```
 
-## Language / Metaprogramming (18)
+## Language / Metaprogramming (11)
 ```
 quote(expr)        Capture an expression unevaluated (a language object)
 eval(expr)         Evaluate a language object (e.g. eval(parse(text=...)))
@@ -744,7 +748,7 @@ Note: arguments are evaluated eagerly (no lazy promises), so `substitute`
 captures the caller's expression for labeling/deparse but the argument must
 still be evaluable. See docs/PHASE_L_LANGUAGE_OBJECTS.md.
 
-## Operators (21)
+## Operators (14)
 ```
 <-  =           Assignment
 +  -  *  /      Arithmetic
@@ -759,4 +763,5 @@ $               Column/field access
 <  >  <=  >=    Comparison
 &  |  &&  ||    Logical
 !               Negation
+(               Grouping; "(" is a function too, as in R
 ```

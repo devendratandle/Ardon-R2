@@ -15,7 +15,7 @@ use super::*;
 
 pub(crate) fn bi_library(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let name = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA package name".into(), kind: ErrKind::Runtime })?,
         // library(stats) without quotes — symbol
         _ => return err!(Runtime, "library() needs a package name (character string)"),
@@ -60,7 +60,7 @@ pub(crate) fn bi_require(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
 
 pub(crate) fn bi_detach(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let name = match &gv(a, 0) {
-        RVal::Character(v, _) => v[0].as_ref().map(|s| s.to_string())
+        RVal::Character(v, _) => v.first().and_then(|s| s.as_ref()).map(|s| s.to_string())
             .ok_or(R2Err { msg: "NA package name".into(), kind: ErrKind::Runtime })?,
         _ => return err!(Runtime, "detach() needs a package name"),
     };

@@ -1,0 +1,15 @@
+# choose() for every size of its arguments, and text functions on empty,
+# missing and recycled input.
+show <- function(name, v) cat(name, "=", paste(format(v, digits = 13), collapse = ","), "\n", sep = "")
+show("small", choose(c(5, 5, 0, 3, 50, 20, 10), c(2, -1, 0, 5, 3, 17, 10)))
+show("large", choose(c(60, 100, 1000, 200, 1e6), c(30, 50, 40, 170, 4)))
+show("real", choose(c(2.5, 0.5, 40.5, 10.5, -2, -3.5, -5), c(2, 45, 35, 50, 3, 2, 41)))
+show("bounds", choose(c(5, 5, 1e10), c(Inf, 1e10, 40)))
+show("missing", choose(c(1, NA, 3), 2)); cat(length(choose(numeric(0), 2)), "\n")
+cat(startsWith(c("ab", "b", NA), "a"), startsWith(c("ab", "cd"), c("a", "b", "c", "d")), startsWith("ab", NA_character_), "\n")
+cat(endsWith(c("ab", "cd", "eb"), c("b", "c", "b")), length(startsWith("ab", character(0))), length(endsWith(character(0), "a")), "\n")
+cat(hsv(c(0, 0.5), 1, c(1, 0.5)), length(hsv(numeric(0))), "\n")
+said <- function(x) tryCatch({ x; "no error" }, error = function(e) "error")
+cat(said(exists(character(0))), said(read.csv(character(0))), said(startsWith(1, "a")), exists("said"), "\n")
+cat(said(c("a", "b") + matrix("a", 1, 1)), said(matrix("a", 1, 1) + c("a", "b")), said(c(1, 2) + matrix("a", 1, 1)), said(cars + list(a = 1, b = NULL)), "\n")
+cat(length(diff(1:3, 1, 50)), diff(c(1, 4, 9, 16), 1, 2), said(contr.sum(1)), "\n")
