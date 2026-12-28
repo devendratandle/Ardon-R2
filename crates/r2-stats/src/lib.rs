@@ -59,6 +59,7 @@ pub mod covmat;
 pub mod robust;
 pub mod htest;
 pub mod models;
+pub mod anova;
 pub mod anova_lm;
 pub mod rng;
 pub mod mt;

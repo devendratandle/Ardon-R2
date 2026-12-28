@@ -8,6 +8,33 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Formulas and model comparison as in R — 2026-12-28
+
+**Wrong answers fixed**
+
+- On Windows a string that starts with an escaped backslash is read as R reads it.
+  `"\\."` and `"\\d+"` kept both backslashes, so `gsub`, `grepl` and the others
+  found nothing; they were taken for a network path.
+- `2 * 5 %% 3` is 4; it was 1. `%%`, `%/%`, `%*%` and `%in%` bind tighter than
+  `*` and `/`, as in R.
+- `y ~ .` keeps factors as factors; they were read as numbers. `. - b`, `.^2`,
+  `log(y) ~ .` and `aggregate(. ~ g, d, mean)` work; they were errors.
+- `b %in% a` in a formula is a term; it was dropped.
+- `anova(m1, m2, ...)` compares the models; it showed the first alone. `anova` of
+  a `glm` is the analysis of deviance; it was an F table. `test =` works.
+- `aov(y ~ x)` with a numeric `x` fits a slope, as R does; each value of `x` was
+  taken as a group.
+- `deparse` keeps the brackets an expression needs: `(a + b) * c` came back as
+  `a + b * c`, another value.
+- A `glm` without an intercept has R's null deviance.
+- `strsplit` takes its `split` as a pattern (`strsplit(x, "[0-9]+")`); it matched the
+  text as written. `grep` uses `value = TRUE` and `invert = TRUE`; both were ignored.
+
+**New**
+
+- `as.formula`, `formula` and `reformulate`, also written inside `lm(...)`.
+- `Error(s:a)` in `aov`. `summary(aov(...))` always shows the whole table.
+
 ### One set of rules for NA and NaN — 2026-12-24
 
 Every function now takes its missing-value rules from one shared module, and

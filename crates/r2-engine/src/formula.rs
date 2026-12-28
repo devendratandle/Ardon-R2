@@ -17,7 +17,45 @@
 //! Plus `fmt_expr` — a small deparser that turns an `Expr` back into
 //! a source-like string for `$call` fields on fitted-model results.
 
-use r2_types::{BinOp, Expr};
+use r2_types::{BinOp, Expr, UnOp};
+use std::sync::Arc;
+
+// ─── The dot: "every other column" ──────────────────────────────────
+
+pub(crate) fn is_infix_in(f: &Expr) -> bool { matches!(f, Expr::Symbol(s) if s.as_ref() == "%in%") }
+
+pub(crate) fn is_dot(e: &Expr) -> bool { matches!(e, Expr::Symbol(s) if s.as_ref() == ".") }
+
+/// The names an expression reads, in order of appearance.
+pub(crate) fn names_in(e: &Expr, out: &mut Vec<Arc<str>>) {
+    match e {
+        Expr::Symbol(s) => if !out.contains(s) { out.push(s.clone()); },
+        Expr::Unary { expr, .. } => names_in(expr, out),
+        Expr::Binary { lhs, rhs, .. } => { names_in(lhs, out); names_in(rhs, out); }
+        Expr::Call { args, .. } => for a in args { names_in(&a.value, out); },
+        Expr::Index { object, .. } | Expr::DblIndex { object, .. } | Expr::Dollar { object, .. } => names_in(object, out),
+        _ => {}
+    }
+}
+
+/// `rhs` with each `.` that stands as a term replaced by `all`; `None` when
+/// there is none. Inside a call (`log(.)`) a dot is left alone, as in R.
+pub(crate) fn expand_dot(rhs: &Expr, all: &Expr) -> Option<Expr> {
+    match rhs {
+        e if is_dot(e) => Some(all.clone()),
+        Expr::Unary { op: UnOp::Neg, expr } => Some(Expr::Unary { op: UnOp::Neg, expr: Box::new(expand_dot(expr, all)?) }),
+        Expr::Binary { op, lhs, rhs } if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Colon | BinOp::Pow) => {
+            let (l, r) = (expand_dot(lhs, all), expand_dot(rhs, all));
+            if l.is_none() && r.is_none() { return None; }
+            Some(Expr::Binary {
+                op: *op,
+                lhs: l.map(Box::new).unwrap_or_else(|| lhs.clone()),
+                rhs: r.map(Box::new).unwrap_or_else(|| rhs.clone()),
+            })
+        }
+        _ => None,
+    }
+}
 
 // ─── Error(...) term splitter ───────────────────────────────────────
 

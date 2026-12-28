@@ -1027,7 +1027,7 @@ pub(crate) fn summary_report(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resul
                     soutln!("\nConfusion Matrix Summary:");
                     if let Some(acc) = inst.fields.get("accuracy") { soutln!("Accuracy: {}", acc); }
                 }
-                "aovlist" => {
+                t if t == "aovlist" || inst.fields.contains_key("strata") => {
                     // One table per stratum, in order (summary.aovlist).
                     let order: Vec<String> = match inst.fields.get("strata") {
                         Some(RVal::Character(v, _)) => v.iter().flatten().map(|s| s.to_string()).collect(),

@@ -111,7 +111,7 @@ impl Engine {
                     // R's unevaluated formula is.
                     let expr_val = RVal::Lang(Arc::new(expr.clone()));
                     let (l, r) = match (self.resolve_formula_term(lhs, &no_frame, env),
-                                        self.resolve_formula_term(rhs, &no_frame, env)) {
+                                        self.resolve_fixed_terms(rhs, &no_frame, env)) {
                         (Ok(l), Ok(r)) => (l, r),
                         _ => return Ok(expr_val),
                     };

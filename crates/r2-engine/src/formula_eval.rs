@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use r2_types::*;
 use crate::Engine;
-use crate::formula::fmt_expr;
+use crate::formula::{fmt_expr, is_infix_in};
 
 /// Whether a formula's right side needs R's term algebra: `*`, `:`, `^`,
 /// `-`, or a 0/1 that switches the intercept.
@@ -16,6 +16,7 @@ fn needs_terms(e: &Expr) -> bool {
         Expr::NumLit(v) => *v == 0.0 || *v == 1.0,
         Expr::IntLit(v) => *v == 0 || *v == 1,
         Expr::Call { func, args } if is_paren(func) && args.len() == 1 => needs_terms(&args[0].value),
+        Expr::Call { func, args } => is_infix_in(func) && args.len() == 2,
         _ => false,
     }
 }
@@ -84,9 +85,7 @@ fn spec(e: &Expr) -> Spec {
         // Nesting: a/b is a + a:b, b crossed with every variable of a (%in%).
         Expr::Binary { op: BinOp::Div, lhs, rhs } => {
             let a = spec(lhs).terms;
-            let mut all: Term = Vec::new();
-            for t in &a { for v in t { if !all.iter().any(|w| fmt_expr(w) == fmt_expr(v)) { all.push(v.clone()); } } }
-            let nested = cross_terms(&[all], &spec(rhs).terms);
+            let nested = within(&spec(rhs).terms, &a);
             Spec { terms: union_terms(a, nested), intercept: None }
         }
         Expr::Binary { op: BinOp::Colon, lhs, rhs } =>
@@ -100,7 +99,30 @@ fn spec(e: &Expr) -> Spec {
             Spec { terms: acc, intercept: None }
         }
         Expr::Call { func, args } if is_paren(func) && args.len() == 1 => spec(&args[0].value),
+        // `b %in% a`: b within each level of a, the term `a:b`
+        Expr::Call { func, args } if is_infix_in(func) && args.len() == 2 =>
+            Spec { terms: within(&spec(&args[0].value).terms, &spec(&args[1].value).terms), intercept: None },
         other => Spec { terms: vec![vec![other.clone()]], intercept: None },
+    }
+}
+
+/// Each term of `inner` crossed with every variable of `outer`.
+fn within(inner: &[Term], outer: &[Term]) -> Vec<Term> {
+    let mut all: Term = Vec::new();
+    for v in outer.iter().flatten() { if !all.iter().any(|w| fmt_expr(w) == fmt_expr(v)) { all.push(v.clone()); } }
+    cross_terms(&[all], inner)
+}
+
+/// A formula's variables in order of appearance: R names an interaction's
+/// parts in this order, so `x + g + g:x` has the term `x:g`.
+fn variables(e: &Expr, out: &mut Vec<String>) {
+    if intercept_literal(e).is_some() { return; }
+    match e {
+        Expr::Binary { op: BinOp::Pow, lhs, .. } => variables(lhs, out),
+        Expr::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Colon, lhs, rhs } => { variables(lhs, out); variables(rhs, out); }
+        Expr::Unary { op: UnOp::Neg, expr } => variables(expr, out),
+        Expr::Call { func, args } if is_paren(func) || is_infix_in(func) => for a in args { variables(&a.value, out); },
+        other => { let s = fmt_expr(other); if !out.contains(&s) { out.push(s); } }
     }
 }
 
@@ -123,6 +145,11 @@ impl Engine {
         let s = spec(expr);
         let mut terms = s.terms;
         terms.sort_by_key(|t| t.len()); // stable: R orders terms by degree
+        let mut order = Vec::new();
+        variables(expr, &mut order);
+        for t in terms.iter_mut().filter(|t| t.len() > 1) {
+            t.sort_by_key(|v| { let s = fmt_expr(v); order.iter().position(|o| *o == s) });
+        }
         let mut items = Vec::new();
         for t in &terms {
             if t.len() == 1 {

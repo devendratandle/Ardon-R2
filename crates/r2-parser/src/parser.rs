@@ -148,23 +148,31 @@ impl Parser {
         Ok(lhs)
     }
     fn parse_mul(&mut self) -> Result<Expr, ParseErr> {
+        let mut lhs = self.parse_special()?;
+        loop { let op = match self.peek() { Token::Star => BinOp::Mul, Token::Slash => BinOp::Div, _ => break }; self.advance(); self.skip_nl(); let rhs = self.parse_special()?; lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }; }
+        Ok(lhs)
+    }
+    /// The `%any%` operators (`%%`, `%/%`, `%*%`, `%in%`, ...) bind tighter
+    /// than `*` and `/`, as in R: `2 * 5 %% 3` is `2 * (5 %% 3)`.
+    fn parse_special(&mut self) -> Result<Expr, ParseErr> {
         let mut lhs = self.parse_colon()?;
         loop {
-            // `%name%` infix operator (e.g. `x %in% y`) desugars to a call of
-            // the function named by the operator: `\`%in%\`(x, y)`.
+            // `%name%` desugars to a call of the function named by the
+            // operator: `\`%in%\`(x, y)`.
             if let Token::Infix(name) = self.peek().clone() {
                 self.advance(); self.skip_nl();
                 let rhs = self.parse_colon()?;
                 lhs = Expr::Call {
                     func: Box::new(Expr::Symbol(Arc::from(name.as_str()))),
-                    args: vec![
-                        CallArg { name: None, value: lhs },
-                        CallArg { name: None, value: rhs },
-                    ],
+                    args: vec![CallArg { name: None, value: lhs }, CallArg { name: None, value: rhs }],
                 };
                 continue;
             }
-            let op = match self.peek() { Token::Star => BinOp::Mul, Token::Slash => BinOp::Div, Token::Percent => BinOp::Mod, Token::IntDiv => BinOp::IntDiv, Token::MatMul => BinOp::MatMul, _ => break }; self.advance(); self.skip_nl(); let rhs = self.parse_colon()?; lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }; }
+            let op = match self.peek() { Token::Percent => BinOp::Mod, Token::IntDiv => BinOp::IntDiv, Token::MatMul => BinOp::MatMul, _ => break };
+            self.advance(); self.skip_nl();
+            let rhs = self.parse_colon()?;
+            lhs = Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) };
+        }
         Ok(lhs)
     }
     fn parse_colon(&mut self) -> Result<Expr, ParseErr> {

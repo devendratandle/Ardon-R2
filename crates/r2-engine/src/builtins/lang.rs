@@ -71,6 +71,48 @@ pub(crate) fn bi_parse(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
     }
 }
 
+/// `as.formula("y ~ a + b")`, and `formula(x)`: the formula in a text, a
+/// fitted model or a formula. Its names are looked up from the caller.
+pub(crate) fn bi_as_formula(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let text = match gv(a, 0) {
+        RVal::TypeInstance(m) => return match m.fields.get(".formula") {
+            Some(f) => Ok(f.clone()),
+            None => err!(Type, "as.formula(): the model carries no formula"),
+        },
+        RVal::Character(v, _) => v.iter().flatten().map(|s| s.as_ref()).collect::<Vec<_>>().join(""),
+        v if crate::formula_call::formula_expr(&v).is_some() => return Ok(v),
+        other => return err!(Type, "as.formula(): cannot make a formula of {}", other.type_name()),
+    };
+    formula_from(e, &text, env)
+}
+
+fn formula_from(e: &mut Engine, text: &str, env: &EnvRef) -> Result<RVal, R2Err> {
+    let exprs = r2_parser::Parser::parse(text)
+        .map_err(|pe| R2Err { msg: format!("parse error: {}", pe), kind: ErrKind::Runtime })?;
+    match exprs.as_slice() {
+        [f @ Expr::Binary { op: BinOp::Tilde, .. }] => e.eval_in(f, env),
+        _ => err!(Runtime, "invalid formula: {}", text),
+    }
+}
+
+/// `reformulate(c("a", "b"), response = "y")` is `y ~ a + b`.
+pub(crate) fn bi_reformulate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let arg = |k: &str, at: usize| a.iter().find(|x| x.name.as_deref() == Some(k))
+        .or_else(|| a.iter().filter(|x| x.name.is_none()).nth(at)).map(|x| x.value.clone());
+    let terms: Vec<String> = match arg("termlabels", 0) {
+        Some(RVal::Character(v, _)) if !v.is_empty() => v.iter().flatten().map(|s| s.to_string()).collect(),
+        _ => return err!(Runtime, "reformulate(): 'termlabels' must be a character vector of length at least one"),
+    };
+    let response = match arg("response", 1) {
+        None | Some(RVal::Null) => String::new(),
+        Some(RVal::Character(v, _)) => v.first().cloned().flatten().map(|s| s.to_string()).unwrap_or_default(),
+        Some(RVal::Lang(x)) => deparse(&x),
+        Some(other) => return err!(Type, "reformulate(): cannot use {} as the response", other.type_name()),
+    };
+    let no_intercept = matches!(arg("intercept", 2), Some(RVal::Logical(v, _)) if v.first() == Some(&Some(false)));
+    formula_from(e, &format!("{response} ~ {}{}", terms.join(" + "), if no_intercept { " - 1" } else { "" }), env)
+}
+
 // ── Phase L.3 — NSE: substitute / match.call / sys.call ───────────────
 
 /// Does an expression tree use NSE (substitute/match.call/sys.call)? Used

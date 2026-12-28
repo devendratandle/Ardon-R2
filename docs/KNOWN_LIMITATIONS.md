@@ -66,7 +66,8 @@ answer `class()` more simply than in R:
   A *relative* path with single backslashes (`"data\new.csv"`) is still
   read the R way (`\n` = newline): write `"data/new.csv"` or
   `"data\\new.csv"`. R2 also keeps unknown escapes such as `"\d"` as
-  written where R reports an error.
+  written where R reports an error. A network path is recognised only when R would
+  reject the string: write `"\\\\nas\\backup"`, as in R.
 
 - **A hypothesis test's report is laid out differently from R's
   `print.htest`**: R2 prints the method, then the statistic line; R adds
@@ -140,8 +141,9 @@ answer `class()` more simply than in R:
 - **`wilcox.test` gives R's p-value but not R's warning** "cannot compute exact p-value
   with ties"; with ties it takes the normal approximation, as R does. No `conf.int`.
 - **`anova()` and `cor.test()` print in R2's own layout**; their values are R's.
-  `anova()` handles one `lm`; two models (`anova(m1, m2)`) and `glm` fits give R2's
-  older single test.
+- **A formula does not remember where it was made.** `lm(f(), data = d)`, where `f`
+  returns a formula, reads columns of `d` only; any other name is an error.
+  `update` and `terms` are not there yet.
 - **Points outside `xlim`/`ylim` are drawn outside the frame**, where R clips them.
 - `sprintf`: no `*` widths, `%o`, or `%5$s` argument positions.
 - **String collation follows R on Windows / English locales** (letters

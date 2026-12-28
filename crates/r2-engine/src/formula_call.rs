@@ -9,7 +9,7 @@ use std::sync::Arc;
 use r2_types::*;
 use crate::Engine;
 use crate::err;
-use crate::formula::{fmt_expr, split_error_term, split_random_effects};
+use crate::formula::{expand_dot, fmt_expr, is_dot, names_in, split_error_term, split_random_effects};
 
 impl Engine {
     /// `Ok(None)` when the first argument is not a formula or no data frame
@@ -25,6 +25,16 @@ impl Engine {
             e @ Expr::Binary { op: BinOp::Tilde, .. } => e,
             Expr::Symbol(s) => {
                 let Some(e) = env.lookup(s).or_else(|| self.global_env.lookup(s)).and_then(|v| formula_expr(&v)) else { return Ok(None) };
+                stored = e;
+                &stored
+            }
+            // `lm(make_formula(), data = df)`, `lm(fs$one, data = df)`: with
+            // `data =` the first argument is a formula, so its value is one
+            e @ (Expr::Call { .. } | Expr::Dollar { .. } | Expr::DblIndex { .. })
+                if args.iter().any(|a| a.name.as_deref() == Some("data")) && fname != "boxplot" => {
+                let Some(e) = formula_expr(&self.eval_in(e, env)?) else {
+                    return err!(Type, "{}(): the first argument is not a formula", fname);
+                };
                 stored = e;
                 &stored
             }
@@ -51,6 +61,16 @@ impl Engine {
         let Some(data_a) = data_arg else { return Ok(None) };
         let data_val = self.eval_in(&data_a.value, env)?;
         let RVal::DataFrame(mut df) = data_val else { return Ok(None) };
+        // A formula built by a function may read that function's variables,
+        // which are gone by now: refuse, never read another of the same name.
+        if let Expr::Call { func: maker, .. } = &first_arg.value {
+            let here = matches!(maker.as_ref(), Expr::Symbol(s) if matches!(s.as_ref(), "as.formula" | "formula" | "reformulate"));
+            let mut used = Vec::new();
+            names_in(tilde, &mut used);
+            if let Some(n) = used.iter().find(|n| !here && !matches!(n.as_ref(), "." | "pi" | "T" | "F") && df.get_col(n).is_none()) {
+                return err!(Runtime, "{}(): '{}' in the formula made by {}() is not a column of the data; add it to the data", fname, n, fmt_expr(maker));
+            }
+        }
         // `subset =`, in the terms of the data: the rows it is TRUE for
         let subset = args.iter().find(|a| a.name.as_deref() == Some("subset")).map(|a| a.value.clone());
         let rest: Vec<CallArg>;
@@ -64,6 +84,23 @@ impl Engine {
         };
         let df = &df;
 
+        // `.` is every column the other side does not name. The tree
+        // functions take a lone dot as a numeric matrix.
+        let trees = matches!(fname, "rpart" | "rf" | "gbm" | "cv");
+        let others = |side: &Expr| {
+            let mut used = Vec::new();
+            names_in(side, &mut used);
+            df.columns.iter().map(|(n, _)| n.clone()).filter(|n| !used.contains(n)).collect::<Vec<_>>()
+        };
+        let whole = if trees && is_dot(rhs) { None } else { expand_dot(rhs, &sum_of(&others(lhs))) };
+        let rhs = whole.as_ref().unwrap_or(rhs);
+        // `aggregate(. ~ g, df, mean)`: every other column is a response
+        let bound = (fname == "aggregate" && is_dot(lhs)).then(|| Expr::Call {
+            func: Box::new(Expr::Symbol(Arc::from("cbind"))),
+            args: others(rhs).into_iter().map(|n| CallArg { name: None, value: Expr::Symbol(n) }).collect(),
+        });
+        let lhs = bound.as_ref().unwrap_or(lhs);
+
         if fname == "aggregate" {
             return self.aggregate_formula(lhs, rhs, df, args, env).map(Some);
         }
@@ -75,9 +112,8 @@ impl Engine {
         if fname == "wilcox.test" {
             return self.two_groups_call(func, lhs, rhs, df, args, env).map(Some);
         }
-        // A dot (.) on the RHS means "all other columns".
-        let v = if matches!(rhs.as_ref(), Expr::Symbol(s) if s.as_ref() == ".") {
-            self.dot_formula_call(fname, func, lhs, df, args, env)?
+        let v = if is_dot(rhs) {
+            self.dot_formula_call(func, lhs, df, args, env)?
         } else {
             self.named_formula_call(func, lhs, rhs, df, args, env)?
         };
@@ -186,9 +222,9 @@ impl Engine {
         self.call_fn(&RVal::BuiltinFn(Arc::from("boxplot")), &ea, env).map(Some)
     }
 
-    /// `y ~ .`: y is the LHS column, the predictors every OTHER numeric
-    /// column. lm/glm get it as a formula; the ML functions as (x, y).
-    fn dot_formula_call(&mut self, fname: &str, func: &Expr, lhs: &Expr, df: &DataFrame,
+    /// `y ~ .` for the tree functions: y is the LHS column, the predictors
+    /// every OTHER numeric column, passed as (x, y).
+    fn dot_formula_call(&mut self, func: &Expr, lhs: &Expr, df: &DataFrame,
                         args: &[CallArg], env: &EnvRef) -> Result<RVal, R2Err> {
         let lhs_name = match lhs {
             Expr::Symbol(s) => s.clone(),
@@ -209,23 +245,10 @@ impl Engine {
             }
         }
         let mut mat = Matrix::new(x_data, nrow, ncol);
-        mat.col_names = Some(x_names.clone());
+        mat.col_names = Some(x_names);
         let x_mat = RVal::Matrix(mat);
 
         let f = self.eval_in(func, env)?;
-        if matches!(fname, "lm" | "glm") {
-            let formula = RVal::list(vec![
-                (Some(Arc::from("~lhs")), y_col.clone()),
-                (Some(Arc::from("~rhs")), x_mat),
-                (Some(Arc::from("~class")), rstr("formula")),
-                (Some(Arc::from("~expr")), written(lhs, &sum_of(&x_names))),
-            ]);
-            let mut ea = vec![EvalArg { name: None, value: formula }];
-            for a in args.iter().skip(1) { ea.push(EvalArg { name: a.name.clone(), value: self.eval_in(&a.value, env)? }); }
-            // Capture original call for `$call` field.
-            ea.push(call_text_arg(func, args));
-            return self.call_fn(&f, &ea, env);
-        }
         // For ML functions: pass (x_matrix, y_vector, ...other args)
         let mut ea = vec![
             EvalArg { name: None, value: x_mat },

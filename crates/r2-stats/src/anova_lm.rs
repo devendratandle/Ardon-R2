@@ -26,7 +26,7 @@ pub fn sequential(inst: &TypeInstance) -> Option<RVal> {
     let assign: Vec<usize> = reals(inst.fields.get(".assign"))?.iter().map(|&k| k as usize).collect();
     let terms = texts(inst.fields.get(".terms"));
     let (n, p) = (x.nrow, x.ncol);
-    if y.len() != n || assign.len() != p || n <= p { return None; }
+    if y.len() != n || assign.len() != p || n == 0 { return None; }
 
     let mut qr = x.data.clone();
     let d = linpack::dqrdc2(&mut qr, n, p, 1e-7);

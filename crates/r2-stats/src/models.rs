@@ -199,11 +199,11 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
             .map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
         let lhs = match &lhs_raw {
             RVal::List(items, _) if !items.is_empty() => {
-                if let Some(n) = &items[0].0 { response = n.to_string(); }
                 items[0].1.clone()
             }
             other => other.clone(),
         };
+        response = crate::terms::response_name(&items);
         let y_raw = lhs.as_reals()?;
         // The shared model matrix (terms.rs): interactions, `- 1`, contrasts.
         let (predictor_cols, names, intercept) = crate::terms::model_columns(&rhs_raw)?;
@@ -361,7 +361,11 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
 
     // The shared model matrix (terms.rs): interactions, `- 1`, contrasts.
-    let (predictor_cols, col_names, intercept) = crate::terms::model_columns(&rhs_raw)?;
+    let design = crate::terms::design(&rhs_raw)?;
+    let intercept = design.intercept;
+    let assign: Vec<Option<i32>> = intercept.then_some(Some(0)).into_iter().chain(design.assign.iter().map(|&t| Some(t as i32 + 1))).collect();
+    let terms = design.terms.clone();
+    let (predictor_cols, col_names) = design.into_columns();
     let (y, predictor_cols) = complete_cases(&y_raw, &predictor_cols)?;
     let refuse = |msg: &str| Err::<RVal, R2Err>(R2Err { msg: msg.into(), kind: ErrKind::Runtime });
     if family == "binomial" && y.iter().any(|&v| !(0.0..=1.0).contains(&v)) { return refuse("y values must be 0 <= y <= 1"); }
@@ -372,29 +376,8 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for col in &predictor_cols { x_data.extend(col); }
     let x_mat = Matrix::new(x_data, n, p);
 
-    let (coeffs, iter_count, converged) = match family.as_str() {
-        "gaussian" => {
-            let beta = solve_wls(&x_mat, &vec![1.0; n], &y, n, p)?;
-            (beta, 1usize, true)
-        }
-        "binomial" => irls_binomial(&x_mat, &y, n, p)?,
-        "poisson"  => irls_poisson(&x_mat, &y, n, p)?,
-        _ => return Err(R2Err {
-            msg: format!("glm family '{}' not supported (use gaussian, binomial, poisson)", family),
-            kind: ErrKind::Runtime,
-        }),
-    };
-
-    let mut fitted = vec![0.0; n];
-    for i in 0..n {
-        let eta: f64 = (0..p).map(|j| x_mat.get(i, j) * coeffs[j]).sum();
-        fitted[i] = match family.as_str() {
-            // The same inverse links the iteration used (R's mu).
-            "binomial" => glm_linkinv(true, eta),
-            "poisson"  => glm_linkinv(false, eta),
-            _ => eta,
-        };
-    }
+    let (coeffs, iter_count, converged) = glm_coefficients(&x_mat, &y, &family)?;
+    let fitted = glm_fitted(&x_mat, &coeffs, &family);
     let residuals: Vec<f64> = y.iter().zip(fitted.iter()).map(|(y, f)| y - f).collect();
 
     // Residual deviance — by family. Same formulas R uses.
@@ -404,7 +387,8 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // For binomial/poisson the intercept is log-link of mean(y); for gaussian
     // it's mean(y) directly. We compute the null deviance analytically rather
     // than re-running IRLS, since the closed forms are well-known.
-    let ybar = moments::mean(&y);
+    // Without an intercept nothing is fitted: the linear predictor is 0.
+    let ybar = if intercept { moments::mean(&y) } else { glm_mean(&family, 0.0) };
     let null_fitted: Vec<f64> = vec![ybar; n];
     let null_resid: Vec<f64> = y.iter().map(|yi| yi - ybar).collect();
     let null_deviance = family_deviance(&family, &y, &null_fitted, &null_resid);
@@ -412,11 +396,7 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Coefficient standard errors via the IRLS-converged (X'WX)^-1.
     // For gaussian we use the regular (X'X)^-1 × σ². For binomial/poisson
     // the weights at convergence are mu*(1-mu) and mu respectively.
-    let weights: Vec<f64> = match family.as_str() {
-        "binomial" => fitted.iter().map(|p| p * (1.0 - p)).collect(),
-        "poisson"  => fitted.clone(),
-        _          => vec![1.0; n],
-    };
+    let weights = glm_weights(&fitted, &family);
     // (XᵀWX)⁻¹ via the QR of W^{1/2}X (glm.fit's Cdqrls), so the
     // conditioning is that of W^{1/2}X and not its square. Near-separated
     // logistic fits are where the difference shows.
@@ -499,11 +479,59 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         warns.push(Some(Arc::from("glm.fit: fitted rates numerically 0 occurred")));
     }
     if !warns.is_empty() { fields.insert(Arc::from(".warnings"), RVal::Character(warns.into(), Attrs::default())); }
-    fields.insert(Arc::from("df.null"), rint((n - 1) as i32));
+    fields.insert(Arc::from("df.null"), rint((n - intercept as usize) as i32));
+    // what anova() reads; the dot keeps it out of names(fit)
+    fields.insert(Arc::from(".response"), rstr(&crate::terms::response_name(&items)));
+    fields.insert(Arc::from(".x"), RVal::Matrix(x_mat));
+    fields.insert(Arc::from(".y"), rnums(&y));
+    fields.insert(Arc::from(".assign"), RVal::Integer(assign.into(), Attrs::default()));
+    fields.insert(Arc::from(".terms"), RVal::Character(terms.iter().map(|t| Some(Arc::from(t.as_str()))).collect(), Attrs::default()));
     fields.insert(Arc::from("family"), rstr(&family));
     fields.insert(Arc::from("df"), rint((n - rank) as i32));
     if let Some(call_str) = gn(a, "_call") { fields.insert(Arc::from("call"), call_str); }
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("glm"), fields }))
+}
+
+/// The coefficients (0 for an aliased column), the iterations used and
+/// whether they converged.
+pub(crate) fn glm_coefficients(x: &Matrix, y: &[f64], family: &str) -> Result<(Vec<f64>, usize, bool), R2Err> {
+    let (n, p) = (x.nrow, x.ncol);
+    match family {
+        "gaussian" => Ok((solve_wls(x, &vec![1.0; n], y, n, p)?, 1, true)),
+        "binomial" => irls_binomial(x, y, n, p),
+        "poisson" => irls_poisson(x, y, n, p),
+        _ => Err(R2Err {
+            msg: format!("glm family '{family}' not supported (use gaussian, binomial, poisson)"),
+            kind: ErrKind::Runtime,
+        }),
+    }
+}
+
+/// The mean at linear predictor `eta`, by the inverse link the iteration used.
+fn glm_mean(family: &str, eta: f64) -> f64 {
+    match family { "binomial" => glm_linkinv(true, eta), "poisson" => glm_linkinv(false, eta), _ => eta }
+}
+
+fn glm_fitted(x: &Matrix, beta: &[f64], family: &str) -> Vec<f64> {
+    (0..x.nrow).map(|i| glm_mean(family, (0..x.ncol).map(|j| x.get(i, j) * beta[j]).sum())).collect()
+}
+
+/// The working weights at the fit: mu(1 - mu), mu, or 1.
+fn glm_weights(fitted: &[f64], family: &str) -> Vec<f64> {
+    match family {
+        "binomial" => fitted.iter().map(|p| p * (1.0 - p)).collect(),
+        "poisson" => fitted.to_vec(),
+        _ => vec![1.0; fitted.len()],
+    }
+}
+
+/// The deviance of a fit and the rank of its design.
+pub(crate) fn glm_deviance(x: &Matrix, y: &[f64], beta: &[f64], family: &str) -> (f64, usize) {
+    let (n, p) = (x.nrow, x.ncol);
+    let fitted = glm_fitted(x, beta, family);
+    let resid: Vec<f64> = y.iter().zip(&fitted).map(|(y, f)| y - f).collect();
+    let rank = r2_linalg::linpack::dqrls_weighted(&x.data, n, p, &vec![0.0; n], &glm_weights(&fitted, family), GLM_TOL).rank;
+    (family_deviance(family, y, &fitted, &resid), rank)
 }
 
 /// Family-specific deviance: D = -2·logL relative to the saturated model.
@@ -675,45 +703,17 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let count = |k: &str| items.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| match v {
                 RVal::List(t, _) => t.iter().filter(|(n, _)| n.as_deref().map(|s| !s.starts_with('~')).unwrap_or(true)).count(),
                 RVal::Null => 0, _ => 1 }).unwrap_or(0);
-            if count("~error_terms") > 1 || count("~rhs") > 1 { return crate::strata::aov_strata(&items, a); }
+            let interaction = matches!(items.iter().find(|(n, _)| n.as_deref() == Some("~error_terms")), Some((_, RVal::List(t, _)))
+                if t.iter().any(|(_, v)| matches!(v, RVal::List(i, _) if i.first().and_then(|x| x.0.as_deref()) == Some("~interaction"))));
+            if interaction || count("~error_terms") > 1 || count("~rhs") > 1 { return crate::strata::aov_strata(&items, a); }
             return aov_repeated_measures(&items, a);
         }
     }
 
-    // A formula reads its variables the same way with or without `data =`.
-    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = if matches!(&data, Some(RVal::DataFrame(_))) || is_formula(&first) {
-        let items: Vec<(Option<Arc<str>>, RVal)> = match &first { RVal::List(v, _) => v.clone(), _ => vec![] };
-        let lhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~lhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
-        let rhs = items.iter().find(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~rhs")).map(|(_, v)| v.clone()).unwrap_or(RVal::Null);
-        let y_col = match &lhs { RVal::List(items, _) if !items.is_empty() => items[0].1.clone(), v => v.clone() };
-        let y: Vec<f64> = y_col.as_reals()?.into_iter().filter_map(|x| x).collect();
-
-        // More than one term (or an interaction): R's sequential (Type I)
-        // table from the shared design, one row per term.
-        if let RVal::List(terms, _) = &rhs {
-            let named = terms.iter().filter(|(n, _)| n.as_deref().map(|s| !s.starts_with('~')).unwrap_or(true)).count();
-            let interaction = terms.iter().any(|(_, v)| matches!(v, RVal::List(i, _)
-                if i.first().and_then(|x| x.0.as_deref()) == Some("~interaction")));
-            if named > 1 || interaction {
-                return crate::terms::aov_multi(a);
-            }
-        }
-        let group_col = match &rhs {
-            RVal::List(items, _) => items.iter().find(|(n, _)| !n.as_ref().map(|s| s.starts_with("~")).unwrap_or(true))
-                .map(|(_, v)| match v { RVal::List(inner, _) if !inner.is_empty() => inner[0].1.clone(), v => v.clone() })
-                .unwrap_or(RVal::Null),
-            v => v.clone(),
-        };
-        let groups: Vec<String> = match &group_col {
-            RVal::Character(v, _) => v.iter().map(|x| x.as_ref().map(|s| s.to_string()).unwrap_or("NA".into())).collect(),
-            RVal::Factor(f) => f.codes.iter().map(|c| c.and_then(|i| f.levels.get(i as usize)).map(|s| s.to_string()).unwrap_or("NA".into())).collect(),
-            _ => {
-                let nums = group_col.as_reals()?;
-                nums.iter().map(|x| x.map(fmt_num).unwrap_or("NA".into())).collect()
-            }
-        };
-        (y, groups)
-    } else {
+    // A formula: R's sequential table from the shared design, whether or not
+    // `data =` is given. A numeric term is a slope, not a set of groups.
+    if matches!(&data, Some(RVal::DataFrame(_))) || is_formula(&first) { return crate::terms::aov_multi(a); }
+    let (y_vec, group_vec): (Vec<f64>, Vec<String>) = {
         let (y, g) = (first.as_reals()?, gv(a, 1));
         if r2_types::rval_length(&g) != y.len() {
             return Err(R2Err { msg: "aov: y and group must have same length".into(), kind: ErrKind::Runtime });
@@ -919,191 +919,40 @@ fn aov_repeated_measures(
         });
     }
 
-    // ── 3. Means per subject, per treatment, grand mean ─────────────
-    let (_, grand_mean, ss_total) = moments::centred1_dense(&y);
+    // The shared multi-stratum fit, with subjects as groups whatever their
+    // type (a numeric id is a label).
+    let subj_col = match &err { RVal::List(v, _) if !v.is_empty() => v[0].1.clone(), other => other.clone() };
+    let named = |k: &str| match items.iter().find(|(n, _)| n.as_deref() == Some(k)) { Some((_, RVal::List(v, _))) if !v.is_empty() => v[0].0.clone(), _ => None };
+    let subj_name = named("~error_terms").or_else(|| named("~error")).unwrap_or_else(|| Arc::from("subject"));
+    let subj = Factor::from_values(&subj_col).map(RVal::Factor).unwrap_or(subj_col);
+    let mut strata: Vec<(Option<Arc<str>>, RVal)> = items.iter()
+        .filter(|(n, _)| !matches!(n.as_deref(), Some("~error" | "~error_terms"))).cloned().collect();
+    strata.push((Some(Arc::from("~error_terms")), RVal::list(vec![(Some(subj_name.clone()), subj)])));
+    let RVal::TypeInstance(mut fit) = crate::strata::aov_strata(&strata, a)? else { unreachable!("aov_strata returns a fit") };
 
-    let subj_idx = |s: &String| unique_subjects.iter().position(|u| u == s).unwrap_or(0);
-    let treat_idx = |t: &String| unique_treatments.iter().position(|u| u == t).unwrap_or(0);
-
-    // The sums below split the total exactly only when every subject has
-    // every treatment equally often; otherwise it is the multi-stratum fit.
-    let mut cells = vec![0_usize; n_subj * k_treat];
-    for (s, t) in subjects.iter().zip(&treatments) { cells[subj_idx(s) * k_treat + treat_idx(t)] += 1; }
-    if cells.iter().any(|&c| c != cells[0]) { return crate::strata::aov_strata(items, a); }
-
-    let mut subj_sum = vec![r2_arrow::rsum::Acc::default(); n_subj];
-    let mut subj_count = vec![0_usize; n_subj];
-    let mut treat_sum = vec![r2_arrow::rsum::Acc::default(); k_treat];
-    let mut treat_count = vec![0_usize; k_treat];
-
-    for i in 0..n_obs {
-        let si = subj_idx(&subjects[i]);
-        let ti = treat_idx(&treatments[i]);
-        subj_sum[si].add(y[i]);
-        subj_count[si] += 1;
-        treat_sum[ti].add(y[i]);
-        treat_count[ti] += 1;
-    }
-    let subj_mean: Vec<f64> = subj_sum.iter().zip(&subj_count)
-        .map(|(s, c)| if *c == 0 { 0.0 } else { s.div(*c as f64) }).collect();
-    let treat_mean: Vec<f64> = treat_sum.iter().zip(&treat_count)
-        .map(|(s, c)| if *c == 0 { 0.0 } else { s.div(*c as f64) }).collect();
-
-    // ── 4. Sums of squares ─────────────────────────────────────────
-    let ss_subj: f64 = (0..n_subj)
-        .map(|i| subj_count[i] as f64 * (subj_mean[i] - grand_mean).powi(2))
-        .sum();
-    let ss_treat: f64 = (0..k_treat)
-        .map(|j| treat_count[j] as f64 * (treat_mean[j] - grand_mean).powi(2))
-        .sum();
-    let ss_within = ss_total - ss_subj - ss_treat;
-
-    let df_subj = (n_subj - 1) as f64;
-    let df_treat = (k_treat - 1) as f64;
-    let df_within = ((n_subj - 1) * (k_treat - 1)) as f64;
-
-    let ms_subj = if df_subj > 0.0 { ss_subj / df_subj } else { 0.0 };
-    let ms_treat = if df_treat > 0.0 { ss_treat / df_treat } else { 0.0 };
-    let ms_within = if df_within > 0.0 { ss_within / df_within } else { 0.0 };
-
-    let f_treat = if ms_within > 1e-15 { ms_treat / ms_within } else { f64::INFINITY };
-
-    // Exact F upper-tail (consistent with bi_aov). f_sf handles
-    // f = +∞ (zero within-residual) as p = 0.
-    let p_treat = if df_within > 0.0 {
-        crate::htest::f_sf(f_treat, df_treat, df_within)
-    } else { 1.0 };
-
-    // Treatment column name from the RHS (for the table row label).
-    let treat_name = match &rhs {
-        RVal::List(items, _) => items.iter()
-            .find(|(n, _)| !n.as_ref().map(|s| s.starts_with('~')).unwrap_or(true))
-            .and_then(|(n, _)| n.as_ref().map(|s| s.to_string()))
-            .unwrap_or_else(|| "treatment".to_string()),
-        _ => "treatment".to_string(),
+    // Balanced: subjects are the first stratum, the treatment and its error
+    // the second, and the familiar one-way names are added.
+    let column = |stratum: &str, k: &str| -> Vec<f64> {
+        let Some(RVal::List(outer, _)) = fit.fields.get(format!("Error: {stratum}").as_str()) else { return Vec::new() };
+        let Some((_, RVal::List(tab, _))) = outer.first() else { return Vec::new() };
+        tab.iter().find(|(n, _)| n.as_deref() == Some(k)).and_then(|(_, v)| v.as_reals().ok())
+            .unwrap_or_default().into_iter().flatten().collect()
     };
-    let subj_name = match &err {
-        RVal::List(items, _) => items.iter()
-            .find(|(n, _)| !n.as_ref().map(|s| s.starts_with('~')).unwrap_or(true))
-            .and_then(|(n, _)| n.as_ref().map(|s| s.to_string()))
-            .unwrap_or_else(|| "subject".to_string()),
-        _ => "subject".to_string(),
-    };
-
-    // ── 5. Print R-compatible multi-stratum table ──────────────────
-    soutln!();
-    soutln!("Error: {}", subj_name);
-    soutln!("{:<15} {:>5} {:>12} {:>12} {:>10} {:>10}",
-        "Source", "Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)");
-    soutln!("{:<15} {:>5} {:>12} {:>12}",
-        "Residuals", n_subj - 1, fmt_num(ss_subj), fmt_num(ms_subj));
-
-    soutln!();
-    soutln!("Error: Within");
-    soutln!("{:<15} {:>5} {:>12} {:>12} {:>10} {:>10}",
-        "Source", "Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)");
-    let p_str = fmt_pval(p_treat);
-    let stars = signif_stars(p_treat);
-    soutln!("{:<15} {:>5} {:>12} {:>12} {:>10} {:>10} {}",
-        treat_name, k_treat - 1,
-        fmt_num(ss_treat), fmt_num(ms_treat),
-        fmt_num(f_treat), p_str, stars);
-    soutln!("{:<15} {:>5} {:>12} {:>12}",
-        "Residuals", (n_subj - 1) * (k_treat - 1),
-        fmt_num(ss_within), fmt_num(ms_within));
-    soutln!("Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1");
-
-    // ── 6. Return TypeInstance with structured fields ──────────────
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("type"), rstr("aov-rm"));
-    fields.insert(Arc::from("f.statistic"), rnum(f_treat));
-    fields.insert(Arc::from("p.value"), rnum(p_treat));
-    fields.insert(Arc::from("ss.subject"), rnum(ss_subj));
-    fields.insert(Arc::from("ss.treatment"), rnum(ss_treat));
-    fields.insert(Arc::from("ss.within"), rnum(ss_within));
-    fields.insert(Arc::from("ss.total"), rnum(ss_total));
-    fields.insert(Arc::from("df.subject"), rnum(df_subj));
-    fields.insert(Arc::from("df.treatment"), rnum(df_treat));
-    fields.insert(Arc::from("df.within"), rnum(df_within));
-    fields.insert(Arc::from("ms.subject"), rnum(ms_subj));
-    fields.insert(Arc::from("ms.treatment"), rnum(ms_treat));
-    fields.insert(Arc::from("ms.within"), rnum(ms_within));
-    fields.insert(Arc::from("n.subjects"), rnum(n_subj as f64));
-    fields.insert(Arc::from("n.treatments"), rnum(k_treat as f64));
-    if let Some(call_str) = gn(a, "_call") {
-        fields.insert(Arc::from("call"), call_str);
+    let (ss_s, df_s) = (column(&subj_name, "Sum Sq"), column(&subj_name, "Df"));
+    let (ss_w, df_w) = (column("Within", "Sum Sq"), column("Within", "Df"));
+    if let ([ss_s], [df_s], [ss_t, ss_e], [df_t, df_e]) = (&ss_s[..], &df_s[..], &ss_w[..], &df_w[..]) {
+        let f = (ss_t / df_t) / (ss_e / df_e);
+        for (k, v) in [
+            ("f.statistic", f), ("p.value", crate::htest::f_sf(f, *df_t, *df_e)),
+            ("ss.subject", *ss_s), ("ss.treatment", *ss_t), ("ss.within", *ss_e), ("ss.total", ss_s + ss_t + ss_e),
+            ("df.subject", *df_s), ("df.treatment", *df_t), ("df.within", *df_e),
+            ("ms.subject", ss_s / df_s), ("ms.treatment", ss_t / df_t), ("ms.within", ss_e / df_e),
+            ("n.subjects", n_subj as f64), ("n.treatments", k_treat as f64),
+        ] { fit.fields.insert(Arc::from(k), rnum(v)); }
+        fit.fields.insert(Arc::from("type"), rstr("aov-rm"));
+        fit.type_name = Arc::from("aov");
     }
-    Ok(RVal::TypeInstance(TypeInstance {
-        type_name: Arc::from("aov"),
-        fields,
-    }))
-}
-
-// ─────────────────────────────────────────────────────────────────────
-// anova — model ANOVA table; falls back to aov for non-model input
-// ─────────────────────────────────────────────────────────────────────
-
-pub fn bi_anova(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let first = gv(a, 0);
-    if let RVal::TypeInstance(inst) = &first {
-        if let (true, Some(RVal::List(items, _))) = (inst.type_name.as_ref() == "lm", inst.fields.get(".anova")) {
-            // R's anova.lm: one sequential row per term, then Residuals.
-            let t: Vec<(Arc<str>, RVal)> = items.iter().filter_map(|(k, v)| k.clone().map(|k| (k, v.clone()))).collect();
-            let resp = t.iter().find(|(k, _)| k.as_ref() == "response").and_then(|(_, v)| match v {
-                RVal::Character(c, _) => c.first().cloned().flatten(), _ => None });
-            soutln!("Analysis of Variance Table\n");
-            if let Some(r) = resp { soutln!("Response: {r}"); }
-            crate::terms::print_table(&t, 5);
-            let mut fields: HashMap<Arc<str>, RVal> = t.into_iter().collect();
-            // rownames(a) and dimnames(a) read `.rownames`
-            if let Some(rn) = fields.get("row.names").cloned() { fields.insert(Arc::from(".rownames"), rn); }
-            return Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("anova"), fields }));
-        }
-        // lm(y, x) has no formula frame: the table from its stored design
-        if inst.type_name.as_ref() == "lm" {
-            if let Some(table) = crate::anova_lm::sequential(inst) { return Ok(table); }
-        }
-        if inst.type_name.as_ref() == "lm" || inst.type_name.as_ref() == "glm" {
-            let residuals: Vec<f64> = inst.fields.get("residuals")
-                .and_then(|v| v.as_reals().ok())
-                .unwrap_or_default().into_iter().filter_map(|x| x).collect();
-            let fitted: Vec<f64> = inst.fields.get("fitted.values")
-                .and_then(|v| v.as_reals().ok())
-                .unwrap_or_default().into_iter().filter_map(|x| x).collect();
-            let n = residuals.len();
-            let p_minus_1 = inst.fields.get("df").and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(1.0);
-            let df_resid = p_minus_1 as usize;
-            let df_model = n.saturating_sub(df_resid + 1);
-
-            let y: Vec<f64> = fitted.iter().zip(residuals.iter()).map(|(f, r)| f + r).collect();
-            let y_mean = moments::mean(&y);
-            let ss_model = r2_arrow::rsum::cross(&fitted, &fitted, y_mean, y_mean).value();
-            let ss_resid: f64 = residuals.iter().map(|r| r * r).sum();
-            let ms_model = if df_model > 0 { ss_model / df_model as f64 } else { 0.0 };
-            let ms_resid = if df_resid > 0 { ss_resid / df_resid as f64 } else { 0.0 };
-            let f_stat = if ms_resid > 1e-15 { ms_model / ms_resid } else { f64::INFINITY };
-            let p_value = if df_resid > 0 {
-                crate::htest::f_sf(f_stat, df_model as f64, df_resid as f64)
-            } else { 1.0 };
-
-            soutln!("\nAnalysis of Variance Table\n");
-            soutln!("{:<15} {:>5} {:>12} {:>12} {:>10} {:>10}", "Source", "Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)");
-            let p_str = fmt_pval(p_value);
-            let stars = signif_stars(p_value);
-            soutln!("{:<15} {:>5} {:>12} {:>12} {:>10} {:>10} {}",
-                "Model", df_model, fmt_num(ss_model), fmt_num(ms_model), fmt_num(f_stat), p_str, stars);
-            soutln!("{:<15} {:>5} {:>12} {:>12}", "Residuals", df_resid, fmt_num(ss_resid), fmt_num(ms_resid));
-            soutln!("Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1");
-
-            let mut fields = HashMap::new();
-            fields.insert(Arc::from("f.statistic"), rnum(f_stat));
-            fields.insert(Arc::from("p.value"), rnum(p_value));
-            fields.insert(Arc::from("ss.model"), rnum(ss_model));
-            fields.insert(Arc::from("ss.resid"), rnum(ss_resid));
-            return Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("anova"), fields }));
-        }
-    }
-    bi_aov(a)
+    Ok(RVal::TypeInstance(fit))
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 578 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 581 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -202,13 +202,13 @@ median(x)       Median
 quantile(x, probs, na.rm=, names=TRUE, type=7)  Quantiles, named by probability
 lm(y~x,data)    Linear regression
 glm(y~x,data,family) Generalized linear model. binomial: y in [0, 1], or a factor (first level 0, the rest 1)
-aov(y~x,data)   One-way analysis of variance
+aov(y~x,data)   Analysis of variance; Error(subject) for repeated measures
                 Repeated measures:
                   aov(y ~ x + Error(subject), data=df)
                   aov(y ~ x + Error(subject/treatment), data=df)
                 Multi-stratum output matching R's summary(aov).
                 Bit-identical to R's output when R uses factor(subject).
-anova(model)    ANOVA table from a fitted model
+anova(model,...) ANOVA or deviance table of a model, or a comparison of several
 t.test(x,mu)    T-test, paired and unpaired forms
                 One-sample:    t.test(x, mu=0)
                 Two-sample:    t.test(x, y)
@@ -424,12 +424,12 @@ regmatches(x,m)    The matched substrings for positions from regexpr/gregexpr
 paste(...,sep)      Concatenate with separator
 paste0(...)         Concatenate without separator
 toString(x,sep)     Collapse x to one comma-separated string
-grep(pat,x)         Find pattern (indices)
+grep(pat,x)         Find pattern (indices; value=TRUE for the text)
 grepl(pat,x)        Find pattern (logical)
 gsub(pat,rep,x)     Replace all matches
 sub(pat,rep,x)      Replace first match
 substr(x,start,end) Substring
-strsplit(x,split)   Split string
+strsplit(x,split)   Split strings at a pattern; fixed=TRUE for plain text
 nchar(x)            String length
 toupper(x)          To uppercase
 tolower(x)          To lowercase
@@ -652,12 +652,15 @@ llm.inspect(m, text, seq=16, batch=8)
 llm.free(m)         Release a handle's memory
 ```
 
-## Language / Metaprogramming (15)
+## Language / Metaprogramming (18)
 ```
 quote(expr)        Capture an expression unevaluated (a language object)
 eval(expr)         Evaluate a language object (e.g. eval(parse(text=...)))
 parse(text=)       Parse source text into language object(s)
 deparse(expr)      Turn a language object back into source text
+as.formula(x)      The formula in a text ("y ~ a + b") or a fitted model; formula(x) is the same
+formula(x)         The formula in a text or a fitted model
+reformulate(termlabels,response)  A formula from its term names
 call(name, ...)    Build an unevaluated call: call("sum",1,2) → sum(1, 2)
 as.call(list)      Turn a list (function + args) into a call
 body(f)            Body of a user-defined function (a language object)

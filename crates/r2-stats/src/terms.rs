@@ -16,7 +16,7 @@
 
 use crate::htest::{fmt_pval, signif_stars};
 use crate::models::model_matrix_expand;
-use r2_types::{EvalArg, R2Err, RVal};
+use r2_types::{BinOp, EvalArg, Expr, R2Err, RVal};
 use std::sync::Arc;
 
 pub struct Design {
@@ -197,33 +197,53 @@ pub fn table(terms: &[String], s: &Sequential) -> Vec<(Arc<str>, RVal)> {
 /// Print a table built by `table`: `digits` significant digits per column
 /// (R: 4 for summary(aov), 5 for anova), p-values by format.pval.
 pub fn print_table(fields: &[(Arc<str>, RVal)], digits: usize) {
-    let get = |k: &str| fields.iter().find(|(n, _)| n.as_ref() == k).map(|(_, v)| v.clone());
-    let reals = |k: &str| get(k).and_then(|v| v.as_reals().ok()).unwrap_or_default();
-    let rows: Vec<String> = match get("row.names") {
-        Some(RVal::Character(v, _)) => v.iter().map(|s| s.as_deref().unwrap_or("").to_string()).collect(),
+    let rows: Vec<String> = match fields.iter().find(|(n, _)| n.as_ref() == "row.names") {
+        Some((_, RVal::Character(v, _))) => v.iter().map(|s| s.as_deref().unwrap_or("").to_string()).collect(),
         _ => Vec::new(),
     };
-    let fmt_col = |v: &[Option<f64>], d: usize| -> Vec<String> {
+    let cols: Vec<(&str, Vec<Option<f64>>)> = fields.iter().filter(|(n, _)| matches!(n.as_ref(), "Df" | "Sum Sq" | "Mean Sq" | "F value" | "Pr(>F)"))
+        .map(|(n, v)| (n.as_ref(), v.as_reals().unwrap_or_default())).collect();
+    print_columns(&rows, &cols, digits);
+}
+
+/// Print columns under their names, right-aligned, a missing cell blank: df
+/// columns whole, `Pr(...)` by format.pval, the rest to `digits` significant
+/// digits. Stars and their key appear when a p-value is under 0.1, as in R.
+pub fn print_columns(rows: &[String], cols: &[(&str, Vec<Option<f64>>)], digits: usize) {
+    let is_p = |n: &str| n.starts_with("Pr(");
+    let cells: Vec<Vec<String>> = cols.iter().map(|(name, v)| {
+        if name.ends_with("Df") { return v.iter().map(|x| x.map(|d| format!("{}", d as i64)).unwrap_or_default()).collect(); }
+        if is_p(name) { return v.iter().map(|p| p.map(fmt_pval).unwrap_or_default()).collect(); }
         let present: Vec<Option<f64>> = v.iter().copied().filter(|x| x.is_some()).collect();
-        let f = r2_types::format_reals(&present, d, 0);
-        let mut it = f.into_iter();
+        let mut it = r2_types::format_reals(&present, digits, 0).into_iter();
         v.iter().map(|x| if x.is_some() { it.next().unwrap_or_default().trim().to_string() } else { String::new() }).collect()
-    };
-    let df: Vec<String> = reals("Df").iter().map(|x| x.map(|d| format!("{}", d as i64)).unwrap_or_default()).collect();
-    let ss = fmt_col(&reals("Sum Sq"), digits);
-    let ms = fmt_col(&reals("Mean Sq"), digits);
-    let fv = fmt_col(&reals("F value"), digits);
-    let pv: Vec<String> = reals("Pr(>F)").iter().map(|p| p.map(fmt_pval).unwrap_or_default()).collect();
-    let st: Vec<&str> = reals("Pr(>F)").iter().map(|p| p.map(signif_stars).unwrap_or("")).collect();
-    let w = |h: &str, c: &[String]| c.iter().map(|s| s.len()).max().unwrap_or(0).max(h.len());
-    let wr = rows.iter().map(|s| s.len()).max().unwrap_or(0);
-    let (wd, ws, wm, wf, wp) = (w("Df", &df), w("Sum Sq", &ss), w("Mean Sq", &ms), w("F value", &fv), w("Pr(>F)", &pv));
-    soutln!("{:wr$} {:>wd$} {:>ws$} {:>wm$} {:>wf$} {:>wp$}", "", "Df", "Sum Sq", "Mean Sq", "F value", "Pr(>F)");
-    for i in 0..rows.len() {
-        soutln!("{:<wr$} {:>wd$} {:>ws$} {:>wm$} {:>wf$} {:>wp$} {}",
-            rows[i], df[i], ss[i], ms[i], fv.get(i).cloned().unwrap_or_default(), pv.get(i).cloned().unwrap_or_default(), st.get(i).copied().unwrap_or(""));
+    }).collect();
+    let p = cols.iter().find(|(n, _)| is_p(n)).map(|(_, v)| v.as_slice()).unwrap_or(&[]);
+    let starred = p.iter().flatten().any(|p| *p < 0.1);
+    let label = rows.iter().map(|s| s.len()).max().unwrap_or(0);
+    let width: Vec<usize> = cols.iter().zip(&cells).map(|((n, _), c)| c.iter().map(|s| s.len()).max().unwrap_or(0).max(n.len())).collect();
+    let mut head = format!("{:label$}", "");
+    for ((n, _), w) in cols.iter().zip(&width) { head.push_str(&format!(" {n:>w$}")); }
+    soutln!("{head}");
+    for (i, row) in rows.iter().enumerate() {
+        let mut line = format!("{row:<label$}");
+        for (c, w) in cells.iter().zip(&width) { line.push_str(&format!(" {:>w$}", c.get(i).map(String::as_str).unwrap_or(""))); }
+        if starred { line.push_str(&format!(" {}", p.get(i).copied().flatten().map(signif_stars).unwrap_or(""))); }
+        soutln!("{line}");
     }
-    soutln!("---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1");
+    if starred { soutln!("---\nSignif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1"); }
+}
+
+/// The response as the formula writes it: a column's name, or `log(y)`.
+pub fn response_name(formula: &[(Option<Arc<str>>, RVal)]) -> String {
+    let get = |k: &str| formula.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| v);
+    if let Some(RVal::List(v, _)) = get("~lhs") {
+        if let Some((Some(n), _)) = v.first() { return n.to_string(); }
+    }
+    match get("~expr") {
+        Some(RVal::Lang(e)) => match e.as_ref() { Expr::Binary { op: BinOp::Tilde, lhs, .. } => r2_types::deparse(lhs), _ => "y".into() },
+        _ => "y".into(),
+    }
 }
 
 /// The response and design of a model formula, rows with an NA dropped.
@@ -231,10 +251,8 @@ pub fn formula_frame(a: &[EvalArg]) -> Result<Option<(String, Vec<f64>, Design)>
     let Some(RVal::List(items, _)) = a.first().map(|x| &x.value) else { return Ok(None) };
     let get = |k: &str| items.iter().find(|(n, _)| n.as_deref() == Some(k)).map(|(_, v)| v.clone());
     let (Some(lhs), Some(rhs)) = (get("~lhs"), get("~rhs")) else { return Ok(None) };
-    let (yname, ycol) = match lhs {
-        RVal::List(v, _) if !v.is_empty() => (v[0].0.as_deref().unwrap_or("y").to_string(), v[0].1.clone()),
-        v => ("y".to_string(), v),
-    };
+    let yname = response_name(items);
+    let ycol = match lhs { RVal::List(v, _) if !v.is_empty() => v[0].1.clone(), v => v };
     let y = ycol.as_reals()?;
     let mut d = design(&rhs)?;
     let keep: Vec<bool> = (0..y.len()).map(|i| y[i].is_some() && d.cols.iter().all(|c| c.get(i).is_some_and(|v| !v.is_nan()))).collect();
@@ -252,6 +270,16 @@ pub fn aov_multi(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let t = table(&d.terms, &s);
     print_table(&t, 4);
     let mut fields: std::collections::HashMap<Arc<str>, RVal> = t.into_iter().collect();
+    // one term: the names a one-way analysis is known by
+    if let ([ss], [df]) = (&s.term_ss[..], &s.term_df[..]) {
+        let (df, rdf) = (*df as f64, s.resid_df as f64);
+        let f = (ss / df) / (s.resid_ss / rdf);
+        for (k, v) in [
+            ("f.statistic", f), ("p.value", crate::htest::f_sf(f, df, rdf)),
+            ("ss.between", *ss), ("ss.within", s.resid_ss), ("ss.total", ss + s.resid_ss),
+            ("df.between", df), ("df.within", rdf), ("ms.between", ss / df), ("ms.within", s.resid_ss / rdf),
+        ] { fields.insert(Arc::from(k), RVal::Numeric(vec![Some(v)].into(), Default::default())); }
+    }
     if let Some(c) = a.iter().find(|x| x.name.as_deref() == Some("_call")) { fields.insert(Arc::from("call"), c.value.clone()); }
     Ok(RVal::TypeInstance(r2_types::TypeInstance { type_name: Arc::from("aov"), fields }))
 }
@@ -267,8 +295,18 @@ pub fn model_columns(rhs: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>, bool), R
             Design { assign: vec![0; cols.len()], cols, names, terms: vec!["x1".into()], intercept: true }
         }
     };
-    let mut names = Vec::with_capacity(d.names.len() + 1);
-    if d.intercept { names.push("(Intercept)".to_string()); }
-    names.extend(d.names);
-    Ok((d.cols, names, d.intercept))
+    let intercept = d.intercept;
+    let (cols, names) = d.into_columns();
+    Ok((cols, names, intercept))
+}
+
+impl Design {
+    /// The predictor columns, and every column's name, `(Intercept)` first
+    /// when the model has one.
+    pub fn into_columns(self) -> (Vec<Vec<f64>>, Vec<String>) {
+        let mut names = Vec::with_capacity(self.names.len() + 1);
+        if self.intercept { names.push("(Intercept)".to_string()); }
+        names.extend(self.names);
+        (self.cols, names)
+    }
 }
