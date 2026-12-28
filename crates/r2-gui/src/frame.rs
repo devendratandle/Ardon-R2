@@ -11,10 +11,15 @@ use r2_ui::{
 
 use crate::Gui;
 
+/// How long the cursor stays on, and then off.
+pub(crate) const CURSOR_HALF_MS: u64 = 500;
+
 impl Gui {
     pub(crate) fn frame(&mut self, ctx: &mut FrameCtx, renderer: &mut Renderer,
                         frame: &mut Frame, theme: &Theme) {
-        self.frame_counter += 1;
+        // the cursor turns on or off at each half second, and that needs a frame
+        let into_half = self.started.elapsed().as_millis() as u64 % CURSOR_HALF_MS;
+        ctx.redraw_after(std::time::Duration::from_millis(CURSOR_HALF_MS - into_half));
         self.upload_logo(renderer);
         self.sync_devices(renderer, theme);
         // "The graphics window the user is currently working with" — any

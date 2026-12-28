@@ -142,7 +142,7 @@ struct Gui {
     ctx_console: ContextMenu,
     ctx_graphics: ContextMenu,
     logo: TitleLogo,
-    frame_counter: u64,
+    started: std::time::Instant,
     /// One-time adaptive window layout on the first frame (workspace known).
     did_layout: bool,
 }
@@ -205,7 +205,7 @@ impl Gui {
             ctx_console: menus::console_context(),
             ctx_graphics: menus::graphics_context(),
             logo: TitleLogo::load()?,
-            frame_counter: 0,
+            started: std::time::Instant::now(),
             did_layout: false,
         })
     }

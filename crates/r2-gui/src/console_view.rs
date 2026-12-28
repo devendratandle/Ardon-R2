@@ -162,7 +162,7 @@ impl Gui {
         let scroll = self.grid.scroll_y_override
             .unwrap_or_else(|| auto_scroll_offset(rows.len(), grid_rect.h, line_h));
         let scroll_x = self.grid.scroll_x;
-        let cursor_on = (self.frame_counter / 30).is_multiple_of(2);
+        let cursor_on = (self.started.elapsed().as_millis() as u64 / crate::frame::CURSOR_HALF_MS).is_multiple_of(2);
         if cursor_on && prompt_row_index >= scroll && cursor_col_in_row >= scroll_x {
             let cx = grid_rect.x + (cursor_col_in_row - scroll_x) as f32 * cell_w;
             let cy = grid_rect.y + (prompt_row_index - scroll) as f32 * line_h;

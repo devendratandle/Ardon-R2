@@ -47,6 +47,8 @@ pub struct FrameCtx<'a> {
     /// after the frame (the closure only has `&Theme`, so it can't mutate
     /// it directly). Drives the Settings font-resize control.
     font_request: &'a std::cell::Cell<Option<f32>>,
+    /// Set by `redraw_after()`: when the next frame is due with no event.
+    redraw_after: &'a std::cell::Cell<Option<std::time::Duration>>,
 }
 
 impl<'a> FrameCtx<'a> {
@@ -63,7 +65,19 @@ impl<'a> FrameCtx<'a> {
     /// the Theme after this frame; takes effect next frame. Clamped to a
     /// sane range by `Theme::set_font_size`.
     pub fn set_base_font_size(&self, pt: f32) { self.font_request.set(Some(pt)); }
+
+    /// Draw again after `wait` even if nothing happens: a blinking cursor, or
+    /// output that arrives from another thread. The soonest request holds, for
+    /// one frame; without one the window sleeps until the next event.
+    pub fn redraw_after(&self, wait: std::time::Duration) {
+        let soonest = self.redraw_after.get().map_or(wait, |w| w.min(wait));
+        self.redraw_after.set(Some(soonest));
+    }
 }
+
+/// Frames drawn after an event: its own, then two more, because what one frame
+/// decides (a menu closing, a new font size, a plot) shows in the next.
+const FRAMES_PER_EVENT: u32 = 3;
 
 /// Per-frame painter signature. Called once per `RedrawRequested`
 /// with the latest input events; whatever the closure draws into the
@@ -160,10 +174,9 @@ impl R2Ui {
 
         let event_loop = EventLoop::new()
             .map_err(|e| format!("EventLoop::new: {}", e))?;
-        // Poll, not Wait — we redraw on a fixed cadence so input + cursor
-        // animation feel responsive. Real apps can drop to Wait via a
-        // dedicated knob later if power use becomes a concern.
-        event_loop.set_control_flow(ControlFlow::Poll);
+        // Sleep until something happens: drawing again and again while idle
+        // kept a PC that draws on its processor fully busy.
+        event_loop.set_control_flow(ControlFlow::Wait);
 
         // Resolution-adaptive initial size. `initial_size` is designed
         // against a 1080p/100% reference; on panels where the OS scaling
@@ -260,6 +273,9 @@ impl R2Ui {
         // We surface it to the closure instead of exiting immediately so
         // it can confirm (Save workspace?) before quitting.
         let mut pending_close = false;
+        // Frames still to draw, and when to draw one with no event.
+        let mut owed = FRAMES_PER_EVENT;
+        let mut wake_at: Option<std::time::Instant> = None;
 
         event_loop.run(move |event, target| match event {
             Event::WindowEvent { event, .. } => {
@@ -286,6 +302,7 @@ impl R2Ui {
                 // Convert + buffer. Scale 1.0 = keep PHYSICAL pixels
                 // (matches the renderer's coordinate space; see above).
                 pending.extend(from_winit(&event, mouse_pos, mods, 1.0));
+                if !matches!(event, WindowEvent::RedrawRequested) { owed = FRAMES_PER_EVENT; }
 
                 match event {
                     // Don't exit here — latch it and let the closure decide
@@ -308,6 +325,8 @@ impl R2Ui {
                         let cursor = std::cell::Cell::new(CursorShape::Default);
                         let exit = std::cell::Cell::new(false);
                         let font_request = std::cell::Cell::new(None);
+                        let redraw_after = std::cell::Cell::new(None);
+                        owed = owed.saturating_sub(1);
                         if let Some(p) = frame_fn.as_mut() {
                             let mut ctx = FrameCtx {
                                 events: &pending,
@@ -316,6 +335,7 @@ impl R2Ui {
                                 cursor: &cursor,
                                 exit: &exit,
                                 font_request: &font_request,
+                                redraw_after: &redraw_after,
                             };
                             p(&mut ctx, &mut renderer, &mut frame, &theme);
                         }
@@ -345,7 +365,10 @@ impl R2Ui {
                         pending.clear();
                         if let Err(e) = renderer.submit(frame, &theme) {
                             eprintln!("[r2-ui] render error: {:?}", e);
+                            // the surface was not ready: try again shortly
+                            redraw_after.set(Some(std::time::Duration::from_millis(100)));
                         }
+                        wake_at = redraw_after.get().map(|d: std::time::Duration| std::time::Instant::now() + d);
                         // The closure asked to quit (e.g. user confirmed the
                         // Save-workspace dialog). Exit after the frame is
                         // submitted so the final UI state is shown.
@@ -355,7 +378,12 @@ impl R2Ui {
                 }
             }
             Event::AboutToWait => {
-                window_ref.request_redraw();
+                if wake_at.is_some_and(|t| t <= std::time::Instant::now()) {
+                    wake_at = None;
+                    owed = owed.max(1);
+                }
+                if owed > 0 { window_ref.request_redraw(); }
+                target.set_control_flow(wake_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
             }
             _ => {}
         }).map_err(|e| format!("event_loop.run: {}", e))?;
