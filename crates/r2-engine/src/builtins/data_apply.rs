@@ -457,7 +457,7 @@ pub(crate) fn bi_floor(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
 pub(crate) fn bi_median(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     // Out-of-core column: streaming approximate median over the mmap.
     if let Some(arg) = a.first() {
-        if let Some(r) = super::ml_data::mmap_quantile(&arg.value, &[0.5]) {
+        if let Some(r) = super::on_disk::mmap_quantile(&arg.value, &[0.5]) {
             return r.map(|q| RVal::Numeric(vec![Some(q[0])].into(), Attrs::default()));
         }
     }

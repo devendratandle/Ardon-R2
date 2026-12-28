@@ -13,7 +13,7 @@ use crate::Engine;
 
 // ─── summary stats ──────────────────────────────────────────────────
 pub(crate) fn bi_sum(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "sum") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "sum") { return r; } }
     if let Some(r) = sum_integer(a) { return Ok(r); }
     r2_stats::bi_sum(a)
 }
@@ -48,29 +48,29 @@ fn sum_integer(a: &[EvalArg]) -> Option<RVal> {
     Some(RVal::Integer(vec![Some(s as i32)].into(), Attrs::default()))
 }
 pub(crate) fn bi_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "mean") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "mean") { return r; } }
     r2_stats::bi_mean(a)
 }
 pub(crate) fn bi_sd(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "sd") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "sd") { return r; } }
     r2_stats::bi_sd(a)
 }
 pub(crate) fn bi_var(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "var") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "var") { return r; } }
     r2_stats::bi_var(a)
 }
 pub(crate) fn bi_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "max") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "max") { return r; } }
     if let Some(r) = char_max(a) { return r; }
     let r = r2_stats::bi_max(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_min(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "min") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "min") { return r; } }
     if let Some(r) = char_min(a) { return r; }
     let r = r2_stats::bi_min(a); flush_na_warnings(_e); r
 }
 pub(crate) fn bi_prod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    if let Some(v) = a.first() { if let Some(r) = super::ml_data::mmap_reduce(&v.value, "prod") { return r; } }
+    if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "prod") { return r; } }
     r2_stats::bi_prod(a)
 }
 pub(crate) fn bi_cor(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
@@ -123,7 +123,7 @@ pub(crate) fn bi_quantile(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
                 Some(RVal::Numeric(v, _)) => v.as_vec().iter().filter_map(|o| *o).collect(),
                 _ => vec![0.0, 0.25, 0.5, 0.75, 1.0],
             };
-            if let Some(r) = super::ml_data::mmap_quantile(&arg.value, &probs) {
+            if let Some(r) = super::on_disk::mmap_quantile(&arg.value, &probs) {
                 return r.map(|q| {
                     let names: Vec<std::sync::Arc<str>> =
                         probs.iter().map(|p| std::sync::Arc::from(format!("{}%", p * 100.0).as_str())).collect();

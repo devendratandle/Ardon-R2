@@ -66,6 +66,7 @@ use builtins::unlist_r::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
 use builtins::ml_data::*;
+use builtins::{matrix_ops::*, memory_gpu::*, on_disk::*};
 use builtins::qr::*;
 use builtins::attrs::*;
 use builtins::help::*;
