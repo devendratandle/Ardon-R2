@@ -100,11 +100,6 @@ impl FunctionRegistry {
         None
     }
 
-    /// Direct namespace: `pkg::func()` bypasses the search order.
-    pub fn resolve_in_package(&self, pkg: &str, name: &str) -> Option<BuiltinFn> {
-        self.layers.iter().find(|l| l.name == pkg)
-            .and_then(|l| l.functions.get(name).copied())
-    }
 
     pub fn is_core(&self, name: &str) -> bool {
         self.layers.iter().any(|l| l.tier == PackageTier::Core && l.functions.contains_key(name))

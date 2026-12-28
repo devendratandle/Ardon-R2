@@ -232,7 +232,8 @@ impl Parser {
             // argument position still parse as expressions. `type=` is the
             // common case (e.g. plot(x, y, type="l")).
             let name_text: Option<String> = match self.peek() {
-                Token::Ident(s) => Some(s.clone()),
+                // f("my name" = 1) names the argument too
+                Token::Ident(s) | Token::Str(s) => Some(s.clone()),
                 other => soft_keyword_name(other).map(|s| s.to_string()),
             };
             let arg = if let Some(name) = name_text {

@@ -39,9 +39,7 @@ pub(crate) fn bi_rownames(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
 pub(crate) fn bi_is_data_frame(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     r2_data::meta::bi_is_data_frame(a)
 }
-pub(crate) fn bi_as_data_frame(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    r2_data::meta::bi_as_data_frame(a)
-}
+
 pub(crate) fn bi_table(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     r2_data::table::bi_table(a)
 }

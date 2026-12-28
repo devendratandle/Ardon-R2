@@ -8,6 +8,21 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### `data.frame()` takes matrices, frames and lists apart, as R does — 2026-12-28
+
+**Fixed**
+
+- `data.frame(y, m)` gives a matrix one column per matrix column (`X1`, `X2`, or
+  its own names). It made one column holding every cell, so `lm(y ~ ., data = )`
+  on such a frame gave wrong residuals. Data frames and lists spread the same way,
+  and `p = m` names the columns `p.1`, `p.2`.
+- Column names are made valid and unique (`a`, `a.1`) unless `check.names = FALSE`;
+  an unnamed argument is named after its expression (`X1.2`), not `V1`.
+- Row names come from the first argument that has any; `row.names` accepts a
+  column. Lengths that do not fit are an error in every case.
+- A quoted argument name works in any call: `paste("a", "b", "sep" = "-")`,
+  `c("a b" = 1)`. The name was dropped.
+
 ### Packages keep to themselves, as in R — 2026-12-28
 
 **Fixed**

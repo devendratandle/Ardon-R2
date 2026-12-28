@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use r2_types::na::{self, CountNa};
-use r2_types::{Attrs, ErrKind, EvalArg, Factor, Integer, R2Err, RVal};
+use r2_types::{DataFrame, Attrs, ErrKind, EvalArg, Factor, Integer, R2Err, RVal};
 use std::sync::Arc;
 
 #[inline]
@@ -77,6 +77,36 @@ pub fn bi_table(a: &[EvalArg]) -> Result<RVal, R2Err> {
         .map(|n| RVal::Character(vec![Some(n)].into(), Attrs::default())));
     if let Some(d) = dnn { attrs.custom.insert(Arc::from("dnn"), d); }
     Ok(RVal::Integer(vals.into(), attrs))
+}
+
+/// A result of `table()`.
+pub fn is_table(v: &RVal) -> bool {
+    matches!(v, RVal::Integer(_, at) if at.class.as_deref() == Some("table"))
+}
+
+/// A table as a data frame: a factor for each variable, and `Freq`, with a
+/// row for every combination of levels, the first variable fastest.
+pub fn table_frame(v: &RVal) -> Result<DataFrame, R2Err> {
+    let RVal::Integer(counts, at) = v else {
+        return Err(R2Err { msg: "not a table".into(), kind: ErrKind::Type });
+    };
+    let text = |v: Option<&RVal>| match v {
+        Some(RVal::Character(s, _)) => s.iter().map(|x| x.clone().unwrap_or_else(|| Arc::from(""))).collect(),
+        _ => Vec::new(),
+    };
+    let vars: Vec<(Arc<str>, Vec<Arc<str>>)> = match at.custom.get("dimnames") {
+        Some(RVal::List(d, _)) => d.iter().map(|(n, l)| (n.clone().unwrap_or_else(|| Arc::from("")), text(Some(l)))).collect(),
+        _ => vec![(text(at.custom.get("dnn")).first().cloned().unwrap_or_else(|| Arc::from("")), at.names.clone().unwrap_or_default())],
+    };
+    let (mut columns, mut each) = (Vec::new(), 1);
+    for (k, (name, levels)) in vars.into_iter().enumerate() {
+        let name = if name.is_empty() { Arc::from(format!("Var{}", k + 1).as_str()) } else { name };
+        let codes = (0..counts.len()).map(|i| Some((i / each % levels.len()) as _)).collect();
+        each *= levels.len();
+        columns.push((name, RVal::Factor(Factor { codes, levels, ordered: false })));
+    }
+    columns.push((Arc::from("Freq"), RVal::Integer(counts.clone(), Attrs::default())));
+    Ok(DataFrame { columns, row_names: None })
 }
 
 #[cfg(test)]

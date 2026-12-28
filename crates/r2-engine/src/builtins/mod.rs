@@ -40,6 +40,7 @@ pub(crate) mod coerce;
 pub(crate) mod special_maths;
 pub(crate) mod attr_access;
 pub(crate) mod frames;
+pub(crate) mod data_frame;
 pub(crate) mod describe;
 pub(crate) mod math_extra;
 pub(crate) mod env_access;

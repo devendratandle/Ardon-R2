@@ -42,7 +42,7 @@ impl Engine {
                 let arg = args.first().map(|a| a.value.clone()).unwrap_or(Expr::NullLit);
                 RVal::Lang(Arc::new(self.bquote_walk(&arg, env)?))
             }
-            "data.frame" | "cbind" | "rbind" => self.nse_data_frame(func, args, env)?,
+            "data.frame" | "as.data.frame" | "cbind" | "rbind" => self.nse_data_frame(func, args, env)?,
             "tryCatch" => self.nse_try_catch(args, env)?,
             // suppressWarnings(expr): run expr, drop the warnings it raised.
             "suppressWarnings" if !args.is_empty() => {
@@ -273,6 +273,7 @@ impl Engine {
         let mut ea = Vec::with_capacity(args.len());
         // only the builtins take a variable's name from the call
         let builtin = matches!(f, RVal::BuiltinFn(_));
+        let frame = builtin && matches!(func, Expr::Symbol(s) | Expr::Namespace { name: s, .. } if s.ends_with("data.frame"));
         for a in args {
             if matches!(a.value, Expr::Dots) {
                 if let Some(RVal::List(dots, _)) = self.lookup_dots(env) {
@@ -282,7 +283,10 @@ impl Engine {
             }
             let val = self.eval_in(&a.value, env)?;
             let name = a.name.clone().or_else(|| match &a.value {
+                // data.frame(m): a matrix, frame or list names its own columns
+                _ if frame && crate::builtins::data_frame::frame_width(&val) != 1 => None,
                 Expr::Symbol(s) if builtin => Some(s.clone()),
+                e if frame => Some(Arc::from(r2_types::deparse(e).as_str())),
                 _ => None,
             });
             ea.push(EvalArg { name, value: val });
