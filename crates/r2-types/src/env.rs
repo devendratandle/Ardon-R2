@@ -49,12 +49,13 @@ impl Env {
         self.bindings.write().unwrap().insert(name, val);
     }
     /// R's `<<-`: rebind where `name` is found in the ENCLOSING chain
-    /// (starting at this frame's parent). Returns false if not found —
+    /// (starting at this frame's parent). A locked frame (base, the
+    /// attached packages) is passed over. Returns false if not found —
     /// the caller then binds in the global environment, as R does.
     pub fn set_in_enclosing(&self, name: &Arc<str>, val: &RVal) -> bool {
         let mut cur = self.parent.clone();
         while let Some(e) = cur {
-            if e.bindings.read().unwrap().contains_key(name.as_ref()) {
+            if !e.locked && e.bindings.read().unwrap().contains_key(name.as_ref()) {
                 e.bindings.write().unwrap().insert(name.clone(), val.clone());
                 return true;
             }

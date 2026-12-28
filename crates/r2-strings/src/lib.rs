@@ -759,28 +759,6 @@ pub fn bi_sprintf(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::Character(out.into(), Attrs::default()))
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Builtins registry (Phase R.6).
-// ─────────────────────────────────────────────────────────────────────
-
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("toupper",  bi_toupper),
-        ("tolower",  bi_tolower),
-        ("substr",   bi_substr),
-        ("grep",     bi_grep),
-        ("grepl",    bi_grepl),
-        ("gsub",     bi_gsub),
-        ("sub",      bi_sub),
-        ("regexpr",  bi_regexpr),
-        ("strsplit", bi_strsplit),
-        ("paste",    bi_paste),
-        ("paste0",   bi_paste0),
-        ("nchar",    bi_nchar),
-        ("trimws",   bi_trimws),
-        ("sprintf",  bi_sprintf),
-    ]
-}
 
 #[cfg(test)]
 mod tests {

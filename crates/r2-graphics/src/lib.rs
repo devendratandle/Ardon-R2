@@ -16,7 +16,7 @@
 //! using the split-handler pattern: engine inspects for `RVal::TypeInstance`
 //! first; if not a known model, delegates to `plots::bi_plot`.
 
-use r2_types::{EvalArg, R2Err, RVal};
+use r2_types::{EvalArg, RVal};
 use std::fmt::Write;
 
 // Routed output macros — see r2_types::out. Send formatted output to the
@@ -137,29 +137,3 @@ pub fn hist_svg(values: &[f64], bins: usize, cfg: &PlotConfig) -> String {
     svg.push_str("</svg>"); svg
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Builtins registry (Phase R.3).
-// ─────────────────────────────────────────────────────────────────────
-
-/// Returns this crate's exported builtins as `(name, fn-pointer)` pairs.
-/// r2-engine adapts the signature at registration time. Note:
-/// r2-engine retains its own `bi_plot` wrapper for model-aware dispatch
-/// (split-handler pattern), then falls through to `plots::bi_plot`.
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("plot",      plots::bi_plot),
-        ("hist",      plots::bi_hist),
-        ("boxplot",   plots::bi_boxplot),
-        ("barplot",   plots::bi_barplot),
-        ("lines",     overlays::bi_lines),
-        ("points",    overlays::bi_points),
-        ("abline",    overlays::bi_abline),
-        ("legend",    overlays::bi_legend),
-        // Phase R.G — explicit device controls.
-        ("par",       params::bi_par),
-        ("dev.off",   params::bi_dev_off),
-        ("save_plot", params::bi_save_plot),
-        // Phase R.G.2 — built-in HTTP plot viewer.
-        ("dev.view",  params::bi_dev_view),
-    ]
-}

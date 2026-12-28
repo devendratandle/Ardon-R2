@@ -535,21 +535,6 @@ pub fn bi_list_files(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::Character(files.into(), Attrs::default()))
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Builtins registry (Phase R.8).
-// ─────────────────────────────────────────────────────────────────────
-
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("read.csv",     bi_read_csv),
-        ("read.table",   bi_read_table),
-        ("read.delim",   bi_read_delim),
-        ("write.csv",    bi_write_csv),
-        ("write.table",  bi_write_table),
-        ("file.exists",  bi_file_exists),
-        ("list.files",   bi_list_files),
-    ]
-}
 
 #[cfg(test)]
 mod tests {

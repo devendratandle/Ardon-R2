@@ -153,7 +153,7 @@ fn dp(e: &Expr, ind: usize) -> String {
         }
         Expr::DblIndex { object, index } => format!("{}[[{}]]", operand(object, 20, ind), dp(index, ind)),
         Expr::Dollar { object, field } => format!("{}${field}", operand(object, 20, ind)),
-        Expr::Namespace { pkg, name } => format!("{pkg}::{name}"),
+        Expr::Namespace { pkg, name, internal } => format!("{pkg}{}{name}", if *internal { ":::" } else { "::" }),
         Expr::Pipe { lhs, rhs } => format!("{} |> {}", dp(lhs, ind), dp(rhs, ind)),
         Expr::Block(stmts) => {
             if stmts.is_empty() { return "{\n}".replace('\n', &format!("\n{}", pad(ind))); }

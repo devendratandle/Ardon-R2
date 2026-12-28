@@ -275,28 +275,6 @@ pub fn bi_sd(args: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_median(args: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(one_na(on_clean(args, false, median_clean, nan_opt)?))
 }
-
-/// Returns the list of (name, function-pointer) pairs this crate exports.
-/// r2-engine's startup calls this and adds each entry to its registry.
-/// Pattern locks in: every domain crate (`r2-ml`, `r2-data`, `r2-graphics`)
-/// will export the same shape — `pub fn register_builtins()`.
-///
-/// Note: the returned signature is `fn(&[EvalArg]) -> Result<RVal, R2Err>`
-/// — pure-stats builtins do not need `&mut Engine`. r2-engine wraps these
-/// to match its `BuiltinFn` signature at registration time.
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("sum",    bi_sum),
-        ("mean",   bi_mean),
-        ("min",    bi_min),
-        ("max",    bi_max),
-        ("prod",   bi_prod),
-        ("var",    bi_var),
-        ("sd",     bi_sd),
-        ("median", bi_median),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

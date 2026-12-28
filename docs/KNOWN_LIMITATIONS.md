@@ -219,7 +219,9 @@ viewer and the GUI window. Not yet:
   online registry pending.** `install.packages(name, path=…)` installs
   pure-R2-script packages from a local dir, a `.zip`, or a GitHub
   `user/repo`; `library()`/`require()`/`detach()`/`uninstall()` work; and a
-  package may export **functions, types, and methods** (verified end to end).
+  package may export **functions, constants, types, and methods**. Each package
+  runs in its own namespace; `pkg::name` and `pkg:::name` work. A type's name is
+  shared by the whole session, so two packages should not define the same one.
   **Open:** (1) `install.packages(name)` with no `path` — the online package
   registry isn't live; (2) optional-domain Cargo feature flags for a smaller
   minimal build. v0.5.0. Packages are R2 script, JIT-compiled at load; there

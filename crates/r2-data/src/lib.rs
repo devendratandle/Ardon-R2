@@ -41,18 +41,3 @@ mod merge_fast;
 pub mod order;
 pub mod store;
 
-use r2_types::{EvalArg, R2Err, RVal};
-
-/// Returns this crate's exported builtins as `(name, fn-pointer)` pairs.
-/// r2-engine adapts the signature at registration time.
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("cbind",   bind::bi_cbind),
-        ("rbind",   bind::bi_rbind),
-        ("c",       concat::bi_c),
-        ("filter",  dplyr::bi_filter),
-        ("select",  dplyr::bi_select),
-        ("arrange", dplyr::bi_arrange),
-        ("mutate",  dplyr::bi_mutate),
-    ]
-}

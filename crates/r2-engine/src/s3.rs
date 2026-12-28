@@ -63,7 +63,7 @@ impl Engine {
     /// A function named `name` (`print.money`) where the running code sees it.
     fn s3_method(&self, name: &str) -> Option<RVal> {
         if !self.s3_names.contains(name) { return None; }
-        let found = self.frames.last().and_then(|f| f.lookup(name)).or_else(|| self.global_env.lookup(name));
+        let found = self.frames.last().and_then(|f| f.lookup(name)).or_else(|| self.global_env.lookup(name)).or_else(|| self.package_function(name));
         found.filter(|f| matches!(f, RVal::Closure(_)))
     }
 

@@ -97,12 +97,19 @@ impl Engine {
         // `data(iris, CO2)`: every bare symbol is a dataset NAME, as in R —
         // looking it up would hand data() the dataset itself.
         let is_data = matches!(func, Expr::Symbol(s) if s.as_ref() == "data");
+        // library(p, character.only = TRUE): `p` holds the name
+        let mut by_value = false;
+        for a in args.iter().filter(|a| a.name.as_deref() == Some("character.only")) { by_value = self.eval_in(&a.value, env)?.as_logicals()?.first() == Some(&Some(true)); }
         let mut ea = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let value = match &a.value {
                 Expr::Symbol(sym) if is_data && a.name.is_none() => rstr(sym),
-                // A variable holding the name wins over the bare symbol.
-                Expr::Symbol(sym) if i == 0 => match env.lookup(sym) { Some(v) => self.force_binding(sym, v, env)?, None => rstr(sym) },
+                // The symbol is the package's name, as in R; when there is no
+                // such package, a variable holding the name is read.
+                Expr::Symbol(sym) if i == 0 && !by_value => match env.lookup(sym).map(|v| self.force_binding(sym, v, env)).transpose()? {
+                    Some(v @ RVal::Character(..)) if !self.package_exists(sym) => v,
+                    _ => rstr(sym),
+                },
                 e => self.eval_in(e, env)?,
             };
             ea.push(EvalArg { name: a.name.clone(), value });

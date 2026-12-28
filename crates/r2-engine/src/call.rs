@@ -37,15 +37,11 @@ impl Engine {
         if let Some(reason) = self.policy.deny_reason(bare) {
             return err!(Runtime, "{}", reason);
         }
-        // pkg::func — resolve in that package only.
-        if let Some(sep) = name.find("::") {
-            let pkg = &name[..sep];
-            let fname = &name[sep+2..];
-            let Some(f) = self.registry.resolve_in_package(pkg, fname) else {
-                return err!(Runtime, "'{}' not found in package '{}'", fname, pkg);
-            };
+        // `stats::sd` after detach(stats): straight from the tables.
+        if name.contains("::") {
+            let Some(f) = crate::registry_tables::builtin(bare) else { return err!(Runtime, "could not find function \"{}\"", name) };
             let r = f(self, args, env);
-            self.after_builtin(fname);
+            self.after_builtin(bare);
             return r;
         }
         // A user's S3 method for this builtin on a classed object (s3.rs).

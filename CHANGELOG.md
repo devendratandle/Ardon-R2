@@ -8,6 +8,31 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Packages keep to themselves, as in R — 2026-12-28
+
+**Fixed**
+
+- `library(p)` no longer overwrites your variables with the package's, and your
+  own `mean` or `rate` no longer changes what the package's functions compute:
+  each package runs in a namespace of its own.
+- `detach(p)` removes the package and nothing of yours. It deleted any function
+  of yours with a name the package used, and left the package's private ones.
+- When two packages share a name, detaching one brings the other's back.
+- `lapply(x, sqrt)` and `sapply` keep a matrix's shape and a vector's names; the
+  same holds for `abs`, `exp`, `log`, `log2` and `log10`.
+- After `do.call("rm", ...)` functions read current values, not the ones from
+  before.
+
+**New**
+
+- `pkg::name` works for add-on packages and loads one without attaching it;
+  `pkg:::name` reaches what it does not export.
+- `base::c`, `base::pi`, `datasets::mtcars`, `grDevices::rgb` and `stats::lm(y ~ x)`
+  work, also after `detach(stats)`.
+- A package may export constants and data; without an export list it offers every
+  name that has no leading dot.
+- `library(p, character.only = TRUE)`.
+
 ### Formulas and model comparison as in R — 2026-12-28
 
 **Wrong answers fixed**

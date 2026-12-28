@@ -8,7 +8,7 @@
 #![allow(clippy::all)]
 use std::sync::Arc;
 use r2_types::*;
-use crate::{Engine, NseFrame, val_to_str, env_insert};
+use crate::{Engine, NseFrame, val_to_str};
 use crate::err;
 
 impl Engine {
@@ -67,9 +67,11 @@ impl Engine {
                     if matches!(val, RVal::TypeInstance(_) | RVal::Lang(_)) { return self.force_binding(name, val, env); }
                     Ok(val)
                 }
-                // 3. Global env (for envs not rooted there, e.g. package envs)
+                // 3. A package sees the builtins before the user's own names.
+                else if self.registry.resolve(name.as_ref()).is_some() && crate::namespaces::namespace_of(env).is_some() { Ok(RVal::BuiltinFn(name.clone())) }
+                // 4. The workspace, for an env not rooted there.
                 else if let Some(val) = self.global_env.lookup(name) { Ok(val) }
-                // 4. Check builtins
+                // 5. Builtins
                 else if self.registry.resolve(name.as_ref()).is_some() { Ok(RVal::BuiltinFn(name.clone())) }
                 // `.Generic` inside an S3 method
                 else if let Some(g) = (name.as_ref() == ".Generic").then(|| self.dispatch_generic()).flatten() { Ok(g) }
@@ -136,7 +138,13 @@ impl Engine {
             }
             Expr::Unary { op, expr: e } => { let v = self.eval_in(e, env)?; self.unary_op(*op, &v) }
             Expr::Call { func, args } => {
-                if let Expr::Symbol(fname) = func.as_ref() {
+                // `stats::lm(y ~ x)` is the same special form as `lm(y ~ x)`
+                let fname = match func.as_ref() {
+                    Expr::Symbol(s) => Some(s),
+                    Expr::Namespace { pkg, name, .. } if crate::namespaces::is_r_package(pkg) => Some(name),
+                    _ => None,
+                };
+                if let Some(fname) = fname {
                     if let Some(v) = self.eval_special_form(fname, func, args, env)? {
                         return Ok(v);
                     }
@@ -164,16 +172,7 @@ impl Engine {
                 match drop { Some(d) if ei.len() == 2 => self.index_kept(&obj, &ei[0], &ei[1], d), _ => self.index_obj(&obj, &ei) } }
             Expr::DblIndex { object, index } => { let obj = self.eval_in(object, env)?; let idx = self.eval_in(index, env)?; self.dbl_index(&obj, &idx) }
             Expr::Dollar { object, field } => { let obj = self.eval_in(object, env)?; self.dollar(&obj, field) }
-            Expr::Namespace { pkg, name } => {
-                // pkg::func() — direct namespace access, bypasses search order
-                if self.registry.resolve_in_package(pkg, name).is_some() {
-                    // Encode as "pkg::name" so call_fn knows to resolve in specific package
-                    Ok(RVal::BuiltinFn(Arc::from(format!("{}::{}", pkg, name).as_str())))
-                } else {
-                    // Package might not be loaded — try loading namespace only
-                    err!(Runtime, "'{}' not found in package '{}' (is it loaded?)", name, pkg)
-                }
-            }
+            Expr::Namespace { pkg, name, internal } => self.namespace_value(pkg, name, *internal),
             Expr::If { cond, then, else_ } => { let c = self.eval_in(cond, env)?; if self.truthy(&c)? { self.eval_in(then, env) } else if let Some(e) = else_ { self.eval_in(e, env) } else { self.visible = false; Ok(RVal::Null) } }
             Expr::For { var, iter, body } => self.eval_for(var, iter, body, env),
             Expr::While { cond, body } => {
@@ -203,8 +202,8 @@ impl Engine {
             }
             Expr::Match { expr: e, arms } => { let val = self.eval_in(e, env)?; for arm in arms { for pat in &arm.patterns { let pv = self.eval_in(pat, env)?; if self.vals_eq(&val, &pv) { return self.eval_in(&arm.body, env); } } } err!(Runtime, "no matching pattern") }
             Expr::FuncDef { params, body } | Expr::Lambda { params, body } => Ok(RVal::Closure(Closure { params: params.clone(), body: Arc::new((**body).clone()), env: env.clone() })),
-            Expr::TypeDef { name, fields, parent } => { let td = TypeDef { name: name.clone(), fields: fields.clone(), parent: parent.clone() }; self.types.insert(name.clone(), td.clone()); env_insert(&mut self.global_env, name.clone(), RVal::TypeDef(td.clone())); Ok(RVal::TypeDef(td)) }
-            Expr::MethodDef(m) => { self.methods.insert((m.name.clone(), m.type_name.clone()), m.clone()); Ok(RVal::Null) }
+            Expr::TypeDef { name, fields, parent } => { let td = TypeDef { name: name.clone(), fields: fields.clone(), parent: parent.clone() }; self.types.insert(name.clone(), td.clone()); self.home_env(env).set(name.clone(), RVal::TypeDef(td.clone())); Ok(RVal::TypeDef(td)) }
+            Expr::MethodDef(m) => { let home = self.home_env(env); self.methods.insert((m.name.clone(), m.type_name.clone()), (m.clone(), home)); Ok(RVal::Null) }
             Expr::TryCatch { body, var, catch } => { match self.eval_in(body, env) { Ok(v) => Ok(v), Err(e) if e.kind == ErrKind::Warning => Err(e), Err(e) => { self.scope_insert(var.clone(), rstr(&e.msg)); self.eval_in(catch, env) } } }
             Expr::Return(v) => { let val = self.eval_in(v, env)?; Err(R2Err { msg: String::new(), kind: ErrKind::CtrlReturn(Box::new(val)) }) }
             Expr::Break => Err(R2Err { msg: String::new(), kind: ErrKind::CtrlBreak }),
@@ -285,7 +284,7 @@ impl Engine {
             Err(not_found) => {
                 // Method-dispatch fallback: `m(obj, …)` where `obj` is a
                 // typed instance and `method m(x: Type) …` is defined.
-                if let Expr::Symbol(name) = func {
+                if let Expr::Symbol(name) | Expr::Namespace { name, .. } = func {
                     let has_method = self.methods.keys().any(|(mn, _)| mn.as_ref() == name.as_ref());
                     if has_method && !args.is_empty() {
                         let mut ea = Vec::new();
@@ -392,7 +391,9 @@ impl Engine {
             // binding at each level (R skips non-function bindings in call
             // position: `c <- c(1,2); c(3,4)` still calls the builtin).
             let mut cur = Some(env.clone());
+            let mut in_package = false;
             while let Some(e) = cur {
+                in_package |= crate::namespaces::is_namespace(&e);
                 let found = e.bindings.read().unwrap().get(name.as_ref()).cloned();
                 if let Some(mut v) = found {
                     // a lazy default is forced to see if it is a function, as R does
@@ -401,6 +402,8 @@ impl Engine {
                 }
                 cur = e.parent.clone();
             }
+            // A package calls the builtin `mean`, not one the user wrote.
+            if in_package && self.registry.resolve(name.as_ref()).is_some() { return Ok(RVal::BuiltinFn(name.clone())); }
             if let Some(v) = self.global_env.lookup(name) {
                 if matches!(v, RVal::Closure(_) | RVal::BuiltinFn(_)) { return Ok(v); }
             }
@@ -424,13 +427,13 @@ impl Engine {
         };
         let mut tname = Some(inst.type_name.clone());
         while let Some(t) = tname {
-            if let Some(m) = self.methods.get(&(Arc::from(name), t.clone())) {
+            if let Some((m, home)) = self.methods.get(&(Arc::from(name), t.clone())) {
                 let mut params = vec![Param { name: m.param_name.clone(), default: None, dots: false }];
                 params.extend(m.extra_params.iter().cloned());
                 return Some(Closure {
                     params,
                     body: Arc::new((*m.body).clone()),
-                    env: self.global_env.clone(),
+                    env: home.clone(),
                 });
             }
             tname = self.types.get(&t).and_then(|td| td.parent.clone());

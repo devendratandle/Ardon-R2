@@ -37,8 +37,9 @@ pub enum Expr {
     DblIndex { object: Box<Expr>, index: Box<Expr> },
     Dollar { object: Box<Expr>, field: Arc<str> },
 
-    // Namespace
-    Namespace { pkg: Arc<str>, name: Arc<str> },
+    /// `pkg::name`, or `pkg:::name` (`internal`), which also reaches what the
+    /// package does not export.
+    Namespace { pkg: Arc<str>, name: Arc<str>, internal: bool },
 
     // Pipe
     Pipe { lhs: Box<Expr>, rhs: Box<Expr> },

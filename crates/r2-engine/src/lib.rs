@@ -89,6 +89,7 @@ use builtins::summary::*;
 mod registry;
 mod registry_tables;
 mod packages;
+mod namespaces;    // add-on packages, each in an environment of its own
 mod ops;
 mod ops_compare;    // comparisons of numbers, `&` and `|`
 mod ops_attrs;  // what operators carry besides values: names, dim, date arithmetic
@@ -147,7 +148,12 @@ pub struct Engine {
     pub lib_paths: Vec<String>,                              // where to find packages on disk
     pub installed: HashMap<String, InstalledPkgInfo>,         // discovered packages
     types: HashMap<Arc<str>, TypeDef>,
-    methods: HashMap<(Arc<str>, Arc<str>), Method>,
+    /// Each method with the environment its body reads: its package, or the workspace.
+    methods: HashMap<(Arc<str>, Arc<str>), (Method, EnvRef)>,
+    /// Loaded add-on packages, in the order they were attached (namespaces.rs).
+    packages: Vec<namespaces::Namespace>,
+    /// What `library()` put in reach: between the workspace and `base`.
+    attached: EnvRef,
     pub(crate) warnings: Vec<String>,
     /// Active `tryCatch(..., warning = )` handlers: while above zero, a
     /// warning raised by a builtin unwinds as `ErrKind::Warning` (call.rs).
@@ -249,13 +255,6 @@ pub use r2_types::{R2Err, ErrKind};
 pub(crate) fn gv(args: &[EvalArg], i: usize) -> RVal { args.get(i).map(|a| a.value.clone()).unwrap_or(RVal::Null) }
 pub(crate) fn gn(args: &[EvalArg], name: &str) -> Option<RVal> { args.iter().find(|a| a.name.as_ref().map(|n| n.as_ref()) == Some(name)).map(|a| a.value.clone()) }
 
-/// Bind in-place: `Env` is interior-mutable, so writes are visible through
-/// every Arc alias of the environment (closures, the frame stack, `env`
-/// parameters held by callers) — no copy-on-write detachment.
-pub(crate) fn env_insert(env: &mut EnvRef, name: Arc<str>, val: RVal) {
-    env.set(name, val);
-}
-
 fn mkpkg(name: &str, tier: PackageTier, fns: Vec<(&str, BuiltinFn)>) -> PackageLayer {
     let exports = fns.iter().map(|(n,_)| n.to_string()).collect();
     let functions = fns.into_iter().map(|(n,f)| (n.to_string(), f)).collect();
@@ -293,6 +292,7 @@ impl Engine {
             installed: self.installed.clone(),
             types: self.types.clone(),
             methods: self.methods.clone(),
+            packages: self.packages.clone(), attached: self.attached.clone(),
             warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             // Carry the caller's frame stack (Arc clones — frames are shared
             // live envs guarded by RwLock) so a mapped closure still sees
@@ -356,9 +356,13 @@ impl Engine {
         // lookups find them, and `ls()` lists only what the user created.
         let base: EnvRef = Arc::new(Env {
             name: Some(Arc::from("base")), bindings: std::sync::RwLock::new(HashMap::new()),
-            parent: None, locked: false,
+            parent: None, locked: true,
         });
-        let global = Env::new_child(base.clone(), Some(".GlobalEnv"));
+        let attached: EnvRef = Arc::new(Env {
+            name: Some(Arc::from("attached packages")), bindings: Default::default(),
+            parent: Some(base.clone()), locked: true,
+        });
+        let global = Env::new_child(attached.clone(), Some(".GlobalEnv"));
         let mut e = Engine {
             global_env: global, policy: Policy::allow_all(), mode: ErrorMode::Lenient, visible: true,
             registry: FunctionRegistry::new(),
@@ -376,7 +380,7 @@ impl Engine {
                 paths
             },
             installed: HashMap::new(),
-            types: HashMap::new(), methods: HashMap::new(), warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
+            types: HashMap::new(), methods: HashMap::new(), packages: Vec::new(), attached, warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
             frames: Vec::new(),
             jit_cache: HashMap::new(),
             jit_enabled: std::env::var("R2_JIT").map(|v| v != "0").unwrap_or(true),
@@ -437,48 +441,12 @@ impl Engine {
         e
     }
 
-    /// Load addon package — blocks if it tries to mask core functions
-    pub fn load_addon(&mut self, layer: PackageLayer) -> Result<Vec<String>, String> {
-        for name in &layer.exports {
-            if self.registry.is_core(name) {
-                return Err(format!("package '{}' cannot mask core function '{}'", layer.name, name));
-            }
-        }
-        let masks = self.registry.check_masks(&layer.exports);
-        let mut warnings = Vec::new();
-        for (func, from) in &masks {
-            let msg = format!("package '{}' masks '{}' from '{}'", layer.name, func, from);
-            warnings.push(msg.clone());
-            self.warnings.push(format!("Warning: {}", msg));
-        }
-        self.registry.add_layer(layer);
-        Ok(warnings)
-    }
-
-    /// Detach package — lower layers naturally restore for builtins.
-    /// For addon packages (R2 scripts), also removes functions from global env.
+    /// Detach a package: a base layer leaves the search path, an add-on
+    /// package is unloaded. The user's own objects stay as they are.
     pub fn detach_package(&mut self, name: &str) -> Result<Vec<String>, String> {
-        // Get exports before removing
-        let exports: Vec<String> = self.registry.layers.iter()
-            .find(|l| l.name == name)
-            .map(|l| l.exports.clone())
-            .unwrap_or_default();
-
-        let result = self.registry.remove_layer(name)?;
-
-        // For addon packages: remove their functions + types from global env
-        for fname in &exports {
-            self.global_env.remove(fname.as_str());
-        }
-
-        // Drop any types and methods the package contributed, so a detached
-        // package leaves no type/method dispatch behind.
-        for ex in &exports {
-            self.types.remove(ex.as_str());
-        }
-        self.methods.retain(|(mname, _), _| !exports.iter().any(|x| x.as_str() == mname.as_ref()));
-
-        Ok(result)
+        let restored = self.registry.remove_layer(name)?;
+        self.unload_namespace(name);
+        Ok(restored)
     }
 
     pub fn eval(&mut self, expr: &Expr) -> Result<RVal, R2Err> { let env = self.global_env.clone(); self.eval_in(expr, &env) }

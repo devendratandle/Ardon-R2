@@ -192,6 +192,12 @@ pub(crate) fn utils_table() -> Vec<(&'static str, BuiltinFn)> {
     ]
 }
 
+/// A builtin by name from any of the tables, attached or not.
+pub(crate) fn builtin(name: &str) -> Option<BuiltinFn> {
+    [core_table(), base_table(), stats_table(), graphics_table(), utils_table()].iter()
+        .flatten().find(|(n, _)| *n == name).map(|(_, f)| *f)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

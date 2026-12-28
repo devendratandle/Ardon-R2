@@ -329,21 +329,6 @@ pub fn bi_eigen(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::list(fields.into_iter().map(|(k, v)| (Some(k), v)).collect()))
 }
 
-// ─────────────────────────────────────────────────────────────────────
-// Builtins registry (Phase R.4).
-// ─────────────────────────────────────────────────────────────────────
-
-/// Returns this crate's exported builtins as `(name, fn-pointer)` pairs.
-pub fn register_builtins() -> Vec<(&'static str, fn(&[EvalArg]) -> Result<RVal, R2Err>)> {
-    vec![
-        ("matrix",    bi_matrix),
-        ("tensor",    bi_tensor),
-        ("t",         bi_transpose),
-        ("crossprod", bi_crossprod),
-        ("svd",       bi_svd),
-        ("eigen",     bi_eigen),
-    ]
-}
 
 #[cfg(test)]
 mod tests {

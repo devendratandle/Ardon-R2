@@ -782,10 +782,7 @@ pub(crate) fn bi_ls(e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
 
 pub(crate) fn bi_rm(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let name = match &gv(a,0) { RVal::Character(v,_) => v[0].as_ref().map(|s| s.to_string()).unwrap_or_default(), _ => return err!(Runtime, "rm needs name") };
-    let mut binding = e.global_env.clone();
-    let g = Arc::make_mut(&mut binding);
-    g.bindings.write().unwrap().remove(name.as_str());
-    e.global_env = Arc::new(g.clone());
+    e.global_env.remove(&name);
     Ok(RVal::Null)
 }
 
