@@ -78,6 +78,8 @@ mod fisher;
 pub use fisher::*;
 mod options;
 mod rank_cor;
+mod shapiro;
+pub use shapiro::bi_shapiro_test;
 mod wilcox;
 pub use wilcox::*;
 

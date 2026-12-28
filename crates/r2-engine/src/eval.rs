@@ -476,7 +476,8 @@ pub(crate) fn is_htest_builtin(name: &str) -> bool {
         "t.test" | "chisq.test" | "wilcox.test" | "var.test" | "ks.test" |
         "fisher.test" | "cor.test" | "prop.test" | "binom.test" |
         "oneway.test" | "kruskal.test" | "shapiro.test" | "bartlett.test" |
-        "poisson.test" | "hotelling.test" | "anova" | "aov" | "manova")
+        "poisson.test" | "hotelling.test" | "anova" | "aov" | "manova" |
+        "kmeans" | "lmer" | "plssem" | "rpart" | "rf" | "gbm" | "naive.bayes" | "knn" | "cv")
 }
 
 /// Functions whose value R returns invisibly — their result is not

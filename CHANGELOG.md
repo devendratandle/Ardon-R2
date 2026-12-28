@@ -8,6 +8,21 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Shapiro-Wilk, `gsub` groups and `Reduce` — 2026-12-28
+
+**Fixed**
+
+- **`shapiro.test()` gave wrong W and p-values** in every earlier release
+  (p = 0.076 instead of 0.123 for `mtcars$mpg`). It now uses Royston's
+  algorithm AS R94, as R does, and agrees with R to 10 digits.
+- `sub()` and `gsub()` put groups into the replacement: `gsub("(a)(b)", "\\2\\1", x)`.
+  They left the text `\2\1`. They keep names, and take numbers and factors.
+- A pattern that is not a valid regular expression is an error. It was searched
+  for as plain text.
+- `Reduce()` follows `accumulate` and `right`; it ignored both.
+- `kmeans`, `rpart`, `rf`, `gbm`, `lmer`, `plssem`, `knn`, `naive.bayes` and `cv`
+  print their report when the result is printed, not while they run.
+
 ### `$` finds names as R does — 2026-12-28
 
 **Fixed**

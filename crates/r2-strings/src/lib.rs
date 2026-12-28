@@ -23,6 +23,9 @@
 use r2_types::{Attrs, Character, ErrKind, EvalArg, Integer, Logical, R2Err, RVal};
 use std::sync::Arc;
 
+mod replace_text;
+pub use replace_text::{bi_gsub, bi_sub};
+
 #[inline]
 fn gv(args: &[EvalArg], i: usize) -> RVal {
     args.get(i).map(|a| a.value.clone()).unwrap_or(RVal::Null)
@@ -142,9 +145,10 @@ pub fn bi_substr(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// on AND the pattern parses, `None` otherwise (caller falls back to
 /// literal substring matching).
 #[cfg(feature = "regex")]
-fn compile_pattern(pattern: &str, fixed: bool, icase: bool) -> Option<regex_lite::Regex> {
-    if fixed { return None; }
-    if icase { regex_lite::Regex::new(&format!("(?i){}", pattern)).ok() } else { regex_lite::Regex::new(pattern).ok() }
+fn compile_pattern(pattern: &str, fixed: bool, icase: bool) -> Result<Option<regex_lite::Regex>, R2Err> {
+    if fixed { return Ok(None); }
+    regex_lite::RegexBuilder::new(pattern).case_insensitive(icase).build().map(Some)
+        .map_err(|e| type_err(&format!("invalid regular expression '{pattern}': {e}")))
 }
 
 /// `ignore.case = TRUE` (grep, grepl, sub, gsub, regexpr, list.files).
@@ -157,7 +161,7 @@ fn flag(a: &[EvalArg], name: &str) -> bool {
 }
 
 #[cfg(not(feature = "regex"))]
-fn compile_pattern(_pattern: &str, _fixed: bool, _icase: bool) -> Option<()> { None }
+fn compile_pattern(_pattern: &str, _fixed: bool, _icase: bool) -> Result<Option<()>, R2Err> { Ok(None) }
 
 fn fixed_arg(a: &[EvalArg]) -> bool { flag(a, "fixed") }
 
@@ -174,7 +178,7 @@ pub fn bi_grep(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     let invert = flag(a, "invert");
     let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
+    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a))?;
     let hits: Vec<usize> = x.iter().enumerate().filter(|(_, s)| {
         let hit = s.as_ref().is_some_and(|s| match &re {
             #[cfg(feature = "regex")]
@@ -197,7 +201,7 @@ pub fn bi_grep(a: &[EvalArg]) -> Result<RVal, R2Err> {
 pub fn bi_grepl(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let pattern = val_to_str(&gv(a, 0));
     let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
+    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a))?;
     match &gv(a, 1) {
         RVal::Character(v, _) => {
             // a missing text matches nothing: FALSE, not NA
@@ -216,67 +220,12 @@ pub fn bi_grepl(a: &[EvalArg]) -> Result<RVal, R2Err> {
     }
 }
 
-pub fn bi_gsub(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let pattern = match &gv(a, 0) {
-        RVal::Character(v, _) => v.first().and_then(|x| x.as_ref()).map(|s| s.to_string()).unwrap_or_default(),
-        _ => return Err(type_err("gsub needs pattern")),
-    };
-    let replacement = match &gv(a, 1) {
-        RVal::Character(v, _) => v.first().and_then(|x| x.as_ref()).map(|s| s.to_string()).unwrap_or_default(),
-        _ => return Err(type_err("gsub needs replacement")),
-    };
-    let x = match &gv(a, 2) {
-        RVal::Character(v, _) => v.clone(),
-        _ => return Err(type_err("gsub needs character")),
-    };
-    let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
-    let result: Vec<Character> = x.iter().map(|s| s.as_ref().map(|s| {
-        let out = match &re {
-            #[cfg(feature = "regex")]
-            Some(re) => re.replace_all(s, replacement.as_str()).into_owned(),
-            #[cfg(not(feature = "regex"))]
-            Some(_) => unreachable!(),
-            None => s.replace(&pattern, &replacement),
-        };
-        Arc::from(out.as_str())
-    })).collect();
-    Ok(RVal::Character(result.into(), Attrs::default()))
-}
 
-pub fn bi_sub(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let pattern = val_to_str(&gv(a, 0));
-    let replacement = val_to_str(&gv(a, 1));
-    let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
-    match &gv(a, 2) {
-        RVal::Character(v, _) => {
-            let result: Vec<Character> = v.iter().map(|x| x.as_ref().map(|s| {
-                let out = match &re {
-                    #[cfg(feature = "regex")]
-                    Some(re) => re.replace(s, replacement.as_str()).into_owned(),
-                    #[cfg(not(feature = "regex"))]
-                    Some(_) => unreachable!(),
-                    None => {
-                        if let Some(pos) = s.find(pattern.as_str()) {
-                            format!("{}{}{}", &s[..pos], replacement, &s[pos + pattern.len()..])
-                        } else {
-                            s.to_string()
-                        }
-                    }
-                };
-                Arc::from(out.as_str())
-            })).collect();
-            Ok(RVal::Character(result.into(), Attrs::default()))
-        }
-        _ => Err(type_err("sub() needs character input")),
-    }
-}
 
 pub fn bi_regexpr(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let pattern = val_to_str(&gv(a, 0));
     let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
+    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a))?;
     match &gv(a, 1) {
         RVal::Character(v, _) => {
             let result: Vec<Integer> = v.iter().map(|x| x.as_ref().map(|s| {
@@ -318,7 +267,7 @@ pub fn bi_gregexpr(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => return Err(type_err("gregexpr() needs a pattern")),
     };
     let fixed = fixed_arg(a);
-    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a));
+    let re = compile_pattern(&pattern, fixed, ignore_case_arg(a))?;
     let texts: Vec<Character> = match &gv(a, 1) {
         RVal::Character(v, _) => v.to_vec(),
         _ => return Err(type_err("gregexpr() needs character")),
@@ -393,7 +342,7 @@ pub fn bi_strsplit(a: &[EvalArg]) -> Result<RVal, R2Err> {
         _ => vec![String::new()],
     };
     let fixed = fixed_arg(a);
-    let compiled: Vec<_> = splits.iter().map(|s| compile_pattern(s, fixed, false)).collect();
+    let compiled: Vec<_> = splits.iter().map(|s| compile_pattern(s, fixed, false)).collect::<Result<_, _>>()?;
     let mut items: Vec<(Option<Arc<str>>, RVal)> = Vec::with_capacity(strings.len());
     for (i, s) in strings.iter().enumerate() {
         let k = i % splits.len();

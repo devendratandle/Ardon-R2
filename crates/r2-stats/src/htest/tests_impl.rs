@@ -6,7 +6,7 @@ use super::*;
 use r2_types::{EvalArg, Factor, R2Err, RVal, TypeInstance};
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::dist::{phi_upper, qnorm_approx};
+use crate::dist::qnorm_approx;
 use super::options::{t_result, TOptions, TResult, Tail};
 use r2_types::na;
 
@@ -723,41 +723,4 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
 }
 
-pub fn bi_shapiro_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let mut x = na::present_in(&first(a))?;
-    let n = x.len();
-    if n < 3 { return Err(runtime_err("sample size must be between 3 and 5000".into())); }
-    if n > 5000 { return Err(runtime_err("sample size must be between 3 and 5000".into())); }
-
-    x.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let expected: Vec<f64> = (0..n).map(|i| {
-        let p = (i as f64 + 0.375) / (n as f64 + 0.25);
-        qnorm_approx(p)
-    }).collect();
-
-    let mean = x.iter().sum::<f64>() / n as f64;
-    let ss = x.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
-    let me = expected.iter().sum::<f64>() / n as f64;
-    let mut sxe = 0.0; let mut see = 0.0;
-    for i in 0..n {
-        sxe += (x[i] - mean) * (expected[i] - me);
-        see += (expected[i] - me).powi(2);
-    }
-    let w = if ss > 0.0 && see > 0.0 { (sxe * sxe) / (ss * see) } else { 1.0 };
-
-    let ln_n = smath::ln(n as f64);
-    let ln_w = smath::ln((1.0 - w).max(1e-15));
-    let mu = 0.0038915 * ln_n.powi(3) - 0.083751 * ln_n.powi(2) - 0.31082 * ln_n - 1.5861;
-    let sigma = smath::exp(0.0030302 * ln_n.powi(2) - 0.082676 * ln_n - 0.4803);
-    let z = (ln_w - mu) / sigma;
-    let p_value = phi_upper(z).clamp(0.0, 1.0);
-
-    soutln!("\n  Shapiro-Wilk normality test\n");
-    soutln!("W = {}, p-value = {}", fmt_n(w), fmt_pval(p_value));
-
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("statistic"), rnum(w));
-    fields.insert(Arc::from("p.value"), rnum(p_value));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("shapiro.test"), fields }))
-}
 

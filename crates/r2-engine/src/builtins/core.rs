@@ -629,19 +629,31 @@ pub(crate) fn is_truthy(e: &mut Engine, v: &RVal) -> bool {
     }
 }
 
+/// `Reduce(f, x, init, right = FALSE, accumulate = FALSE)`: `x` folded into
+/// one value, or with `accumulate` every value on the way.
 pub(crate) fn bi_reduce(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
-    let f = gv(a,0);
-    let xs = elements(&gv(a,1));
-    let init = gn(a,"init").or_else(|| if a.len() > 2 && a[2].name.is_none() { Some(gv(a,2)) } else { None });
-    let (mut acc, start) = match init {
-        Some(v) => (v, 0),
-        None => { if xs.is_empty() { return Ok(RVal::Null); } (xs[0].clone(), 1) }
+    let on = |k: usize, name: &str| gn(a, name).or_else(|| a.get(k).filter(|x| x.name.is_none()).map(|x| x.value.clone()));
+    let is_true = |v: Option<RVal>| v.and_then(|v| v.as_logicals().ok()).is_some_and(|v| v.first() == Some(&Some(true)));
+    let f = on(0, "f").unwrap_or(RVal::Null);
+    let mut xs = elements(&on(1, "x").unwrap_or(RVal::Null));
+    if matches!(xs.as_slice(), [RVal::Null]) { xs.clear(); }
+    let (right, accumulate) = (is_true(on(3, "right")), is_true(on(4, "accumulate")));
+    if right { xs.reverse(); }
+    let mut rest = xs.into_iter();
+    let Some(mut acc) = on(2, "init").or_else(|| rest.next()) else {
+        return Ok(if accumulate { RVal::list(Vec::new()) } else { RVal::Null });
     };
-    for x in &xs[start..] {
-        acc = e.call_fn(&f, &[EvalArg { name: None, value: acc.clone() },
-                              EvalArg { name: None, value: x.clone() }], env)?;
+    let mut steps = vec![acc.clone()];
+    for x in rest {
+        let pair = if right { [x, acc] } else { [acc, x] };
+        acc = e.call_fn(&f, &pair.map(|value| EvalArg { name: None, value }), env)?;
+        if accumulate { steps.push(acc.clone()); }
     }
-    Ok(acc)
+    if !accumulate { return Ok(acc); }
+    if right { steps.reverse(); }
+    let single = steps.iter().all(|s| rval_length(s) == 1) && !gn(a, "simplify").is_some_and(|v| !is_true(Some(v)));
+    let steps = RVal::list(steps.into_iter().map(|s| (None, s)).collect());
+    if single { super::unlist_r::bi_unlist(e, &[EvalArg { name: None, value: steps }], env) } else { Ok(steps) }
 }
 pub(crate) fn bi_filter_fp(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
     let f = gv(a,0);
