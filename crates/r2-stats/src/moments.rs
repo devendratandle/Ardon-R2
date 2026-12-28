@@ -11,6 +11,8 @@
 use r2_arrow::rsum::{self, Acc};
 use r2_types::Real;
 
+pub use r2_arrow::rsum::{mean, var};
+
 /// Two-pass centred moments of one DENSE slice: `(n, mean, sxx)` with
 /// `sxx = Σ(x-mean)²` (the core of sd / total SS / R²).
 pub fn centred1_dense(x: &[f64]) -> (usize, f64, f64) {
@@ -56,6 +58,28 @@ pub fn centred2_dense(x: &[f64], y: &[f64]) -> Centred {
     let (x, y) = (&x[..n], &y[..n]);
     let (mx, my) = (rsum::mean(x), rsum::mean(y));
     Centred { n, mx, my, sxx: rsum::cross(x, x, mx, mx), syy: rsum::cross(y, y, my, my), sxy: rsum::cross(x, y, mx, my) }
+}
+
+/// The chosen rows of a row-major matrix with `p` columns, as columns.
+pub fn columns(data: &[f64], p: usize, rows: &[usize]) -> Vec<Vec<f64>> {
+    (0..p).map(|j| rows.iter().map(|&i| data[i * p + j]).collect()).collect()
+}
+
+/// Column means, and the centred cross-product sum of every pair of columns
+/// (p x p, column-major) as `finish` rounds it: `Acc::value` for sums of
+/// squares and products, `|s| s.div(n - 1)` for the covariance matrix.
+pub fn cross_matrix(cols: &[Vec<f64>], finish: impl Fn(&Acc) -> f64) -> (Vec<f64>, Vec<f64>) {
+    let p = cols.len();
+    let means: Vec<f64> = cols.iter().map(|c| mean(c)).collect();
+    let mut s = vec![0.0; p * p];
+    for a in 0..p {
+        for b in a..p {
+            let v = finish(&rsum::cross(&cols[a], &cols[b], means[a], means[b]));
+            s[b * p + a] = v;
+            s[a * p + b] = v;
+        }
+    }
+    (means, s)
 }
 
 /// Complete-pair centred moments over NA-aware inputs (R's

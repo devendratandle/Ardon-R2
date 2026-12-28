@@ -261,8 +261,8 @@ fn rolled(op: r2_kernel::RollingOp, v: &[Real], w: usize) -> RVal {
         *o = match r2_types::na::clean_reals(window, r2_types::na::Na::Keep) {
             r2_types::na::Clean::Missing(m) => m,
             r2_types::na::Clean::Values(x) => Some(match op {
-                Sum => x.iter().sum(),
-                Mean => x.iter().sum::<f64>() / w as f64,
+                Sum => r2_arrow::rsum::sum(&x),
+                Mean => r2_arrow::rsum::mean(&x),
                 Max => x.iter().copied().fold(f64::NEG_INFINITY, f64::max),
                 Min => x.iter().copied().fold(f64::INFINITY, f64::min),
                 Sd => f64::NAN,

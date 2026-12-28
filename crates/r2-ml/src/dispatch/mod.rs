@@ -302,8 +302,8 @@ pub fn bi_cv(a: &[EvalArg]) -> Result<RVal, R2Err> {
         fold_metrics.push(r?);
     }
 
-    let avg = fold_metrics.iter().sum::<f64>() / k as f64;
-    let sd = (fold_metrics.iter().map(|x| (x - avg).powi(2)).sum::<f64>() / (k - 1) as f64).sqrt();
+    let avg = r2_stats::moments::mean(&fold_metrics);
+    let sd = r2_stats::moments::var(&fold_metrics).sqrt();
     soutln!("\nAverage MSE: {} (±{})", fmt_num(avg), fmt_num(sd));
 
     let mut fields = HashMap::new();

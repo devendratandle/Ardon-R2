@@ -206,7 +206,7 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         let init = smath::ln((pos / neg).max(1e-10));
         for v in f_vals.iter_mut() { *v = init; }
     } else {
-        let mean = y.iter().sum::<f64>() / m as f64;
+        let mean = r2_stats::moments::mean(&y);
         for v in f_vals.iter_mut() { *v = mean; }
     }
 
@@ -291,8 +291,7 @@ pub fn bi_gbm(a: &[EvalArg]) -> Result<RVal, R2Err> {
         soutln!("Training accuracy: {}/{} ({}%)", correct, m, fmt_num(correct as f64 / m as f64 * 100.0));
     } else {
         let mse = final_preds.iter().zip(y.iter()).map(|(p, y)| (p - y).powi(2)).sum::<f64>() / m as f64;
-        let y_mean = y.iter().sum::<f64>() / m as f64;
-        let ss_tot = y.iter().map(|y| (y - y_mean).powi(2)).sum::<f64>();
+        let (_, _, ss_tot) = r2_stats::moments::centred1_dense(&y);
         let r2 = 1.0 - (mse * m as f64) / ss_tot;
         soutln!("Training MSE: {},  R²: {}", fmt_num(mse), fmt_num(r2));
     }

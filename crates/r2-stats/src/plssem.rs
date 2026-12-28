@@ -45,33 +45,24 @@ impl PlsModel {
     }
 }
 
-#[inline]
-fn mean(x: &[f64]) -> f64 { x.iter().sum::<f64>() / x.len() as f64 }
-
 /// Population standard deviation (÷ n), matching PLS score standardization.
 fn sd_pop(x: &[f64]) -> f64 {
-    let m = mean(x);
-    (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len() as f64).sqrt()
+    let (n, _, sxx) = moments::centred1_dense(x);
+    (sxx / n as f64).sqrt()
 }
 
 /// Standardize in place to mean 0, unit (population) variance.
 fn standardize(x: &mut [f64]) {
-    let m = mean(x);
+    let m = moments::mean(x);
     let s = sd_pop(x);
     let s = if s < 1e-12 { 1.0 } else { s };
     for v in x.iter_mut() { *v = (*v - m) / s; }
 }
 
-/// Pearson correlation of two equal-length vectors.
+/// Pearson correlation of two equal-length vectors; 0 when one is constant.
 fn cor(a: &[f64], b: &[f64]) -> f64 {
-    let (ma, mb) = (mean(a), mean(b));
-    let mut num = 0.0; let mut da = 0.0; let mut db = 0.0;
-    for i in 0..a.len() {
-        let (xa, xb) = (a[i] - ma, b[i] - mb);
-        num += xa * xb; da += xa * xa; db += xb * xb;
-    }
-    let den = (da * db).sqrt();
-    if den < 1e-12 { 0.0 } else { num / den }
+    let c = moments::centred2_dense(a, b);
+    if (c.sxx() * c.syy()).sqrt() < 1e-12 { 0.0 } else { c.cor() }
 }
 
 /// OLS coefficients of `y` on `preds` (no intercept — inputs are centered,
@@ -278,6 +269,7 @@ pub fn bootstrap_paths(
 //   Endo      ~  Pred1 + Pred2 + ...   (structural path)
 // `csem()` is registered as an alias.
 
+use crate::moments;
 use r2_types::{Attrs, ErrKind, EvalArg, RVal, R2Err, TypeInstance};
 use std::sync::Arc;
 
@@ -318,8 +310,7 @@ fn parse_model(model: &str) -> Result<(Vec<String>, Vec<Vec<String>>, Vec<(Strin
 
 fn sample_sd(v: &[f64]) -> f64 {
     if v.len() < 2 { return 0.0; }
-    let m = v.iter().sum::<f64>() / v.len() as f64;
-    (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / (v.len() as f64 - 1.0)).sqrt()
+    moments::var(v).sqrt()
 }
 fn percentile(sorted: &[f64], q: f64) -> f64 {
     if sorted.is_empty() { return f64::NAN; }

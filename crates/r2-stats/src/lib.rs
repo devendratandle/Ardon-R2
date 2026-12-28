@@ -109,33 +109,8 @@ pub fn ln(v: &[Real])   -> Vec<Real> { r2_kernel::map(MapOp::Ln,   v) }
 // Correlation and covariance — Bessel-corrected (sample, n-1 divisor).
 // Matches R's `cor()` and `cov()`.
 
-pub fn cov(x: &[Real], y: &[Real]) -> Real {
-    let pairs: Vec<(f64, f64)> = x.iter().zip(y.iter())
-        .filter_map(|(a, b)| match (a, b) { (Some(a), Some(b)) => Some((*a, *b)), _ => None })
-        .collect();
-    let n = pairs.len();
-    if n < 2 { return None; }
-    let nf = n as f64;
-    let mx = pairs.iter().map(|(a, _)| a).sum::<f64>() / nf;
-    let my = pairs.iter().map(|(_, b)| b).sum::<f64>() / nf;
-    let c = pairs.iter().map(|(a, b)| (a - mx) * (b - my)).sum::<f64>() / (nf - 1.0);
-    Some(c)
-}
-
-pub fn cor(x: &[Real], y: &[Real]) -> Real {
-    let pairs: Vec<(f64, f64)> = x.iter().zip(y.iter())
-        .filter_map(|(a, b)| match (a, b) { (Some(a), Some(b)) => Some((*a, *b)), _ => None })
-        .collect();
-    let n = pairs.len();
-    if n < 2 { return None; }
-    let nf = n as f64;
-    let mx = pairs.iter().map(|(a, _)| a).sum::<f64>() / nf;
-    let my = pairs.iter().map(|(_, b)| b).sum::<f64>() / nf;
-    let c  = pairs.iter().map(|(a, b)| (a - mx) * (b - my)).sum::<f64>() / (nf - 1.0);
-    let sx = (pairs.iter().map(|(a, _)| (a - mx).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt();
-    let sy = (pairs.iter().map(|(_, b)| (b - my).powi(2)).sum::<f64>() / (nf - 1.0)).sqrt();
-    if sx == 0.0 || sy == 0.0 { None } else { Some(c / (sx * sy)) }
-}
+pub fn cov(x: &[Real], y: &[Real]) -> Real { moments::centred2_pairwise(x, y).map(|c| c.cov()) }
+pub fn cor(x: &[Real], y: &[Real]) -> Real { moments::centred2_pairwise(x, y).map(|c| c.cor()).filter(|r| !r.is_nan()) }
 
 // ── Element-wise binary (passthroughs to kernel) ─────────────────────
 

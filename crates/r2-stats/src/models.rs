@@ -12,6 +12,7 @@
 //! engine NSE preprocessor flows through as a named arg `_call` and is
 //! stored on the returned TypeInstance.
 
+use crate::moments;
 use r2_kernel::smath;
 use crate::{fmt_pval, phi_upper, signif_stars};
 use r2_types::{
@@ -245,7 +246,7 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let ss_res: f64 = residuals.iter().map(|r| r * r).sum();
     // Total SS via the shared centred-moment primitive (same numerics as
     // sd/var/cor everywhere else).
-    let (_, _, ss_centred) = crate::moments::centred1_dense(&y_vec);
+    let (_, _, ss_centred) = moments::centred1_dense(&y_vec);
     // Without an intercept R measures fit against 0, not the mean: the total
     // is sum(y^2) and the model df is p (summary.lm, df.int = 0).
     let has_int = col_names.first().map(|s| s == "(Intercept)").unwrap_or(false);
@@ -403,7 +404,7 @@ pub fn bi_glm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // For binomial/poisson the intercept is log-link of mean(y); for gaussian
     // it's mean(y) directly. We compute the null deviance analytically rather
     // than re-running IRLS, since the closed forms are well-known.
-    let ybar = y.iter().sum::<f64>() / n as f64;
+    let ybar = moments::mean(&y);
     let null_fitted: Vec<f64> = vec![ybar; n];
     let null_resid: Vec<f64> = y.iter().map(|yi| yi - ybar).collect();
     let null_deviance = family_deviance(&family, &y, &null_fitted, &null_resid);
@@ -735,21 +736,20 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     for g in &group_vec { if !unique_groups.contains(g) { unique_groups.push(g.clone()); } }
     let k = unique_groups.len();
 
-    let grand_mean = y_vec.iter().sum::<f64>() / n as f64;
+    let grand_mean = moments::mean(&y_vec);
+    let mut ss_within = 0.0;
     let mut group_means: Vec<f64> = Vec::new();
     let mut group_sizes: Vec<usize> = Vec::new();
     for g in &unique_groups {
         let vals: Vec<f64> = y_vec.iter().zip(group_vec.iter()).filter(|(_, gi)| *gi == g).map(|(y, _)| *y).collect();
-        group_sizes.push(vals.len());
-        group_means.push(vals.iter().sum::<f64>() / vals.len() as f64);
+        let (size, mean, ss) = moments::centred1_dense(&vals);
+        group_sizes.push(size);
+        group_means.push(mean);
+        ss_within += ss;
     }
 
     let ss_between: f64 = group_means.iter().zip(group_sizes.iter())
         .map(|(m, n)| *n as f64 * (m - grand_mean).powi(2)).sum();
-    let ss_within: f64 = y_vec.iter().zip(group_vec.iter()).map(|(y, g)| {
-        let gi = unique_groups.iter().position(|ug| ug == g).unwrap_or(0);
-        (y - group_means[gi]).powi(2)
-    }).sum();
     let ss_total = ss_between + ss_within;
     let df_between = (k - 1) as f64;
     let df_within = (n - k) as f64;
@@ -920,7 +920,7 @@ fn aov_repeated_measures(
     }
 
     // ── 3. Means per subject, per treatment, grand mean ─────────────
-    let grand_mean: f64 = y.iter().sum::<f64>() / n_obs as f64;
+    let (_, grand_mean, ss_total) = moments::centred1_dense(&y);
 
     let subj_idx = |s: &String| unique_subjects.iter().position(|u| u == s).unwrap_or(0);
     let treat_idx = |t: &String| unique_treatments.iter().position(|u| u == t).unwrap_or(0);
@@ -931,26 +931,25 @@ fn aov_repeated_measures(
     for (s, t) in subjects.iter().zip(&treatments) { cells[subj_idx(s) * k_treat + treat_idx(t)] += 1; }
     if cells.iter().any(|&c| c != cells[0]) { return crate::strata::aov_strata(items, a); }
 
-    let mut subj_sum = vec![0.0_f64; n_subj];
+    let mut subj_sum = vec![r2_arrow::rsum::Acc::default(); n_subj];
     let mut subj_count = vec![0_usize; n_subj];
-    let mut treat_sum = vec![0.0_f64; k_treat];
+    let mut treat_sum = vec![r2_arrow::rsum::Acc::default(); k_treat];
     let mut treat_count = vec![0_usize; k_treat];
 
     for i in 0..n_obs {
         let si = subj_idx(&subjects[i]);
         let ti = treat_idx(&treatments[i]);
-        subj_sum[si] += y[i];
+        subj_sum[si].add(y[i]);
         subj_count[si] += 1;
-        treat_sum[ti] += y[i];
+        treat_sum[ti].add(y[i]);
         treat_count[ti] += 1;
     }
     let subj_mean: Vec<f64> = subj_sum.iter().zip(&subj_count)
-        .map(|(s, c)| if *c == 0 { 0.0 } else { s / *c as f64 }).collect();
+        .map(|(s, c)| if *c == 0 { 0.0 } else { s.div(*c as f64) }).collect();
     let treat_mean: Vec<f64> = treat_sum.iter().zip(&treat_count)
-        .map(|(s, c)| if *c == 0 { 0.0 } else { s / *c as f64 }).collect();
+        .map(|(s, c)| if *c == 0 { 0.0 } else { s.div(*c as f64) }).collect();
 
     // ── 4. Sums of squares ─────────────────────────────────────────
-    let ss_total: f64 = y.iter().map(|v| (v - grand_mean).powi(2)).sum();
     let ss_subj: f64 = (0..n_subj)
         .map(|i| subj_count[i] as f64 * (subj_mean[i] - grand_mean).powi(2))
         .sum();
@@ -1076,8 +1075,9 @@ pub fn bi_anova(a: &[EvalArg]) -> Result<RVal, R2Err> {
             let df_resid = p_minus_1 as usize;
             let df_model = n.saturating_sub(df_resid + 1);
 
-            let y_mean = fitted.iter().zip(residuals.iter()).map(|(f, r)| f + r).sum::<f64>() / n.max(1) as f64;
-            let ss_model: f64 = fitted.iter().map(|f| (f - y_mean).powi(2)).sum();
+            let y: Vec<f64> = fitted.iter().zip(residuals.iter()).map(|(f, r)| f + r).collect();
+            let y_mean = moments::mean(&y);
+            let ss_model = r2_arrow::rsum::cross(&fitted, &fitted, y_mean, y_mean).value();
             let ss_resid: f64 = residuals.iter().map(|r| r * r).sum();
             let ms_model = if df_model > 0 { ss_model / df_model as f64 } else { 0.0 };
             let ms_resid = if df_resid > 0 { ss_resid / df_resid as f64 } else { 0.0 };

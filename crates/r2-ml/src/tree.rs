@@ -49,8 +49,8 @@ fn gini(indices: &[usize], y: &[f64]) -> f64 {
 }
 
 fn mse_impurity(indices: &[usize], y: &[f64]) -> f64 {
-    let mean = indices.iter().map(|&i| y[i]).sum::<f64>() / indices.len().max(1) as f64;
-    indices.iter().map(|&i| (y[i] - mean).powi(2)).sum::<f64>() / indices.len().max(1) as f64
+    let v: Vec<f64> = indices.iter().map(|&i| y[i]).collect();
+    r2_stats::moments::centred1_dense(&v).2 / v.len().max(1) as f64
 }
 
 // ── Tree construction ────────────────────────────────────────────────
@@ -70,7 +70,7 @@ pub fn build_tree(
         for &i in &active { *votes.entry(y[i] as i64).or_insert(0) += 1; }
         votes.into_iter().max_by_key(|(l, c)| (*c, std::cmp::Reverse(*l))).map(|(k, _)| k as f64).unwrap_or(0.0)
     } else {
-        active.iter().map(|&i| y[i]).sum::<f64>() / count.max(1) as f64
+        if count == 0 { 0.0 } else { r2_stats::moments::mean(&active.iter().map(|&i| y[i]).collect::<Vec<f64>>()) }
     };
 
     if count <= min_samples || depth >= max_depth {
@@ -129,15 +129,18 @@ pub fn build_tree(
                 if gain > local_gain { local_gain = gain; local_thresh = threshold; }
             }
         } else {
+            // Deviations from the node's mean: the gains are the same, and the
+            // squares keep their digits when y is large beside its spread.
+            let dev = |i: usize| y[i] - prediction;
             let mut left_sum = 0.0;
             let mut left_sq = 0.0;
-            let total_sum: f64 = indexed.iter().map(|&(_, idx)| y[idx]).sum();
-            let total_sq: f64 = indexed.iter().map(|&(_, idx)| y[idx] * y[idx]).sum();
+            let total_sum: f64 = indexed.iter().map(|&(_, idx)| dev(idx)).sum();
+            let total_sq: f64 = indexed.iter().map(|&(_, idx)| dev(idx) * dev(idx)).sum();
             let mut left_n = 0usize;
             let step = (indexed.len() / 32).max(1);
             let mut last_split = 0;
             for i in 0..indexed.len() - 1 {
-                let yi = y[indexed[i].1];
+                let yi = dev(indexed[i].1);
                 left_sum += yi;
                 left_sq += yi * yi;
                 left_n += 1;

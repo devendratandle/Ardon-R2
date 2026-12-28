@@ -161,7 +161,7 @@ impl Matrix {
         // stored as NaN here, are left out of both and stay NaN).
         let present = |col: &[f64]| col.iter().copied().filter(|v| !v.is_nan()).collect::<Vec<f64>>();
         let centers: Vec<f64> = if center {
-            (0..n).map(|c| { let p = present(self.col_slice(c)); p.iter().sum::<f64>() / p.len() as f64 }).collect()
+            r2_arrow::rsum::col_sums(&self.data, m, n, true, true).into_iter().map(|c| c.unwrap_or(crate::na::NA_CELL)).collect()
         } else { vec![0.0; n] };
         let mut x = self.data.to_vec();
         let mut divisors = vec![1.0; n];
@@ -170,8 +170,8 @@ impl Matrix {
             if center { for v in col.iter_mut() { *v -= centers[c]; } }
             if scale {
                 let p = present(col);
-                let ss: f64 = p.iter().map(|v| v * v).sum();
-                divisors[c] = floor((ss / (p.len().max(2) - 1) as f64).sqrt());
+                let ss = r2_arrow::rsum::cross(&p, &p, 0.0, 0.0);
+                divisors[c] = floor(ss.div((p.len().max(2) - 1) as f64).sqrt());
                 for v in col.iter_mut() { *v /= divisors[c]; }
             }
         }

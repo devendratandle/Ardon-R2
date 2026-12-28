@@ -53,6 +53,10 @@ about 70 of them are checked against R on NA, NaN, empty and mixed data.
   is NA. `gamma(Inf)` is Inf. `all.equal` finds NA and NaN equal.
 - `r2 --serve` and the editor link read emoji and other characters sent as a
   pair of `\u` escapes; they were dropped.
+- `scale`, `acf` and the mean in `summary` keep their digits when the values are
+  large beside their spread: near 1e8, `scale` was wrong in the fifth digit.
+  They, `prcomp`, `aov`, Hotelling's test, `manova`, PLS-SEM and regression trees
+  now use the same mean and covariance as `mean`, `var` and `cov`.
 - The JIT works on Apple Silicon and ARM Linux (Cranelift 0.134). On GitHub's Mac
   a 100,000-step loop takes 0.10 ms, 74 ms interpreted.
 - The desktop app sleeps while nothing happens. It redrew without pause: 12% of a

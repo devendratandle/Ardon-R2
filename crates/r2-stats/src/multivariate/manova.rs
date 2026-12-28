@@ -2,14 +2,15 @@
 //!
 //! Split out of `multivariate.rs` (was: small helpers + Hotelling T²
 //! family + MANOVA + dispatcher). Shared helpers (`as_matrix`,
-//! `col_means`, `f_to_pvalue`, `gv`, `rnum`, `rstr`) are reached via
+//! `f_to_pvalue`, `gv`, `rnum`, `rstr`) are reached via
 //! `super::` — a child module sees its parent's items.
 
+use crate::moments;
 use r2_kernel::smath;
 use std::collections::HashMap;
 use std::sync::Arc;
 use r2_types::*;
-use super::{as_matrix, col_means, f_to_pvalue, gv, rnum, rstr};
+use super::{as_matrix, f_to_pvalue, gv, rnum, rstr};
 use crate::htest::{fmt_pval, signif_stars};
 
 // ── MANOVA — Multivariate Analysis of Variance ───────────────────────
@@ -52,47 +53,22 @@ pub(super) fn group_rows(group_labels: &[String]) -> (Vec<String>, Vec<Vec<usize
     (groups, indices, sizes)
 }
 
-/// Compute mean vector for a subset of rows of a row-major (n × p) matrix.
-pub(super) fn row_subset_mean(data: &[f64], p: usize, rows: &[usize]) -> Vec<f64> {
-    let mut m = vec![0.0; p];
-    for &i in rows {
-        for j in 0..p {
-            m[j] += data[i * p + j];
-        }
-    }
-    let nf = rows.len() as f64;
-    for j in 0..p { m[j] /= nf; }
-    m
-}
-
 /// Compute E (within-group SSCP) and H (between-group SSCP) p×p matrices,
 /// column-major to match r2_linalg conventions.
 pub(super) fn compute_e_h(
     data: &[f64], n: usize, p: usize,
     group_indices: &[Vec<usize>],
 ) -> (Vec<f64>, Vec<f64>) {
-    // Grand mean.
-    let grand = col_means(data, n, p);
+    let all: Vec<usize> = (0..n).collect();
+    let grand: Vec<f64> = moments::columns(data, p, &all).iter().map(|c| moments::mean(c)).collect();
 
-    // Group means.
-    let group_means: Vec<Vec<f64>> = group_indices
-        .iter()
-        .map(|rows| row_subset_mean(data, p, rows))
-        .collect();
-
-    // E: within-group SSCP — sum over groups of Σ (y_ij - ȳ_g)(y_ij - ȳ_g)ᵀ
+    // E: within-group SSCP, summed over the groups
     let mut e = vec![0.0; p * p];
-    for (g, rows) in group_indices.iter().enumerate() {
-        let gm = &group_means[g];
-        for &i in rows {
-            for a in 0..p {
-                let da = data[i * p + a] - gm[a];
-                for b in 0..p {
-                    let db = data[i * p + b] - gm[b];
-                    e[b * p + a] += da * db; // column-major
-                }
-            }
-        }
+    let mut group_means = Vec::with_capacity(group_indices.len());
+    for rows in group_indices {
+        let (means, within) = moments::cross_matrix(&moments::columns(data, p, rows), |s| s.value());
+        for (t, w) in e.iter_mut().zip(within) { *t += w; }
+        group_means.push(means);
     }
 
     // H: between-group SSCP — Σ n_g · (ȳ_g - ȳ..)(ȳ_g - ȳ..)ᵀ

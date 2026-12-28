@@ -1,6 +1,7 @@
 //! TS analytics (acf/pacf/decompose/lag/diff) + period aggregation
 //! (aggregate.ts / apply.* / to.*) — Phase R.T.4 & R.T.5.
 
+use r2_arrow::rsum;
 use r2_kernel::smath;
 use super::*;
 use r2_types::{RVal, Attrs, EvalArg, R2Err, ErrKind, Reals};
@@ -38,13 +39,9 @@ fn complete_series(v: &RVal) -> Result<Vec<f64>, R2Err> {
 /// Sample autocovariances c(0..=lag_max).
 fn autocov(x: &[f64], lag_max: usize) -> Vec<f64> {
     let n = x.len() as f64;
-    let mean: f64 = x.iter().sum::<f64>() / n;
+    let mean = rsum::mean(x);
     let centered: Vec<f64> = x.iter().map(|v| v - mean).collect();
-    (0..=lag_max).map(|k| {
-        let mut s = 0.0;
-        for t in 0..(x.len() - k) { s += centered[t] * centered[t + k]; }
-        s / n
-    }).collect()
+    (0..=lag_max).map(|k| rsum::cross(&centered[..x.len() - k], &centered[k..], 0.0, 0.0).div(n)).collect()
 }
 
 /// `acf(x, lag.max = NULL, type = "correlation", plot = FALSE)`
@@ -194,10 +191,10 @@ pub fn bi_decompose(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // Recenter the seasonal figure so it sums to zero (additive) or
     // averages to 1 (multiplicative).
     if multiplicative {
-        let mean_fig: f64 = figure.iter().sum::<f64>() / f as f64;
+        let mean_fig = rsum::mean(&figure);
         for v in figure.iter_mut() { *v /= mean_fig; }
     } else {
-        let mean_fig: f64 = figure.iter().sum::<f64>() / f as f64;
+        let mean_fig = rsum::mean(&figure);
         for v in figure.iter_mut() { *v -= mean_fig; }
     }
     let seasonal: Vec<Option<f64>> = (0..n).map(|i| Some(figure[i % f])).collect();
@@ -384,8 +381,8 @@ fn period_key(t: f64, idx_class: &str, period: &str) -> f64 {
 
 fn apply_fn(values: &[f64], fname: &str) -> f64 {
     match fname {
-        "mean"  => values.iter().sum::<f64>() / values.len() as f64,
-        "sum"   => values.iter().sum(),
+        "mean"  => rsum::mean(values),
+        "sum"   => rsum::sum(values),
         "first" => values[0],
         "last"  => *values.last().unwrap(),
         "min"   => values.iter().cloned().fold(f64::INFINITY, f64::min),

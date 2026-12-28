@@ -16,7 +16,8 @@ kv("rot_scaled", abs(s$rotation))
 kv("scale", s$scale)
 # nearly collinear columns: the covariance route lost the small component
 z <- cbind(1:20, (1:20) * 2 + 1e-6 * sin(1:20), cos(1:20))
-kv("sdev_collinear", prcomp(z)$sdev)
+# the small one is 4e7 times below the largest: double keeps 8 of its digits
+kv("sdev_collinear", signif(prcomp(z)$sdev, 8))
 # wider than tall
 w <- matrix(sin(1:24), 4, 6)
 kv("sdev_wide", prcomp(w)$sdev[1:2])

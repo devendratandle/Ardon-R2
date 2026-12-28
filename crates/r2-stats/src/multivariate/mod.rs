@@ -16,6 +16,7 @@
 //! - Paired (repeated measures): one-sample T² on per-subject
 //!   difference vectors against μ₀ = 0.
 
+use crate::moments;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -103,37 +104,12 @@ fn as_matrix(v: &RVal) -> Result<(usize, usize, Vec<f64>), R2Err> {
     }
 }
 
-/// Column means of a row-major (n × p) matrix.
-fn col_means(data: &[f64], n: usize, p: usize) -> Vec<f64> {
-    let mut means = vec![0.0; p];
-    for i in 0..n {
-        for j in 0..p {
-            means[j] += data[i * p + j];
-        }
-    }
-    let nf = n as f64;
-    for j in 0..p { means[j] /= nf; }
-    means
-}
-
-/// Sample covariance matrix S (p × p) using (n - 1) denominator.
-/// Returned column-major (matches r2_linalg conventions for dgetri).
-fn sample_cov(data: &[f64], n: usize, p: usize) -> Vec<f64> {
-    let means = col_means(data, n, p);
-    let mut s = vec![0.0; p * p];
-    for i in 0..n {
-        for a in 0..p {
-            let da = data[i * p + a] - means[a];
-            for b in 0..p {
-                let db = data[i * p + b] - means[b];
-                // Column-major (col, row): s[b * p + a]
-                s[b * p + a] += da * db;
-            }
-        }
-    }
-    let denom = (n as f64 - 1.0).max(1.0);
-    for x in &mut s { *x /= denom; }
-    s
+/// Column means and the sample covariance matrix (p x p, n - 1 denominator) of
+/// a row-major (n x p) matrix, from the blocks `cov()` uses.
+fn means_and_cov(data: &[f64], n: usize, p: usize) -> (Vec<f64>, Vec<f64>) {
+    let rows: Vec<usize> = (0..n).collect();
+    let df = (n as f64 - 1.0).max(1.0);
+    moments::cross_matrix(&moments::columns(data, p, &rows), |s| s.div(df))
 }
 
 /// Compute xᵀ M⁻¹ x where x has length p and M is p × p (column-major).
@@ -193,9 +169,8 @@ pub fn bi_hotelling_one(a: &[EvalArg]) -> Result<RVal, R2Err> {
         None => vec![0.0; p],
     };
 
-    let means = col_means(&x, n, p);
+    let (means, cov) = means_and_cov(&x, n, p);
     let diff: Vec<f64> = means.iter().zip(&mu).map(|(m, u)| m - u).collect();
-    let cov = sample_cov(&x, n, p);
     let q = quad_form_inv(&diff, &cov, p)?;
     let t2 = (n as f64) * q;
 
@@ -253,13 +228,11 @@ pub fn bi_hotelling_two(a: &[EvalArg]) -> Result<RVal, R2Err> {
         });
     }
 
-    let mx = col_means(&x, n1, p);
-    let my = col_means(&y, n2, p);
+    let (mx, sx) = means_and_cov(&x, n1, p);
+    let (my, sy) = means_and_cov(&y, n2, p);
     let diff: Vec<f64> = mx.iter().zip(&my).map(|(a, b)| a - b).collect();
 
     // Pooled covariance: S_p = ((n1-1)*S_x + (n2-1)*S_y) / (n1+n2-2)
-    let sx = sample_cov(&x, n1, p);
-    let sy = sample_cov(&y, n2, p);
     let n1f = n1 as f64; let n2f = n2 as f64;
     let denom = n1f + n2f - 2.0;
     let mut s_pool = vec![0.0; p * p];
@@ -331,8 +304,7 @@ pub fn bi_hotelling_paired(a: &[EvalArg]) -> Result<RVal, R2Err> {
         }
     }
 
-    let means = col_means(&d, n, p);
-    let cov = sample_cov(&d, n, p);
+    let (means, cov) = means_and_cov(&d, n, p);
     let q = quad_form_inv(&means, &cov, p)?;
     let t2 = (n as f64) * q;
 
