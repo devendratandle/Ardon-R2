@@ -1,0 +1,33 @@
+# TEMPORARY, not for main: proves and times the JIT on 64-bit ARM.
+name: JIT on ARM
+on:
+  push:
+    branches: [ jit-apple-silicon ]
+jobs:
+  arm:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-latest, ubuntu-24.04-arm ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: JIT tests
+        run: cargo test --release --no-fail-fast -p r2-jit -p r2-engine
+      - name: Thread test, 100 times
+        run: |
+          for i in $(seq 1 100); do
+            cargo test -q --release -p r2-engine --test jit_threads > out.txt 2>&1 || { echo "run $i failed"; cat out.txt; exit 1; }
+          done; echo "100 runs passed"
+      - name: Speed with and without the JIT (one core, ms)
+        run: |
+          cargo build --release -p r2-repl --bin r2
+          export RAYON_NUM_THREADS=1
+          echo "with the JIT"; ./target/release/r2 benchmarks/jit_arm.R
+          echo "interpreter"; R2_JIT=0 ./target/release/r2 benchmarks/jit_arm.R
