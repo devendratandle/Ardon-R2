@@ -16,6 +16,9 @@
 #![deny(missing_docs)]
 #![allow(missing_docs)] // V1 keeps doc-comments lightweight; tighten in V2.
 
+pub mod hardware;
+pub use hardware::{hw, Hw};
+
 /// What kind of work the caller wants scheduled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Op {
@@ -91,93 +94,6 @@ pub enum Backend {
     /// device lost) by falling back; the Oracle decides *policy*, it does
     /// not guarantee a device.
     Gpu,
-}
-
-// ════════════════════════════════════════════════════════════════════
-// Hardware introspection — Phase G partial (v0.1.0)
-// ════════════════════════════════════════════════════════════════════
-//
-// A tiny one-shot probe that runs once at startup and exposes a frozen
-// `Hw` struct to dispatch decisions. Captures the deployment signals
-// that determine when parallelism wins:
-//
-//   - **cores**: parallel crossover scales inversely with core count.
-//     A 2-core VM should stay serial for medium workloads; a 64-core
-//     server should go parallel earlier.
-//   - **CPU features**: FMA/AVX2/AVX-512 availability affects per-core
-//     throughput. Used by JIT and kernel paths that have SIMD variants.
-//   - **RAM (best-effort)**: large-allocation heuristics; not yet wired
-//     into dispatch but available for future cost models.
-//
-// **Why partial**: full Phase G would also detect cache sizes (L1/L2/L3),
-// NUMA topology, and ISA-specific SIMD widths. Those need an extra dep
-// (`raw-cpuid` or `cache-size`) and finer detection logic. v0.1.0 ships
-// the 80% that's free (`std::thread::available_parallelism`,
-// `std::is_x86_feature_detected!`, simple env-var RAM hints).
-//
-// **Pure-Rust deps**: nothing new. Cores via stdlib. SIMD via cfg-gated
-// `is_x86_feature_detected!` macro. RAM via env-var override (no probe).
-
-/// Snapshot of the deployment hardware. Built once at process start via
-/// [`hw()`]; subsequent calls return the same cached struct.
-#[derive(Debug, Clone, Copy)]
-pub struct Hw {
-    /// Number of available logical cores (via `std::thread::available_parallelism`).
-    /// Falls back to 1 if the OS doesn't report it.
-    pub cores: usize,
-    /// True if the CPU advertises FMA3 / AVX2. (x86 only — false on ARM
-    /// since we don't yet detect SVE/NEON features.)
-    pub has_fma: bool,
-    pub has_avx2: bool,
-    pub has_avx512: bool,
-    /// User-hinted RAM in MB via `R2_RAM_MB` env var, else 0 (unknown).
-    /// Auto-detection deferred to Phase G proper (needs `sysinfo` dep).
-    pub ram_mb_hint: usize,
-    /// Architecture name: "x86_64", "aarch64", etc.
-    pub arch: &'static str,
-    /// OS name: "linux", "windows", "macos", etc.
-    pub os: &'static str,
-}
-
-impl Hw {
-    fn detect() -> Self {
-        let cores = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1);
-
-        // SIMD feature detection — cfg-gated so non-x86 builds skip.
-        #[cfg(target_arch = "x86_64")]
-        let (has_fma, has_avx2, has_avx512) = (
-            std::is_x86_feature_detected!("fma"),
-            std::is_x86_feature_detected!("avx2"),
-            std::is_x86_feature_detected!("avx512f"),
-        );
-        #[cfg(not(target_arch = "x86_64"))]
-        let (has_fma, has_avx2, has_avx512) = (false, false, false);
-
-        let ram_mb_hint: usize = std::env::var("R2_RAM_MB")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-
-        Hw {
-            cores,
-            has_fma,
-            has_avx2,
-            has_avx512,
-            ram_mb_hint,
-            arch: std::env::consts::ARCH,
-            os: std::env::consts::OS,
-        }
-    }
-}
-
-/// Returns the cached hardware snapshot. First call probes; subsequent
-/// calls return the same value (O(1) load). Safe to call from any thread.
-pub fn hw() -> &'static Hw {
-    use std::sync::OnceLock;
-    static HW: OnceLock<Hw> = OnceLock::new();
-    HW.get_or_init(Hw::detect)
 }
 
 /// V1 dispatch — threshold-based, **now hardware-aware**.

@@ -1,24 +1,6 @@
 //! The CPU checks and the hand-written micro-kernels the blocked GEMM
 //! dispatches to: AVX2+FMA f32 (6x16) and f64 (6x8), AVX-512 f32 (12x32).
 
-/// AVX2 + FMA on this CPU (the f32/f64 kernels' wide path).
-#[cfg(target_arch = "x86_64")]
-pub(super) fn avx2_fma() -> bool {
-    std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
-}
-#[cfg(not(target_arch = "x86_64"))]
-pub(super) fn avx2_fma() -> bool { false }
-
-/// AVX-512F on this CPU, and not capped by `R2_SIMD=avx2` / `sse2`.
-#[cfg(target_arch = "x86_64")]
-pub(super) fn avx512f_allowed() -> bool {
-    let cap = std::env::var("R2_SIMD").ok();
-    !matches!(cap.as_deref(), Some("avx2") | Some("sse2"))
-        && std::arch::is_x86_feature_detected!("avx512f")
-}
-#[cfg(not(target_arch = "x86_64"))]
-pub(super) fn avx512f_allowed() -> bool { false }
-
 /// The f32 micro-kernel, written with AVX2 intrinsics instead of left to
 /// the optimiser.
 ///

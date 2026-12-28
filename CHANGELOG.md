@@ -53,6 +53,9 @@ about 70 of them are checked against R on NA, NaN, empty and mixed data.
   is NA. `gamma(Inf)` is Inf. `all.equal` finds NA and NaN equal.
 - `r2 --serve` and the editor link read emoji and other characters sent as a
   pair of `\u` escapes; they were dropped.
+- `R2_SIMD=sse2`, `avx`, `fma` or `avx2` runs the code an older processor would,
+  in every kernel; before, only matrix products obeyed it. One module,
+  `r2_oracle::hardware`, now asks what the machine has.
 - `det` and `solve` of a matrix holding NA give NA, not 0 or "singular".
   `chol` reads the upper triangle, as R does.
 - `rollmean` and `rollsum` recover after a NaN or an infinity leaves the window.

@@ -69,11 +69,7 @@ impl LrSchedule {
 /// so without this every kernel compiles baseline x86-64 (SSE2, no FMA) —
 /// and one binary still runs everywhere.
 #[cfg(target_arch = "x86_64")]
-fn have_avx2() -> bool {
-    use std::sync::OnceLock;
-    static YES: OnceLock<bool> = OnceLock::new();
-    *YES.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
-}
+fn have_avx2() -> bool { r2_oracle::hardware::avx2_fma() }
 
 /// The Adam update for one block. The reference form.
 ///

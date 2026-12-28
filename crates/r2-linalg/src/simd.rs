@@ -11,26 +11,13 @@
 //! Measured first on the symmetric-eigen rotations (i5-12500, n = 1000):
 //! the tridiagonal QR iteration 105 -> 69 ms from this alone.
 
-/// AVX2 present (resolved once).
-#[inline]
-pub(crate) fn avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use std::sync::OnceLock;
-        static OK: OnceLock<bool> = OnceLock::new();
-        *OK.get_or_init(|| std::arch::is_x86_feature_detected!("avx2"))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    { false }
-}
-
 macro_rules! dispatch {
     ($name:ident, $avx:ident, $imp:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
         #[inline]
         pub(crate) fn $name($($arg: $ty),*) -> $ret {
             #[cfg(target_arch = "x86_64")]
-            if avx2() {
-                // SAFETY: avx2() confirmed AVX2 on this CPU.
+            if r2_oracle::hardware::avx2() {
+                // SAFETY: the check confirmed AVX2 on this CPU.
                 return unsafe { $avx($($arg),*) };
             }
             $imp($($arg),*)

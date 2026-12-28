@@ -17,6 +17,7 @@ mmap = ["dep:memmap2"]
 parquet = ["dep:parquet", "dep:arrow"]
 
 [dependencies]
+r2-oracle = { path = "../r2-oracle" }
 memmap2 = { version = "0.9", optional = true }
 # Parquet + Arrow with the PURE-RUST codec set only: snappy (`snap`),
 # gzip (`flate2` on its Rust backend), lz4 (`lz4_flex`), brotli. The

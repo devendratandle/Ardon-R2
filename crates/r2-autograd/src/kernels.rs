@@ -37,21 +37,7 @@ pub(crate) fn dot4(x: &[f32], y: &[f32]) -> f32 {
 /// AVX2 micro-kernel at runtime for exactly this reason and gained 4x from
 /// it; the attention kernels had been left on the baseline path.
 #[inline]
-fn have_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use std::sync::OnceLock;
-        static OK: OnceLock<bool> = OnceLock::new();
-        *OK.get_or_init(|| {
-            std::arch::is_x86_feature_detected!("avx2")
-                && std::arch::is_x86_feature_detected!("fma")
-        })
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
-}
+fn have_avx2() -> bool { r2_oracle::hardware::avx2_fma() }
 
 /// `a*b + c`, fused when the kernel was compiled for FMA hardware.
 ///

@@ -187,7 +187,7 @@ impl ScanBackend for RayonBackend {
 /// bounded so chunks aren't pointless-tiny.
 #[inline]
 fn num_chunks(n: usize) -> usize {
-    let cores = std::thread::available_parallelism().map(|c| c.get()).unwrap_or(1);
+    let cores = r2_oracle::hw().cores;
     let min_chunk = 1024;
     let max_chunks = (n + min_chunk - 1) / min_chunk;
     cores.min(max_chunks).max(1)

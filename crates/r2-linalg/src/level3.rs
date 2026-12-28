@@ -86,21 +86,9 @@ enum SimdTier { Sse2, Avx2, Avx512 }
 #[cfg(target_arch = "x86_64")]
 #[inline]
 fn simd_tier() -> SimdTier {
-    use std::sync::OnceLock;
-    static TIER: OnceLock<SimdTier> = OnceLock::new();
-    *TIER.get_or_init(|| {
-        if std::env::var_os("R2_NO_SIMD").is_some() { return SimdTier::Sse2; }
-        let cap = std::env::var("R2_SIMD").ok();
-        match cap.as_deref() {
-            Some("sse2") => return SimdTier::Sse2,
-            _ => {}
-        }
-        let avx2 = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma");
-        let avx512 = std::is_x86_feature_detected!("avx512f");
-        if avx512 && cap.as_deref() != Some("avx2") { SimdTier::Avx512 }
-        else if avx2 { SimdTier::Avx2 }
-        else { SimdTier::Sse2 }
-    })
+    if r2_oracle::hardware::avx512() { SimdTier::Avx512 }
+    else if r2_oracle::hardware::avx2_fma() { SimdTier::Avx2 }
+    else { SimdTier::Sse2 }
 }
 
 #[inline]

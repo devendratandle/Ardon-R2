@@ -214,7 +214,7 @@ pub(crate) fn qnorm_slice(p: &mut [f64]) {
         #[target_feature(enable = "avx2")]
         fn avx2(p: &mut [f64]) { run(p) }
         // SAFETY: called only when the CPU has AVX2.
-        if std::arch::is_x86_feature_detected!("avx2") { return unsafe { avx2(p) }; }
+        if r2_oracle::hardware::avx2() { return unsafe { avx2(p) }; }
     }
     run(p)
 }

@@ -72,7 +72,7 @@ impl Madd for Plain {
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn has_fma() -> bool { std::is_x86_feature_detected!("fma") }
+fn has_fma() -> bool { r2_oracle::hardware::fma() }
 
 /// A public entry point: the fused body compiled with FMA enabled (x86-64,
 /// picked at run time), always fused on aarch64, plain elsewhere.
@@ -158,9 +158,7 @@ pub fn pow_slice(x: &[f64], y: &[f64], out: &mut [f64]) {
     assert!(x.len() == n && (y.len() == n || y.len() == 1), "pow_slice: lengths");
     #[cfg(target_arch = "x86_64")]
     {
-        use std::sync::OnceLock;
-        static AVX2: OnceLock<bool> = OnceLock::new();
-        if *AVX2.get_or_init(|| has_fma() && std::is_x86_feature_detected!("avx2")) {
+        if r2_oracle::hardware::avx2_fma() {
             // SAFETY: AVX2 and FMA were detected at run time.
             return unsafe { tab_avx2::pow_slice(x, y, out) };
         }

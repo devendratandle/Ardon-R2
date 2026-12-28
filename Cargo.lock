@@ -3136,6 +3136,7 @@ dependencies = [
  "arrow",
  "memmap2",
  "parquet",
+ "r2-oracle",
 ]
 
 [[package]]
@@ -3374,6 +3375,7 @@ dependencies = [
  "r2-kernel",
  "r2-linalg",
  "r2-memory",
+ "r2-oracle",
  "r2-types",
 ]
 

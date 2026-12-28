@@ -194,19 +194,7 @@ unsafe fn exp8(x: std::arch::x86_64::__m256) -> std::arch::x86_64::__m256 {
 }
 
 #[inline]
-fn have_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        use std::sync::OnceLock;
-        static OK: OnceLock<bool> = OnceLock::new();
-        *OK.get_or_init(|| {
-            std::arch::is_x86_feature_detected!("avx2")
-                && std::arch::is_x86_feature_detected!("fma")
-        })
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    { false }
-}
+fn have_avx2() -> bool { r2_oracle::hardware::avx2_fma() }
 
 /// `out[j] = exp(x[j] - m)`, returning the sum. The exp-and-accumulate
 /// pass of every softmax.

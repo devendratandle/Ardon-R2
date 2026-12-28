@@ -35,7 +35,7 @@ fn finish(mut hs: [f64; 8], mut ls: [f64; 8], start: usize, n: usize, elem: impl
 }
 
 #[cfg(target_arch = "x86_64")]
-fn has_avx() -> bool { std::is_x86_feature_detected!("avx") }
+fn has_avx() -> bool { r2_oracle::hardware::avx() }
 
 /// Σ x.
 pub(super) fn sum2(xs: &[f64]) -> Acc {

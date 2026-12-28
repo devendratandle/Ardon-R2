@@ -50,7 +50,7 @@ const STEDC_MIN: usize = 64;
 /// within the block): columns k and k+1 of every row.
 fn rotate_block(block: &mut [f64], rots: &[(usize, f64, f64)]) {
     #[cfg(target_arch = "x86_64")]
-    if crate::simd::avx2() {
+    if r2_oracle::hardware::avx2() {
         // SAFETY: avx2() confirmed AVX2 on this CPU.
         return unsafe { rotate_block_avx2(block, rots) };
     }

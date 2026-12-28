@@ -134,7 +134,7 @@ mod blocked;
 /// 256x1024x4B = 1 MB (L3).
 pub mod f32 {
     use super::{nthreads, stats_on, Trans, PACK_PAR_MIN, STATS};
-    blocked_gemm_for!(f32, 6, 16, 256, 96, 1024, "fma", super::avx2_fma());
+    blocked_gemm_for!(f32, 6, 16, 256, 96, 1024, "fma", r2_oracle::hardware::avx2_fma());
 }
 
 /// The f64 kernel: the same structure at half the lanes. NR = 8 doubles is
@@ -145,7 +145,7 @@ pub mod f32 {
 /// routines — runs on this.
 pub mod f64 {
     use super::{nthreads, stats_on, Trans, PACK_PAR_MIN, STATS};
-    blocked_gemm_for!(f64, 6, 8, 256, 96, 512, "fma", super::avx2_fma());
+    blocked_gemm_for!(f64, 6, 8, 256, 96, 512, "fma", r2_oracle::hardware::avx2_fma());
 }
 
 /// The f32 kernel at the AVX-512 tile: 12 rows x 32 floats, 24 of the 32
@@ -172,11 +172,10 @@ pub mod f64 {
 /// which is what keeps this bit-identical to the AVX2 kernel.
 pub mod f32_512 {
     use super::{nthreads, stats_on, Trans, PACK_PAR_MIN, STATS};
-    blocked_gemm_for!(f32, 12, 32, 256, 96, 1024, "avx512f", super::avx512f_allowed());
+    blocked_gemm_for!(f32, 12, 32, 256, 96, 1024, "avx512f", r2_oracle::hardware::avx512());
 }
 
 mod kernels;
-use kernels::{avx2_fma, avx512f_allowed};
 #[cfg(target_arch = "x86_64")]
 use kernels::{micro_f32_avx2, micro_f32_avx512, micro_f64_avx2};
 

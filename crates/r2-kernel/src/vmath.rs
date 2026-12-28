@@ -83,7 +83,7 @@ fn has_avx2_fma() -> bool {
     // `R2_VMATH=0` forces libm everywhere (A/B timing, or to rule the
     // kernels out when chasing a last-bit difference).
     *OK.get_or_init(|| std::env::var("R2_VMATH").map_or(true, |v| v != "0")
-        && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
+        && r2_oracle::hardware::avx2_fma())
 }
 
 #[cfg(target_arch = "x86_64")]

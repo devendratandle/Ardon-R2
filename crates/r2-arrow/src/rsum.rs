@@ -265,7 +265,7 @@ fn lanes<const FMA: bool>(p: &mut ProdAcc, xs: &[f64]) {
 fn prod_avx(q: &mut [ProdAcc; 8], xs: &[f64]) -> usize {
     #[cfg(target_arch = "x86_64")]
     {
-        if !std::is_x86_feature_detected!("avx") { return 0; }
+        if !r2_oracle::hardware::avx() { return 0; }
         #[target_feature(enable = "avx,fma")]
         unsafe fn run(q: &mut [ProdAcc; 8], xs: &[f64]) -> usize {
             use std::arch::x86_64::*;
@@ -309,7 +309,7 @@ fn prod_avx(q: &mut [ProdAcc; 8], xs: &[f64]) -> usize {
 /// term as Dekker's split, so the same bits, three times faster).
 fn prod_run(p: &mut ProdAcc, xs: &[f64]) {
     #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    if r2_oracle::hardware::fma() {
         #[target_feature(enable = "fma")]
         unsafe fn run(p: &mut ProdAcc, xs: &[f64]) { lanes::<true>(p, xs) }
         // SAFETY: FMA is present (checked above).
