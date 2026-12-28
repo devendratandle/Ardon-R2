@@ -1,4 +1,4 @@
-if (file.exists("C:/R/R-4.6.2/library/rpart/DESCRIPTION") && !exists("randomForest")) library(rpart)
+if (!exists("randomForest")) library(rpart)
 rpart(Species ~ ., data = iris)
 rpart(mpg ~ ., data = mtcars)
 rpart(mpg ~ ., data = mtcars)$cptable[, 1:3]
