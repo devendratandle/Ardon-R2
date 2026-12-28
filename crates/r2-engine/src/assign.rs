@@ -300,6 +300,11 @@ impl Engine {
                 inst.fields.insert(Arc::from(field), val.clone());
                 Ok(())
             }
+            // `x$a <- 1` on NULL starts a list
+            RVal::Null => {
+                *obj = RVal::list(if matches!(val, RVal::Null) { Vec::new() } else { vec![(Some(Arc::from(field)), val.clone())] });
+                Ok(())
+            }
             _ => err!(Runtime, "$ assignment not supported for {}", obj.type_name()),
         }
     }

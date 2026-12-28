@@ -18,23 +18,11 @@ use r2_kernel::smath;
 use std::sync::Arc;
 use super::core::math1_wrap;
 
-use rayon::prelude::*;
 use r2_types::*;
 
-use crate::{gv, gn, pure_apply, Engine};
-use crate::err;
+use crate::{gv, gn, Engine};
 
 
-
-fn to_string_vec(col: &RVal) -> Vec<String> {
-    match col {
-        RVal::Numeric(v,_) => v.iter().map(|x| match x { Some(n) => format!("{}", n), None => "NA".into() }).collect(),
-        RVal::Integer(v,_) => v.iter().map(|x| match x { Some(n) => format!("{}", n), None => "NA".into() }).collect(),
-        RVal::Character(v,_) => v.iter().map(|x| match x { Some(s) => s.to_string(), None => "NA".into() }).collect(),
-        RVal::Logical(v,_) => v.iter().map(|x| match x { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect(),
-        _ => Vec::new(),
-    }
-}
 
 // ═══════════════════════════════════════════════════════════════════════
 // NA HANDLING: na.omit, complete.cases, is.null, ifelse
@@ -99,233 +87,16 @@ fn ifelse_char_vec(v: &RVal) -> Vec<Character> {
 // APPLY FAMILY: apply, tapply, aggregate, do.call
 // ═══════════════════════════════════════════════════════════════════════
 
-pub(crate) fn bi_apply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::apply::bi_apply(e, &crate::ops_attrs::matrix_first(a), env);
-    #[allow(unreachable_code)] {
-    // [DEAD: original body kept for safe rollback — Phase R.2 step 6]
-    let df = match &gv(a,0) { RVal::DataFrame(df) => df.clone(), _ => return err!(Type, "apply needs data.frame or matrix") };
-    let margin = e.scalar_f64(&gv(a,1))?.unwrap_or(1.0) as i32;
-    let func = gv(a,2);
-
-    // Detect pure-builtin fast path.
-    let pure_name: Option<String> = if let RVal::BuiltinFn(fname) = &func {
-        if pure_apply(fname, &RVal::Numeric(vec![Some(0.0)].into(), Attrs::default())).is_some() {
-            Some(fname.to_string())
-        } else { None }
-    } else { None };
-
-    if margin == 2 {
-        // Per-column inputs.
-        let inputs: Vec<RVal> = df.columns.iter().map(|(_, col)| col.clone()).collect();
-        let results: Vec<RVal> = match &pure_name {
-            Some(fname) => {
-                let go_par = r2_oracle::should_parallelize(
-                    r2_oracle::Op::PerElementMap,
-                    r2_oracle::Shape::n(inputs.len() * 100),
-                );
-                if go_par {
-                    inputs.par_iter().map(|c| pure_apply(fname, c).unwrap_or(Ok(RVal::Null)))
-                        .collect::<Result<Vec<_>, _>>()?
-                } else {
-                    let mut r = Vec::with_capacity(inputs.len());
-                    for c in &inputs { r.push(pure_apply(fname, c).unwrap_or(Ok(RVal::Null))?); }
-                    r
-                }
-            }
-            None => {
-                let mut r = Vec::with_capacity(inputs.len());
-                for c in &inputs {
-                    let args = vec![EvalArg { name: None, value: c.clone() }];
-                    r.push(e.call_fn(&func, &args, env)?);
-                }
-                r
-            }
-        };
-        // Simplify to numeric if every result is a scalar Numeric.
-        let mut nums = Vec::new();
-        let mut all_scalar = true;
-        for r in &results {
-            match r {
-                RVal::Numeric(v,_) if v.len() == 1 => nums.push(v[0]),
-                _ => { all_scalar = false; break; }
-            }
-        }
-        if all_scalar {
-            let mut attrs = Attrs::default();
-            attrs.names = Some(df.columns.iter().map(|(n,_)| n.clone()).collect());
-            Ok(RVal::Numeric(nums.into(), attrs))
-        } else {
-            Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect()))
-        }
-    } else {
-        // Per-row inputs (margin == 1). Pre-extract every row to a Numeric.
-        let nrow = df.nrow();
-        let rows: Vec<RVal> = (0..nrow).map(|r| {
-            let row: Vec<Real> = df.columns.iter().filter_map(|(_, col)| {
-                match col {
-                    RVal::Numeric(v,_) => v.get(r).copied(),
-                    RVal::Integer(v,_) => v.get(r).map(|x| x.map(|n| n as f64)),
-                    _ => None,
-                }
-            }).collect();
-            RVal::Numeric(row.into(), Attrs::default())
-        }).collect();
-        let results: Vec<RVal> = match &pure_name {
-            Some(fname) => {
-                let go_par = r2_oracle::should_parallelize(
-                    r2_oracle::Op::PerElementMap,
-                    r2_oracle::Shape::n(rows.len() * 100),
-                );
-                if go_par {
-                    rows.par_iter().map(|r| pure_apply(fname, r).unwrap_or(Ok(RVal::Null)))
-                        .collect::<Result<Vec<_>, _>>()?
-                } else {
-                    let mut out = Vec::with_capacity(rows.len());
-                    for r in &rows { out.push(pure_apply(fname, r).unwrap_or(Ok(RVal::Null))?); }
-                    out
-                }
-            }
-            None => {
-                let mut out = Vec::with_capacity(rows.len());
-                for r in rows {
-                    let args = vec![EvalArg { name: None, value: r }];
-                    out.push(e.call_fn(&func, &args, env)?);
-                }
-                out
-            }
-        };
-        let mut nums = Vec::new();
-        let mut all_scalar = true;
-        for r in &results {
-            match r { RVal::Numeric(v,_) if v.len() == 1 => nums.push(v[0]), _ => { all_scalar = false; break; } }
-        }
-        if all_scalar { Ok(RVal::Numeric(nums.into(), Attrs::default())) }
-        else { Ok(RVal::list(results.into_iter().map(|v| (None, v)).collect())) }
-    }
-    } // end #[allow(unreachable_code)] (Phase R.2 step 6)
+pub(crate) fn bi_apply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_data::apply::bi_apply(e, &crate::ops_attrs::matrix_first(a), env)
 }
 
-pub(crate) fn bi_tapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::grouped::bi_tapply(e, a, env);
-    #[allow(unreachable_code)] {
-    let x = e.as_reals(&gv(a,0))?;
-    let index = to_string_vec(&gv(a,1));
-    let func = gv(a,2);
-
-    // Group values by index
-    let mut groups: Vec<(String, Vec<Real>)> = Vec::new();
-    for (i, key) in index.iter().enumerate() {
-        if let Some(grp) = groups.iter_mut().find(|(k,_)| k == key) {
-            grp.1.push(x.get(i).copied().unwrap_or(None));
-        } else {
-            groups.push((key.clone(), vec![x.get(i).copied().unwrap_or(None)]));
-        }
-    }
-
-    // Phase D: parallel fast path when FUN is a pure builtin.
-    let pure_name: Option<String> = if let RVal::BuiltinFn(fname) = &func {
-        if pure_apply(fname, &RVal::Numeric(vec![Some(0.0)].into(), Attrs::default())).is_some() {
-            Some(fname.to_string())
-        } else { None }
-    } else { None };
-
-    let group_inputs: Vec<RVal> = groups.iter()
-        .map(|(_, vals)| RVal::Numeric(vals.clone().into(), Attrs::default())).collect();
-
-    let computed: Vec<RVal> = match &pure_name {
-        Some(fname) => {
-            let go_par = r2_oracle::should_parallelize(
-                r2_oracle::Op::PerElementMap,
-                r2_oracle::Shape::n(group_inputs.len() * 100),
-            );
-            if go_par {
-                group_inputs.par_iter().map(|input| pure_apply(fname, input).unwrap_or(Ok(RVal::Null)))
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mut r = Vec::with_capacity(group_inputs.len());
-                for input in &group_inputs { r.push(pure_apply(fname, input).unwrap_or(Ok(RVal::Null))?); }
-                r
-            }
-        }
-        None => {
-            let mut r = Vec::with_capacity(group_inputs.len());
-            for input in group_inputs {
-                let args = vec![EvalArg { name: None, value: input }];
-                r.push(e.call_fn(&func, &args, env)?);
-            }
-            r
-        }
-    };
-
-    let results: Vec<(Option<Arc<str>>, RVal)> = groups.iter().zip(computed.into_iter())
-        .map(|((key, _), result)| (Some(Arc::from(key.as_str())), result))
-        .collect();
-    Ok(RVal::list(results))
-    } // end #[allow(unreachable_code)] (Phase R.2 step 6)
+pub(crate) fn bi_tapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_data::grouped::bi_tapply(e, a, env)
 }
 
-pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { return r2_data::grouped::bi_aggregate(e, a, env);
-    #[allow(unreachable_code)] {
-    let x = e.as_reals(&gv(a,0))?;
-    let by = to_string_vec(&gn(a, "by").unwrap_or(gv(a, 1)));
-    let func = gn(a, "FUN").unwrap_or(gv(a, 2));
-
-    let mut groups: Vec<(String, Vec<Real>)> = Vec::new();
-    for (i, key) in by.iter().enumerate() {
-        if let Some(grp) = groups.iter_mut().find(|(k,_)| k == key) {
-            grp.1.push(x.get(i).copied().unwrap_or(None));
-        } else {
-            groups.push((key.clone(), vec![x.get(i).copied().unwrap_or(None)]));
-        }
-    }
-
-    // Phase D: parallel fast path when FUN is a pure builtin.
-    let pure_name: Option<String> = if let RVal::BuiltinFn(fname) = &func {
-        if pure_apply(fname, &RVal::Numeric(vec![Some(0.0)].into(), Attrs::default())).is_some() {
-            Some(fname.to_string())
-        } else { None }
-    } else { None };
-
-    let group_inputs: Vec<RVal> = groups.iter()
-        .map(|(_, vals)| RVal::Numeric(vals.clone().into(), Attrs::default())).collect();
-    let computed: Vec<RVal> = match &pure_name {
-        Some(fname) => {
-            let go_par = r2_oracle::should_parallelize(
-                r2_oracle::Op::PerElementMap,
-                r2_oracle::Shape::n(group_inputs.len() * 100),
-            );
-            if go_par {
-                group_inputs.par_iter().map(|input| pure_apply(fname, input).unwrap_or(Ok(RVal::Null)))
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                let mut r = Vec::with_capacity(group_inputs.len());
-                for input in &group_inputs { r.push(pure_apply(fname, input).unwrap_or(Ok(RVal::Null))?); }
-                r
-            }
-        }
-        None => {
-            let mut r = Vec::with_capacity(group_inputs.len());
-            for input in group_inputs {
-                let args = vec![EvalArg { name: None, value: input }];
-                r.push(e.call_fn(&func, &args, env)?);
-            }
-            r
-        }
-    };
-
-    let mut group_names: Vec<Character> = Vec::with_capacity(groups.len());
-    let mut agg_values: Vec<Real> = Vec::with_capacity(groups.len());
-    for ((key, _), result) in groups.iter().zip(computed.into_iter()) {
-        group_names.push(Some(Arc::from(key.as_str())));
-        if let Ok(v) = e.scalar_f64(&result) { agg_values.push(v); } else { agg_values.push(None); }
-    }
-
-    Ok(RVal::DataFrame(DataFrame {
-        columns: vec![
-            (Arc::from("Group"), RVal::Character(group_names.into(), Attrs::default())),
-            (Arc::from("Value"), RVal::Numeric(agg_values.into(), Attrs::default())),
-        ],
-        row_names: None,
-    }))
-    } // end #[allow(unreachable_code)] (Phase R.2 step 6)
+pub(crate) fn bi_aggregate(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_data::grouped::bi_aggregate(e, a, env)
 }
 
 
@@ -461,37 +232,7 @@ pub(crate) fn bi_median(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
             return r.map(|q| RVal::Numeric(vec![Some(q[0])].into(), Attrs::default()));
         }
     }
-    return r2_stats::bi_median(a);
-    #[allow(unreachable_code)]
-    let mut v: Vec<f64> = vec![];
-    let n = v.len();
-
-    // Phase D: Oracle picks between two correct algorithms.
-    //   - Serial (small n)   → quickselect via `select_nth_unstable_by` — O(n).
-    //   - Parallel (large n) → Rayon `par_sort_by` then index — uses all cores.
-    // Quickselect alone outperforms `sort` for medians, but doesn't parallelize.
-    // Sort-based path is the one that benefits from Rayon.
-    let cmp = |a: &f64, b: &f64| a.partial_cmp(b).unwrap();
-    let go_par = r2_oracle::should_parallelize(
-        r2_oracle::Op::Reduction,
-        r2_oracle::Shape::n(n),
-    );
-    let m = if go_par {
-        v.par_sort_by(cmp);
-        if n % 2 == 0 { (v[n/2 - 1] + v[n/2]) / 2.0 } else { v[n/2] }
-    } else if n % 2 == 0 {
-        // Need both middle elements. Quickselect the upper, then max of the lower half.
-        let upper_idx = n / 2;
-        let (_lower, upper, _) = v.select_nth_unstable_by(upper_idx, cmp);
-        let upper_val = *upper;
-        let lower_val = _lower.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        (lower_val + upper_val) / 2.0
-    } else {
-        let mid = n / 2;
-        let (_, m, _) = v.select_nth_unstable_by(mid, cmp);
-        *m
-    };
-    Ok(rnum(m))
+    r2_stats::bi_median(a)
 }
 
 /// `by(data, INDICES, FUN, ...)` on the grouping block.

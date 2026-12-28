@@ -128,8 +128,8 @@ impl Engine {
             RVal::List(items, _) => {
                 if let RVal::Character(cv, _) = idx {
                     if let Some(Some(name)) = cv.first() {
-                        for (n, v) in items { if n.as_deref() == Some(name.as_ref()) { return Ok(v.clone()); } }
-                        return err!(Runtime, "subscript out of bounds: '{}'", name);
+                        // no element of that name is NULL, as in R
+                        return Ok(items.iter().find(|(n, _)| n.as_deref() == Some(name.as_ref())).map_or(RVal::Null, |(_, v)| v.clone()));
                     }
                 }
                 let i = self.as_reals(idx)?.first().copied().flatten().unwrap_or(0.0) as usize;
@@ -147,8 +147,7 @@ impl Engine {
             RVal::DataFrame(df) => {
                 if let RVal::Character(cv, _) = idx {
                     if let Some(Some(name)) = cv.first() {
-                        return df.get_col(name.as_ref()).cloned()
-                            .ok_or_else(|| R2Err { msg: format!("undefined column '{}'", name), kind: ErrKind::Runtime });
+                        return Ok(df.get_col(name.as_ref()).cloned().unwrap_or(RVal::Null));
                     }
                 }
                 let i = self.as_reals(idx)?.first().copied().flatten().unwrap_or(0.0) as usize;
@@ -434,7 +433,24 @@ impl Engine {
             |RVal::TypeDef(..)|RVal::TypeInstance(..)|RVal::Null|RVal::Env(..) => col.clone(),
         }
     }
-    pub(crate) fn dollar(&self, obj: &RVal, field: &str) -> Result<RVal, R2Err> { match obj { RVal::DataFrame(df) => df.get_col(field).cloned().ok_or(R2Err{msg:format!("column '{}' not found",field),kind:ErrKind::Runtime}), RVal::List(items, _) => { for (n,v) in items { if n.as_ref().map(|s| s.as_ref())==Some(field) { return Ok(v.clone()); } } err!(Runtime,"'{}' not in list",field) } RVal::TypeInstance(inst) => inst.fields.get(field).cloned().ok_or(R2Err{msg:format!("field '{}' not found",field),kind:ErrKind::Runtime}), _ => err!(Runtime,"$ applied to {}",obj.type_name()), } }
+    /// `x$name`: the element of that name, or the only one that starts with
+    /// it (`fit$coef`); NULL when there is none. An object of a `type` the
+    /// user declared has fixed fields, so there an unknown name is an error.
+    pub(crate) fn dollar(&self, obj: &RVal, field: &str) -> Result<RVal, R2Err> {
+        let found = match obj {
+            RVal::DataFrame(df) => r2_types::name_match(df.columns.iter().map(|(n, _)| Some(n.as_ref())), field).map(|k| df.columns[k].1.clone()),
+            RVal::List(items, _) => r2_types::name_match(items.iter().map(|(n, _)| n.as_deref()), field).map(|k| items[k].1.clone()),
+            RVal::TypeInstance(inst) => {
+                if let Some(v) = inst.fields.get(field) { return Ok(v.clone()); }
+                if self.types.contains_key(&inst.type_name) { return err!(Runtime, "field '{}' not found", field); }
+                let names = crate::builtins::attrs::field_names(inst);
+                r2_types::name_match(names.iter().map(|n| Some(n.as_ref())), field).and_then(|k| inst.fields.get(&names[k]).cloned())
+            }
+            RVal::Null => None,
+            _ => return err!(Runtime, "$ operator is invalid for atomic vectors"),
+        };
+        Ok(found.unwrap_or(RVal::Null))
+    }
     // Phase R.1 step 2: coercion methods extracted to RVal methods in
     // r2-types. Engine wrappers retained so existing call sites
     // (`e.as_reals(arg)`, `e.scalar_f64(arg)`) keep working unchanged.

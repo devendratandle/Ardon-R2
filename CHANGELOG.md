@@ -8,6 +8,21 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### `$` finds names as R does — 2026-12-28
+
+**Fixed**
+
+- `fit$coef`, `anova(...)$F` and `d$val` find the only name that starts that way,
+  and a name that is not there gives `NULL`, so `is.null(l$x)` works. Both were
+  errors. A field missing from an object of a `type` you declared stays an error.
+- `unname()` is there; `x$a <- 1` and `l$new$inner <- 1` start a list where there was none.
+- `aggregate(y ~ g, FUN = mean)` reads the variables without `data =`.
+- `tryCatch(..., warning = )` catches the warnings of `mean`, `max`, `cor` and other
+  functions, which showed up on the next call instead; and `tryCatch({ e; 1 }, ...)`
+  in a function evaluates its argument `e` inside.
+- `mean("a")` is `NA` with a warning; `cor()` warns when a standard deviation is
+  zero.
+
 ### `data.frame()` takes matrices, frames and lists apart, as R does — 2026-12-28
 
 **Fixed**

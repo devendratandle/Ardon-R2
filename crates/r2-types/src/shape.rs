@@ -34,6 +34,15 @@ pub fn shape_of(v: &RVal) -> Option<Shape> {
     Some(Shape { nrow, ncol, rows: side(0, nrow), cols: side(1, ncol) })
 }
 
+/// The position of the element `want` names, by the rule of R's `$`: the
+/// name itself, or else the only name that starts with it.
+pub fn name_match<'a>(names: impl Iterator<Item = Option<&'a str>> + Clone, want: &str) -> Option<usize> {
+    if let Some(k) = names.clone().position(|n| n == Some(want)) { return Some(k); }
+    let mut near = names.enumerate().filter(|(_, n)| !want.is_empty() && n.is_some_and(|n| n.starts_with(want)));
+    let k = near.next()?.0;
+    near.next().is_none().then_some(k)
+}
+
 impl Shape {
     /// The attributes that give a vector this shape.
     pub fn attrs(&self) -> Attrs {

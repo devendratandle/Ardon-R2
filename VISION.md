@@ -20,7 +20,7 @@ Modern data science wastes enormous computational resources:
 **One language. Minimal glue. Direct to hardware.**
 
 ### V0.4.3 — Current Release (2026-12)
-- **581 built-in functions and operators** across 29 crates — no packages
+- **582 built-in functions and operators** across 29 crates — no packages
   to install; every one has `?help`, enforced by a test
 - Accuracy **matches R 4.6.2 on 85/85 differential cases**, now including a
   555-value grid of distribution functions (far tails, `log.p`), SVD

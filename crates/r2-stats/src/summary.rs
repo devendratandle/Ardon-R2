@@ -121,7 +121,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
             "spearman" => {
                 // Pearson on the average-tie ranks, as R's cor does
                 let (rx, ry) = (avg_ranks(&xs), avg_ranks(&ys));
-                crate::moments::centred2_dense(&rx, &ry).cor()
+                crate::moments::centred2_dense(&rx, &ry).cor_reported()
             }
             "kendall" => kendall_tau_b(&xs, &ys),
             m => return Err(R2Err {
@@ -132,7 +132,7 @@ pub fn bi_cor(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Ok(if r.is_nan() { rna() } else { rnum(r) });
     }
     match crate::moments::centred2_pairwise(&x, &y) {
-        Some(c) => { let r = c.cor(); if r.is_nan() { Ok(rna()) } else { Ok(rnum(r)) } }
+        Some(c) => { let r = c.cor_reported(); if r.is_nan() { Ok(rna()) } else { Ok(rnum(r)) } }
         None => Ok(rna()),
     }
 }

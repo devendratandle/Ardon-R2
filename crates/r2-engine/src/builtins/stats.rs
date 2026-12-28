@@ -62,12 +62,12 @@ pub(crate) fn bi_var(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
 pub(crate) fn bi_max(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "max") { return r; } }
     if let Some(r) = char_max(a) { return r; }
-    let r = r2_stats::bi_max(a); flush_na_warnings(_e); r
+    r2_stats::bi_max(a)
 }
 pub(crate) fn bi_min(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "min") { return r; } }
     if let Some(r) = char_min(a) { return r; }
-    let r = r2_stats::bi_min(a); flush_na_warnings(_e); r
+    r2_stats::bi_min(a)
 }
 pub(crate) fn bi_prod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if let Some(v) = a.first() { if let Some(r) = super::on_disk::mmap_reduce(&v.value, "prod") { return r; } }
@@ -416,11 +416,7 @@ pub(crate) fn bi_anova(_e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Result<
 
 // ── cor.test() — test if correlation is significant ──────────────────
 
-pub(crate) fn bi_cor_test(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let out = r2_stats::htest::bi_cor_test(a);
-    flush_na_warnings(e);
-    out
-}
+pub(crate) fn bi_cor_test(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::bi_cor_test(a) }
 
 // ── shapiro.test() — test for normality ──────────────────────────────
 

@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 581 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 582 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -74,6 +74,7 @@ seq_len(n)          1:n (length-safe; empty when n=0)
 seq_along(x)        1:length(x)
 unlist(x,recursive=TRUE,use.names=TRUE) Flatten a list: highest leaf type, factors combine, names as R (a.b, a1 a2)
 setNames(x,nm)      Return x with names set
+unname(x)            Return x without names and dimnames
 append(x,vals,after) Insert values into a vector
 invisible(x)        Return x without auto-printing
 local(expr)         Evaluate expr in a fresh local environment

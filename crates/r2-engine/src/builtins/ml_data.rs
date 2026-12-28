@@ -152,92 +152,17 @@ pub(crate) fn parse_csv_line(line: &str, sep: &str) -> Vec<String> {
 
 // Phase R.2: bi_filter moved to r2-data::dplyr.
 pub(crate) fn bi_filter(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    return r2_data::dplyr::bi_filter(a);
-    #[allow(unreachable_code)]
-    {
-    let df = match &gv(a,0) { RVal::DataFrame(df) => df.clone(), _ => return err!(Runtime, "filter() needs data.frame") };
-    let e = _e;
-    let mask = e.as_logicals(&gv(a,1))?;
-    let keep: Vec<usize> = mask.iter().enumerate().filter(|(_, m)| **m == Some(true)).map(|(i, _)| i).collect();
-    let nrow = df.nrow();
-
-    let columns: Vec<(Arc<str>, RVal)> = df.columns.iter().map(|(name, col)| {
-        let new_col = match col {
-            RVal::Numeric(v, _) => RVal::Numeric(keep.iter().map(|&r| if r < v.len() { v[r] } else { None }).collect(), Attrs::default()),
-            RVal::Integer(v, _) => RVal::Integer(keep.iter().map(|&r| if r < v.len() { v[r] } else { None }).collect(), Attrs::default()),
-            RVal::Character(v, _) => RVal::Character(keep.iter().map(|&r| if r < v.len() { v[r].clone() } else { None }).collect(), Attrs::default()),
-            RVal::Logical(v, _) => RVal::Logical(keep.iter().map(|&r| if r < v.len() { v[r] } else { None }).collect(), Attrs::default()),
-            _ => col.clone(),
-        };
-        (name.clone(), new_col)
-    }).collect();
-
-    Ok(RVal::DataFrame(DataFrame { columns, row_names: None }))
-    } // end of #[allow(unreachable_code)] block (Phase R.2)
+    r2_data::dplyr::bi_filter(a)
 }
 
 // Phase R.2: bi_select moved to r2-data::dplyr.
 pub(crate) fn bi_select(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    return r2_data::dplyr::bi_select(a);
-    #[allow(unreachable_code)]
-    {
-    let df = match &gv(a,0) { RVal::DataFrame(df) => df.clone(), _ => return err!(Runtime, "select() needs data.frame") };
-
-    // Collect column names from remaining args
-    let mut col_names: Vec<String> = Vec::new();
-    for i in 1..10 {
-        match &gv(a, i) {
-            RVal::Character(v, _) => {
-                for c in v { if let Some(s) = c { col_names.push(s.to_string()); } }
-            }
-            RVal::Null => break,
-            _ => break,
-        }
-    }
-
-    if col_names.is_empty() { return Ok(RVal::DataFrame(df)); }
-
-    let columns: Vec<(Arc<str>, RVal)> = col_names.iter().filter_map(|name| {
-        df.columns.iter().find(|(n, _)| n.as_ref() == name.as_str()).cloned()
-    }).collect();
-
-    if columns.is_empty() { return err!(Runtime, "select: no matching columns found"); }
-    Ok(RVal::DataFrame(DataFrame { columns, row_names: None }))
-    } // end of #[allow(unreachable_code)] block (Phase R.2)
+    r2_data::dplyr::bi_select(a)
 }
 
 // Phase R.2: bi_arrange moved to r2-data::dplyr.
 pub(crate) fn bi_arrange(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    return r2_data::dplyr::bi_arrange(a);
-    #[allow(unreachable_code)]
-    {
-    let df = match &gv(a,0) { RVal::DataFrame(df) => df.clone(), _ => return err!(Runtime, "arrange() needs data.frame") };
-    let e = _e;
-    let sort_vals = e.as_reals(&gv(a,1))?;
-    let decreasing = gn(a,"decreasing").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(false);
-
-    let nrow = df.nrow();
-    let mut indices: Vec<usize> = (0..nrow).collect();
-    indices.sort_by(|&a, &b| {
-        let va = sort_vals.get(a).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
-        let vb = sort_vals.get(b).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
-        if decreasing { vb.partial_cmp(&va).unwrap_or(std::cmp::Ordering::Equal) }
-        else { va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal) }
-    });
-
-    let columns: Vec<(Arc<str>, RVal)> = df.columns.iter().map(|(name, col)| {
-        let new_col = match col {
-            RVal::Numeric(v, _) => RVal::Numeric(indices.iter().map(|&r| v.get(r).copied().unwrap_or(None)).collect(), Attrs::default()),
-            RVal::Integer(v, _) => RVal::Integer(indices.iter().map(|&r| v.get(r).copied().unwrap_or(None)).collect(), Attrs::default()),
-            RVal::Character(v, _) => RVal::Character(indices.iter().map(|&r| v.get(r).cloned().unwrap_or(None)).collect(), Attrs::default()),
-            RVal::Logical(v, _) => RVal::Logical(indices.iter().map(|&r| v.get(r).copied().unwrap_or(None)).collect(), Attrs::default()),
-            _ => col.clone(),
-        };
-        (name.clone(), new_col)
-    }).collect();
-
-    Ok(RVal::DataFrame(DataFrame { columns, row_names: None }))
-    } // end of #[allow(unreachable_code)] block (Phase R.2)
+    r2_data::dplyr::bi_arrange(a)
 }
 
 // ── Sys.getenv() — read environment variable ─────────────────────────

@@ -58,9 +58,11 @@ impl Engine {
         // `lm(y ~ x, df)` works like `lm(y ~ x, data=df)`).
         let data_arg = args.iter().find(|a| a.name.as_ref().map(|n| n.as_ref()) == Some("data"))
             .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()));
-        let Some(data_a) = data_arg else { return Ok(None) };
-        let data_val = self.eval_in(&data_a.value, env)?;
-        let RVal::DataFrame(mut df) = data_val else { return Ok(None) };
+        let mut df = match data_arg {
+            Some(d) => match self.eval_in(&d.value, env)? { RVal::DataFrame(df) => df, _ => return Ok(None) },
+            None if fname == "aggregate" => self.formula_variables(tilde, env)?,
+            None => return Ok(None),
+        };
         // A formula built by a function may read that function's variables,
         // which are gone by now: refuse, never read another of the same name.
         if let Expr::Call { func: maker, .. } = &first_arg.value {
@@ -118,6 +120,19 @@ impl Engine {
             self.named_formula_call(func, lhs, rhs, df, args, env)?
         };
         Ok(Some(v))
+    }
+
+    /// The variables a formula names, as a data frame: `aggregate(y ~ g, FUN = mean)`.
+    fn formula_variables(&mut self, tilde: &Expr, env: &EnvRef) -> Result<DataFrame, R2Err> {
+        let mut used = Vec::new();
+        names_in(tilde, &mut used);
+        let mut columns: Vec<(Arc<str>, RVal)> = Vec::new();
+        for n in used {
+            if columns.iter().any(|(c, _)| *c == n) { continue; }
+            let v = self.eval_in(&Expr::Symbol(n.clone()), env)?;
+            if crate::recycle::is_column(&v) { columns.push((n, v)); }
+        }
+        Ok(DataFrame { columns, row_names: None })
     }
 
     /// `test(y ~ g, data = df)` for a two-sample test: the values of `y` in

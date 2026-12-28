@@ -823,7 +823,6 @@ mod tests {
 
     #[test]
     #[cfg(feature = "regex")]
-    #[test]
     fn grep_regex_anchors_match() {
         // `^foo` should match only strings beginning with "foo", not "barfoo".
         let r = bi_grep(&[evarg(ch("^foo")), evarg(chs(&["foobar", "barfoo", "foo"]))]).unwrap();

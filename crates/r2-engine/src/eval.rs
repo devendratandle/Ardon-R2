@@ -458,6 +458,8 @@ impl Engine {
     /// return what it returned (`eval`, `tryCatch`, `switch`, …), which
     /// keep the visibility that code left, as they do in R.
     pub(crate) fn after_builtin(&mut self, name: &str) {
+        // warnings from the crates without an engine, before the next call can claim them
+        crate::builtins::stats::flush_na_warnings(self);
         if !is_passthrough_builtin(name) {
             self.visible = !is_invisible_builtin(name);
         }

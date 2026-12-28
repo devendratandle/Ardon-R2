@@ -470,6 +470,20 @@ pub(crate) fn bi_set_names(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
     }
     Ok(v)
 }
+/// `unname(x)`: without names and dimnames.
+pub(crate) fn bi_unname(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let mut v = gv(a, 0);
+    match &mut v {
+        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Character(_, at) | RVal::Logical(_, at) => {
+            at.names = None;
+            at.custom.remove("dimnames");
+        }
+        RVal::Matrix(m) => { m.row_names = None; m.col_names = None; }
+        RVal::List(items, _) => for (n, _) in items.iter_mut() { *n = None; },
+        _ => {}
+    }
+    Ok(v)
+}
 pub(crate) fn p_extreme(e: &mut Engine, a: &[EvalArg], want_max: bool) -> Result<RVal, R2Err> {
     let mode = na::na_rm(a)?;
     let vecs = na::data_args(a).into_iter().map(|x| x.value.as_reals()).collect::<Result<Vec<_>, _>>()?;

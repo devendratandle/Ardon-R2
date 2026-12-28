@@ -248,6 +248,10 @@ pub fn bi_sum(args: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 pub fn bi_prod(args: &[EvalArg]) -> Result<RVal, R2Err> { Ok(one(on_clean(args, true, r2_arrow::rsum::prod, nan)?)) }
 pub fn bi_mean(args: &[EvalArg]) -> Result<RVal, R2Err> {
+    if r2_types::na::data_args(args).first().is_some_and(|x| matches!(x.value, RVal::Character(..) | RVal::DataFrame(_) | RVal::List(..) | RVal::Factor(_) | RVal::Null)) {
+        r2_types::na::warn("argument is not numeric or logical: returning NA");
+        return Ok(rna());
+    }
     if let Some(t) = robust::trim_arg(args)? { return robust::trimmed_mean(args, t); }
     if let Some(r) = in_place(args, r2_arrow::rsum::mean_valid)? { return Ok(r); }
     Ok(one(on_clean(args, false, |x| if x.is_empty() { f64::NAN } else { r2_arrow::rsum::mean(x) }, |m| m.is_nan())?))

@@ -492,7 +492,6 @@ fn bi_tensor(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> 
 fn bi_crossprod(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_base::linalg_ops::bi_crossprod(a) }
 
 // The apply family lives in r2-data::apply.
-pub(crate) use r2_data::apply::pure_apply;
 fn bi_sapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { r2_data::apply::bi_sapply(e, a, env) }
 fn bi_lapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { r2_data::apply::bi_lapply(e, a, env) }
 fn bi_vapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> { r2_data::apply::bi_vapply(e, a, env) }

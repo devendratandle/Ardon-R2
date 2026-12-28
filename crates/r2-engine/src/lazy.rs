@@ -28,14 +28,24 @@ fn controls_evaluation(f: &str) -> bool {
 #[derive(Default)]
 struct Found { direct: Vec<Arc<str>>, calls: Vec<(Arc<str>, Vec<CallArg>)> }
 
+/// The names `e` reads as whole statements or assigned values.
+fn bare_names(e: &Expr, out: &mut Vec<Arc<str>>) {
+    match e {
+        Expr::Symbol(s) => if !out.contains(s) { out.push(s.clone()); },
+        Expr::Block(stmts) => for s in stmts { bare_names(s, out); },
+        Expr::Assign { value, .. } => bare_names(value, out),
+        Expr::Call { args, .. } => for a in args { bare_names(&a.value, out); },
+        _ => {}
+    }
+}
+
 fn collect(e: &Expr, out: &mut Found) {
     match e {
         Expr::Call { func, args } => {
             if let Expr::Symbol(f) = func.as_ref() {
                 if controls_evaluation(f) {
-                    for a in args {
-                        if let Expr::Symbol(s) = &a.value { if !out.direct.contains(s) { out.direct.push(s.clone()); } }
-                    }
+                    // `tryCatch(e, ...)`, and `tryCatch({ e; 1 }, ...)` or `tryCatch(v <- e, ...)`
+                    for a in args { bare_names(&a.value, &mut out.direct); }
                 } else if args.iter().any(|a| matches!(a.value, Expr::Symbol(_))) {
                     out.calls.push((f.clone(), args.clone()));
                 }

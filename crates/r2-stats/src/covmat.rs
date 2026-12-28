@@ -73,6 +73,8 @@ fn run(a: &[EvalArg], x: &RVal, y: Option<&RVal>, cor: bool) -> Result<RVal, R2E
     if rows.is_empty() && use_ == "complete.obs" { return fail("no complete element pairs"); }
     let (p, q) = (xc.len(), yc.len());
     let mut out = vec![r2_types::na::NA_CELL; p * q];
+    let constant = |x: &[f64]| x.len() > 1 && x.iter().all(|v| *v == x[0]);
+    let mut no_spread = false;
     for j in 0..q {
         for i in 0..p {
             let pairwise = use_ == "pairwise.complete.obs";
@@ -80,11 +82,13 @@ fn run(a: &[EvalArg], x: &RVal, y: Option<&RVal>, cor: bool) -> Result<RVal, R2E
                 .filter(|&&r| !pairwise || !(miss(&xc[i][r]) || miss(&yc[j][r])))
                 .map(|&r| (xc[i][r].unwrap_or(r2_types::na::NA_CELL), yc[j][r].unwrap_or(r2_types::na::NA_CELL))).unzip();
             let s = stat(&u, &v, &method, cor);
+            no_spread |= cor && s.is_nan() && (constant(&u) || constant(&v));
             // R's cor(x) has exactly 1 on its diagonal, even for a column
             // with missing values or no spread
             out[j * p + i] = if cor && y.is_none() && i == j && u.len() > 1 { 1.0 } else { s };
         }
     }
+    if no_spread { r2_types::na::warn("the standard deviation is zero"); }
     let mut m = Matrix::new(out, p, q);
     m.row_names = xn.into_iter().collect();
     m.col_names = yn.into_iter().collect();

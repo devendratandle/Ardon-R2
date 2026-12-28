@@ -40,6 +40,12 @@ impl Centred {
     pub fn var_x(&self) -> f64 { self.sxx.div(self.n1()) }
     pub fn var_y(&self) -> f64 { self.syy.div(self.n1()) }
     pub fn cov(&self) -> f64 { self.sxy.div(self.n1()) }
+    /// `cor()` as R reports it: NA with a warning when an sd is zero.
+    pub fn cor_reported(&self) -> f64 {
+        if self.var_x() == 0.0 || self.var_y() == 0.0 { r2_types::na::warn("the standard deviation is zero"); }
+        self.cor()
+    }
+
     /// R's cor: cov / (sd_x sd_y), clamped; NaN when an sd is zero (R: NA
     /// with "the standard deviation is zero").
     pub fn cor(&self) -> f64 {
