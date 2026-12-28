@@ -50,6 +50,7 @@ pub mod betagamma;
 pub(crate) mod betatail;
 pub(crate) mod tquantile;
 pub(crate) mod gammatail;
+pub(crate) mod noncentral;
 pub mod classics;
 pub mod families;
 pub mod rfamilies;

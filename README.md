@@ -77,9 +77,11 @@ fit <- mmap.lm(cols, "y", c("x1", "x2"))          # least squares in one streami
 
 **Also built in:**
 
-- **582 built-in functions and operators**, every one with `?help`.
+- **607 built-in functions and operators**, every one with `?help`.
 - **Statistics:** `lm`/`glm`/`aov` (including repeated-measures `Error()`),
-  `t.test`, `cor.test`, `chisq.test`, `shapiro.test`, Hotelling's T², MANOVA.
+  R's classical tests (`t.test`, `wilcox.test`, `kruskal.test`, `fisher.test`,
+  `ks.test`, `mantelhaen.test` and the rest, with pairwise and power functions),
+  Hotelling's T², MANOVA.
 - **Machine learning:** decision tree, random forest, gradient boosting, KNN,
   naive Bayes, PCA, K-means, cross-validation.
 - **Graphics:** scatter, line, bar, histogram, box and pie plots, `par()`

@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 582 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 607 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -210,7 +210,7 @@ aov(y~x,data)   Analysis of variance; Error(subject) for repeated measures
                 Multi-stratum output matching R's summary(aov).
                 Bit-identical to R's output when R uses factor(subject).
 anova(model,...) ANOVA or deviance table of a model, or a comparison of several
-t.test(x,mu)    T-test, paired and unpaired forms
+t.test(x, y=NULL, alternative="two.sided", mu=0, paired=FALSE, var.equal=FALSE, conf.level=0.95)  T-test, paired and unpaired forms
                 One-sample:    t.test(x, mu=0)
                 Two-sample:    t.test(x, y)
                 Welch:         t.test(x, y) [default for unpooled]
@@ -221,7 +221,36 @@ t.test(x,mu)    T-test, paired and unpaired forms
                   t.test(y ~ group + Error(subject), paired=TRUE, data=df)
                   t.test(y ~ Error(subject), paired=TRUE, data=df)
                     (pairs each subject's 2 obs by row order)
-chisq.test(x)   Chi-squared test
+chisq.test(x, y=NULL, correct=TRUE, p, rescale.p=FALSE)  Chi-squared test of a table or of given probabilities; $expected, $residuals, $stdres
+fisher.test(x, y=NULL, or=1, alternative="two.sided", conf.int=TRUE, conf.level=0.95)  Fisher's exact test of a table of any size; the odds ratio of a 2 x 2 one
+mcnemar.test(x, y=NULL, correct=TRUE)  McNemar's test of a paired table
+mantelhaen.test(x, y=NULL, z=NULL, alternative="two.sided", correct=TRUE, exact=FALSE, conf.level=0.95)  Cochran-Mantel-Haenszel test of two factors within strata
+binom.test(x, n, p=0.5, alternative="two.sided", conf.level=0.95)  Exact test of a proportion
+prop.test(x, n, p=NULL, alternative="two.sided", conf.level=0.95, correct=TRUE)  Test of one or more proportions
+prop.trend.test(x, n, score)  Test for a trend in proportions
+poisson.test(x, T=1, r=1, alternative="two.sided", conf.level=0.95)  Exact test of a rate, or of the ratio of two
+wilcox.test(x, y=NULL, alternative="two.sided", mu=0, paired=FALSE, exact=NULL, correct=TRUE, conf.int=FALSE, conf.level=0.95)  Wilcoxon rank sum and signed rank tests; also wilcox.test(y ~ g, data=df)
+kruskal.test(x, g)  Kruskal-Wallis rank sum test of k groups; also kruskal.test(y ~ g, data=df)
+friedman.test(y, groups, blocks)  Friedman rank sum test; also friedman.test(y ~ g | block, data=df)
+quade.test(y, groups, blocks)  Quade test for unreplicated blocks; also quade.test(y ~ g | block, data=df)
+var.test(x, y, ratio=1, alternative="two.sided", conf.level=0.95)  F test of two variances; also var.test(y ~ g, data=df)
+bartlett.test(x, g)  Bartlett's test of equal variances; also bartlett.test(y ~ g, data=df)
+fligner.test(x, g)  Fligner-Killeen test of equal variances; also fligner.test(y ~ g, data=df)
+mood.test(x, y, alternative="two.sided")  Mood's test of scale; also mood.test(y ~ g, data=df)
+ansari.test(x, y, alternative="two.sided", exact=NULL)  Ansari-Bradley test of scale; also ansari.test(y ~ g, data=df)
+oneway.test(formula, data, var.equal=FALSE)  Welch's test of equal means of k groups
+ks.test(x, y, alternative="two.sided", exact=NULL)  Kolmogorov-Smirnov test of two samples, or of one against a distribution: ks.test(x, "pnorm", 3, 2)
+shapiro.test(x)  Shapiro-Wilk test of normality
+cor.test(x, y, alternative="two.sided", method="pearson", exact=NULL, conf.level=0.95, continuity=FALSE)  Test of a correlation (pearson, kendall, spearman); also cor.test(~ x + y, data=df)
+Box.test(x, lag=1, type="Box-Pierce", fitdf=0)  Box-Pierce or Ljung-Box test of autocorrelation
+PP.test(x, lshort=TRUE)  Phillips-Perron unit root test
+p.adjust(p, method="holm", n=length(p))  p-values adjusted for several comparisons: holm, hochberg, hommel, bonferroni, BH, BY, fdr, none
+pairwise.t.test(x, g, p.adjust.method="holm", pool.sd=!paired, paired=FALSE, alternative="two.sided")  t tests of every pair of groups, adjusted
+pairwise.wilcox.test(x, g, p.adjust.method="holm", paired=FALSE)  Wilcoxon tests of every pair of groups, adjusted
+pairwise.prop.test(x, n, p.adjust.method="holm")  Tests of every pair of proportions, adjusted
+power.t.test(n=NULL, delta=NULL, sd=1, sig.level=0.05, power=NULL, type="two.sample", alternative="two.sided", strict=FALSE)  Power or sample size of a t test: leave out the one to find
+power.prop.test(n=NULL, p1=NULL, p2=NULL, sig.level=0.05, power=NULL, alternative="two.sided", strict=FALSE)  Power or sample size of a test of two proportions
+power.anova.test(groups=NULL, n=NULL, between.var=NULL, within.var=NULL, sig.level=0.05, power=NULL)  Power or sample size of a one-way analysis of variance
 hotelling.test  Multivariate Hotelling's T²
                 One-sample:    hotelling.test(X)
                 With null mu:  hotelling.test(X, mu=c(0,0,0))
@@ -253,9 +282,9 @@ fivenum(x, na.rm=TRUE)  Tukey's five-number summary
 dexp/pexp/qexp(x, rate=)         Exponential density / CDF / quantile
 dbinom/pbinom(x, size, prob)     Binomial pmf / CDF
 dpois/ppois(x, lambda)           Poisson pmf / CDF
-dt/pt(x, df)                     Student-t density / CDF
-dchisq/pchisq(x, df)             Chi-squared density / CDF
-pf(q, df1, df2)                  F-distribution CDF
+dt/pt(x, df)                     Student-t density / CDF; pt takes ncp=
+dchisq/pchisq(x, df)             Chi-squared density / CDF; pchisq takes ncp=
+pf(q, df1, df2)                  F-distribution CDF; pf takes ncp=
 qt/qchisq(p, df)                 t / chi-squared quantiles
 qf(p, df1, df2)                  F quantile
 qbinom(p, size, prob)            Binomial quantile

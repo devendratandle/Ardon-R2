@@ -70,8 +70,9 @@ impl Engine {
             "with" if args.len() >= 2 => self.nse_with(args, env)?,
             "switch" if !args.is_empty() => self.nse_switch(args, env)?,
             "curve" if !args.is_empty() => self.nse_curve(args, env)?,
-            "lm" | "glm" | "t.test" | "wilcox.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
+            "lm" | "glm" | "t.test" | "rpart" | "rf" | "gbm" | "cv" | "aov" | "manova"
                 | "lmer" | "aggregate" | "boxplot" => return self.formula_call(fname, func, args, env),
+            _ if crate::test_calls::is_formula_test(fname) => return self.formula_call(fname, func, args, env),
             "system.time" if !args.is_empty() => self.nse_system_time(&args[0].value, env)?,
             "capture.output" => self.nse_capture_output(args, env)?,
             // match.arg(arg) with no choices: the choices are the default of

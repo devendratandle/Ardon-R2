@@ -1,0 +1,25 @@
+# The results of the tests as objects, missing values, and the older tests' reports.
+x <- c(5.1, NA, 6.2, 5.8, 6.0, 5.5, 5.3, 6.4, 4.7, 5.9)
+y <- c(6.3, 5.8, 7.1, 6.0, NA, 6.6, 5.9, 7.4, 6.1, 6.9, 5.2)
+show <- function(r) { cat(class(r), "\n"); for (n in c("statistic","parameter","p.value","conf.int","estimate","null.value","alternative","method","data.name")) if (!is.null(r[[n]])) { cat(n, ":", names(r[[n]]), ":"); cat(format(r[[n]], digits = 5), "\n") } }
+show(var.test(x, y)); show(wilcox.test(x, y)); show(kruskal.test(list(x, y))); show(bartlett.test(list(x, y)))
+show(t.test(x, y)); show(t.test(x)); show(t.test(x, mu = 5, conf.level = 0.9))
+show(chisq.test(matrix(c(10, 20, 30, 40), 2))); show(chisq.test(c(10, 20, 30)))
+show(cor.test(mtcars$mpg, mtcars$wt)); show(cor.test(mtcars$mpg, mtcars$wt, method = "kendall", exact = FALSE))
+show(shapiro.test(mtcars$mpg)); show(binom.test(3, 10)); show(prop.test(c(15, 25), c(50, 50)))
+show(fisher.test(matrix(c(3, 1, 1, 3), 2), conf.int = FALSE))
+r <- wilcox.test(mpg ~ am, data = mtcars); r$p.value; names(r); attributes(var.test(x, y)$conf.int)
+t.test(extra ~ group, data = sleep); t.test(x, y, var.equal = TRUE); t.test(x, y, paired = FALSE, alternative = "less")
+cor.test(mtcars$mpg, mtcars$wt); cor.test(~ mpg + wt, data = mtcars); shapiro.test(mtcars$mpg)
+suppressWarnings(cor.test(mtcars$mpg, mtcars$wt, method = "spearman")); suppressWarnings(cor.test(mtcars$mpg, mtcars$wt, method = "kendall"))
+f <- function(a, ...) var.test(a, ...); f(x, y, ratio = 1.5)
+sapply(split(mtcars$mpg, mtcars$cyl), function(v) wilcox.test(v, mu = 18, exact = FALSE)$p.value)
+p <- pairwise.t.test(iris$Sepal.Length, iris$Species); p$p.value; class(p)
+q <- power.t.test(power = .9, delta = 1); q$n; class(q); q$n <- 5
+z <- tryCatch(var.test(1, 2), error = function(e) conditionMessage(e)); z
+tryCatch(kruskal.test(1:3, c(1, 1, 1)), error = function(e) conditionMessage(e))
+tryCatch(binom.test(5, 3), error = function(e) conditionMessage(e))
+tryCatch(fisher.test(1:3), error = function(e) conditionMessage(e))
+wilcox.test(c(1, 2, 2, 3), c(2, 4, 5), exact = FALSE)
+wilcox.test(c(0, 1, 2, -1, 3, 4), exact = FALSE)
+qt(0.9, 5); pt(2, 5, 0)

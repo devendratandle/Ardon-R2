@@ -1,46 +1,15 @@
-//! Hypothesis tests — Phase R.10.
+//! Hypothesis tests. Each test reads its call through `input.rs` and returns an
+//! `htest` object through `report.rs`, whose printed report the engine keeps
+//! on the result; between the two is only the test's own mathematics. The
+//! blocks several tests stand on have files of their own: `exact.rs` (counting
+//! out rank statistics), `odds.rs` (tables with fixed margins), `shift.rs`
+//! (intervals from Wilcoxon tests), `probability.rs` (tails).
 //!
-//! Hit-and-get hypothesis tests: caller invokes the function, the
-//! formatted result prints to stdout, the return value is a small
-//! `RVal::TypeInstance` carrying `statistic`, `p.value`, and so on.
-//! Unlike fitted-model functions (`lm`, `glm`, `aov`), these tests do
-//! NOT need a separate `summary()` step — the `t.test`/`chisq.test`
-//! call is the one-shot interaction.
-//!
-//! Therefore they migrate as plain pure builtins
-//! (`fn(&[EvalArg]) -> Result<RVal, R2Err>`); no split-handler pattern,
-//! no EngineCtx, no engine state.
-//!
-//! Hosted: `t.test`, `chisq.test`, `cor.test`, `shapiro.test`,
-//! `wilcox.test`, `fisher.test`. The numerical primitives they share
-//! (`t_cdf`, `chi_sq_cdf`, `ln_gamma`, `gamma_approx`, `incomplete_beta`,
-//! `fmt_pval`, `signif_stars`) live in this module too and are
-//! re-exported for engine-internal callers (`lm` summary print uses
-//! `fmt_pval`/`signif_stars`).
-//!
-//! **t.test status (v0.1.0):** R-style output (data:/CI/alt-hypothesis/
-//! sample-estimates), Welch–Satterthwaite df for unequal-variance two-
-//! sample, formula syntax `t.test(x ~ y)`, paired test with Pearson r,
-//! `id =` named arg for within-subject auto-pairing. p-value uses a
-//! trapezoidal-rule incomplete-beta integration (~1e-4 accuracy);
-//! closure path to LAPACK-grade is Lentz CF (tracked in KNOWN_LIMITATIONS).
-//!
-//! **fisher.test status (v0.1.0):** exact hypergeometric (via `lchoose`
-//! / `hypergeom_pmf`) replacing the earlier χ² approximation.
+//! The tests are pure builtins, `fn(&[EvalArg]) -> Result<RVal, R2Err>`.
 
-use r2_types::{Attrs, ErrKind, EvalArg, R2Err, RVal};
+use r2_types::{Attrs, ErrKind, R2Err, RVal};
 use std::sync::Arc;
 
-#[inline]
-fn first(a: &[EvalArg]) -> RVal { a.first().map(|x| x.value.clone()).unwrap_or(RVal::Null) }
-
-#[inline]
-fn nth(a: &[EvalArg], i: usize) -> RVal { a.get(i).map(|x| x.value.clone()).unwrap_or(RVal::Null) }
-
-#[inline]
-fn arg_named(a: &[EvalArg], name: &str) -> Option<RVal> {
-    a.iter().find(|x| x.name.as_ref().map(|n| n.as_ref()) == Some(name)).map(|x| x.value.clone())
-}
 
 #[inline]
 fn rnum(n: f64) -> RVal { RVal::Numeric(vec![Some(n)].into(), Attrs::default()) }
@@ -59,33 +28,61 @@ fn rstr(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attr
 #[inline]
 fn runtime_err(msg: String) -> R2Err { R2Err { msg, kind: ErrKind::Runtime } }
 
-
-#[inline]
-fn fmt_n(n: f64) -> String { r2_types::fmt_num(n) }
-
 // Split into the numeric primitives and the test builtins. Both reach the
 // shared arg/format helpers above (first/nth/rnum/fmt_n/…) via `use
 // super::*` — child modules see ancestor items. Re-exported flat so every
 // `r2_stats::htest::*` path (t_cdf, f_sf, bi_t_test, …) is unchanged.
 mod probability;
-mod tests_impl;
+
 pub use probability::*;
 pub use crate::tquantile::qt;
 pub use crate::gammatail::{chi_sq_quantile, pgamma_log_tails};
-pub(crate) use probability::{bd0, ln_dpois_raw, stirlerr};
-pub use tests_impl::*;
+pub(crate) use probability::{bd0, ln_choose, ln_dpois_raw, stirlerr};
+mod tables;
+pub use tables::bi_chisq_test;
+mod t_test;
+pub use t_test::bi_t_test;
+mod cor_test;
+pub use cor_test::bi_cor_test;
 mod fisher;
 pub use fisher::*;
 mod options;
+use options::Tail;
 mod rank_cor;
 mod shapiro;
 pub use shapiro::bi_shapiro_test;
 mod wilcox;
-pub use wilcox::*;
+pub use wilcox::bi_wilcox_test;
+// what the tests share
+mod exact;
+mod input;
+mod odds;
+mod report;
+mod shift;
+// the tests, by family
+mod adjust;
+mod blocks;
+mod counts;
+mod k_samples;
+mod ks;
+mod mantel;
+mod power;
+mod series;
+mod spread;
+pub use adjust::{bi_p_adjust, bi_pairwise_prop_test, bi_pairwise_t_test, bi_pairwise_wilcox_test};
+pub use blocks::{bi_friedman_test, bi_quade_test};
+pub use counts::{bi_binom_test, bi_mcnemar_test, bi_poisson_test, bi_prop_test, bi_prop_trend_test};
+pub use k_samples::{bi_bartlett_test, bi_fligner_test, bi_kruskal_test, bi_oneway_test};
+pub use ks::{bi_ks_test, ks_one_sample, ks_test_one};
+pub use mantel::bi_mantelhaen_test;
+pub use power::{bi_power_anova_test, bi_power_prop_test, bi_power_t_test};
+pub use series::{bi_box_test, bi_pp_test};
+pub use spread::{bi_ansari_test, bi_mood_test, bi_var_test};
 
 #[cfg(test)]
 mod test_suite {
     use super::*;
+    use r2_types::EvalArg;
 
     fn nums(v: &[f64]) -> RVal { RVal::Numeric(v.iter().map(|x| Some(*x)).collect(), Attrs::default()) }
     fn evarg(v: RVal) -> EvalArg { EvalArg { name: None, value: v } }

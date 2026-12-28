@@ -16,14 +16,8 @@ pub fn builtin_signature(name: &str) -> String {
         // Statistics
         "lm" => "function(formula, data, subset, weights, na.action,\n    method = \"qr\", model = TRUE, x = FALSE, y = FALSE)\n{\n    # Linear regression via normal equations: beta = (X'X)^-1 X'y\n    # Returns: coefficients, residuals, fitted.values, r.squared,\n    #          adj.r.squared, sigma, std.errors, t.values, p.values\n    .Built-in\n}",
         "glm" => "function(formula, data, family = \"gaussian\", subset, weights)\n{\n    # Generalized linear model (binomial, poisson, gaussian)\n    # Uses IRLS (Iteratively Reweighted Least Squares)\n    # Returns: coefficients, deviance, fitted.values\n    .Built-in\n}",
-        "t.test" => "function(x, y = NULL, mu = 0, alternative = \"two.sided\",\n    conf.level = 0.95, paired = FALSE)\n{\n    # Student's t-test (one-sample, two-sample, paired)\n    # Returns: statistic, p.value, conf.int, estimate\n    .Built-in\n}",
-        "chisq.test" => "function(x, p = NULL, correct = TRUE)\n{\n    # Chi-squared test\n    # x = vector: goodness-of-fit test\n    # x = matrix: test of independence\n    # correct: Yates' continuity correction for 2x2 tables\n    # Returns: statistic, p.value, parameter (df)\n    .Built-in\n}",
         "aov" => "function(formula, data)\n{\n    # One-way Analysis of Variance\n    # Tests if group means differ significantly\n    # Returns: f.statistic, p.value, ss.between, ss.within\n    .Built-in\n}",
         "anova" => "function(model)\n{\n    # ANOVA table for lm/glm model\n    # Shows: Df, Sum Sq, Mean Sq, F value, Pr(>F)\n    .Built-in\n}",
-        "cor.test" => "function(x, y, method = \"pearson\")\n{\n    # Test if correlation is significantly different from zero\n    # Returns: estimate (r), statistic (t), p.value, df\n    .Built-in\n}",
-        "shapiro.test" => "function(x)\n{\n    # Shapiro-Wilk test for normality\n    # H0: data is normally distributed\n    # Returns: statistic (W), p.value\n    .Built-in\n}",
-        "wilcox.test" => "function(x, y = NULL, mu = 0, alternative = \"two.sided\")\n{\n    # Wilcoxon rank-sum (2-sample) or signed-rank (1-sample) test\n    # Non-parametric alternative to t.test\n    # Returns: statistic, p.value\n    .Built-in\n}",
-        "fisher.test" => "function(x)\n{\n    # Fisher's exact test for 2x2 contingency tables\n    # Returns: p.value, estimate (odds ratio)\n    .Built-in\n}",
         // ML
         "rpart" => "function(formula, data, max_depth = 5, min_samples = 5,\n    type = \"auto\")\n{\n    # Decision tree (CART)\n    # Auto-detects classification vs regression\n    # Returns: predictions, tree structure\n    .Built-in\n}",
         "rf" => "function(formula, data, ntrees = 100, max_depth = 10,\n    type = \"classification\")\n{\n    # Random forest (bootstrap aggregation of decision trees)\n    # Returns: predictions, feature importance\n    .Built-in\n}",

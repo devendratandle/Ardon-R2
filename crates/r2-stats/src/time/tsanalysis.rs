@@ -30,14 +30,14 @@ fn extract_numeric(v: &RVal) -> Result<Vec<f64>, R2Err> {
 }
 
 /// The series for `acf`/`pacf`, whose default `na.action` is `na.fail`.
-fn complete_series(v: &RVal) -> Result<Vec<f64>, R2Err> {
+pub(crate) fn complete_series(v: &RVal) -> Result<Vec<f64>, R2Err> {
     let x = extract_numeric(v)?;
     if x.iter().any(|v| v.is_nan()) { return Err(R2Err { msg: "missing values in object".into(), kind: ErrKind::Runtime }); }
     Ok(x)
 }
 
 /// Sample autocovariances c(0..=lag_max).
-fn autocov(x: &[f64], lag_max: usize) -> Vec<f64> {
+pub(crate) fn autocov(x: &[f64], lag_max: usize) -> Vec<f64> {
     let n = x.len() as f64;
     let mean = rsum::mean(x);
     let centered: Vec<f64> = x.iter().map(|v| v - mean).collect();

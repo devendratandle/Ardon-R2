@@ -94,8 +94,8 @@ answer `class()` more simply than in R:
   nonzero value that misses its target (`qbeta(0.01, 0.001, 0.01)`, truly about
   e^-4500). In the other direction, `qt` at very large `df` is good to about 1e-12
   here, where R reaches 1e-16.
-- **Missing distributions**: the non-central forms (`ncp != 0` stops with an
-  error), `ptukey`, the Wilcoxon and signed-rank families, and `rmultinom`.
+- **Missing distributions**: the non-central densities, quantiles and generators
+  (`ncp != 0` stops with an error; `pt`, `pf`, `pchisq` and `pbeta` have it), `ptukey`, the Wilcoxon and signed-rank families, and `rmultinom`.
   R's generators draw different streams from R2's by design, so a seeded script
   gets the right distribution but not R's numbers.
 - **`rf` is two functions.** `rf(n, df1, df2)` with single numbers is R's F
@@ -138,9 +138,7 @@ answer `class()` more simply than in R:
 - **`density()`'s `y` is the exact kernel sum**, where R bins the data and uses the
   FFT; the two differ in the third or fourth digit. `bw`, `n` and the grid `x` are R's.
   `d$call` is text, where R keeps a language object; it prints the same inside quotes.
-- **`wilcox.test` gives R's p-value but not R's warning** "cannot compute exact p-value
-  with ties"; with ties it takes the normal approximation, as R does. No `conf.int`.
-- **`anova()` and `cor.test()` print in R2's own layout**; their values are R's.
+- **`anova()` prints in R2's own layout**; its values are R's.
 - **A formula does not remember where it was made.** `lm(f(), data = d)`, where `f`
   returns a formula, reads columns of `d` only; any other name is an error.
   `update` and `terms` are not there yet.
@@ -175,17 +173,21 @@ answer `class()` more simply than in R:
 
 - **`rpart`, `rf` and `gbm` leave out rows with a missing value.** R's `rpart`
   keeps them through surrogate splits; `randomForest` stops with an error.
-- **`shapiro.test` is approximate.** Neither `W` nor the p-value comes from
-  Royston's algorithm: for `c(2.1, 3.4, 1.9, 5.6, 4.4, 3.8, 2.7)` R2 gives
-  W = 0.938, p = 0.715 where R gives 0.956 and 0.785.
+- **Options the tests refuse**, with an error: `simulate.p.value` (`fisher.test`,
+  `chisq.test`, `ks.test`), `hybrid`, the Edgeworth corrections of `wilcox.test`,
+  and `ansari.test(conf.int = TRUE)`.
+- **Tests that differ from R on purpose.** The odds ratio and its interval in
+  `fisher.test` and `mantelhaen.test(exact = TRUE)` are solved to full precision;
+  R stops after four or five digits (an upper limit of 621.9 in R is 626.2 here).
+  `quade.test` leaves blocks with a missing value out of the count as well.
+  `pt`, `pf` and `pchisq` with `ncp` keep 12 digits where R keeps about 9.
 - **`rbinom` at very large sizes differs from R on purpose.** When a value lies
   more than 46,340 from the mode, R 4.6.2 squares that distance in a 32-bit
   integer; it overflows and R accepts every candidate. With `size = 1e9`,
   `prob = 0.4`, R puts 0.0084 of its values out there; the exact share
   (`pbinom`) is 0.0028 and R2 gives 0.0028. The numbers match R's while
   `size * prob * (1 - prob)` is below about 3e7.
-- **Non-central distributions** (`ncp != 0` in the chi-squared, t, F and beta
-  functions) are not implemented and say so with an error.
+
 - **`lmer` fits one random intercept only.** `lmer(y ~ x + (1|g))` gives the
   REML fit of R's `nlme::lme` to every digit printed. Random slopes
   `(x|g)` and several random terms are not supported. v0.5.0.

@@ -8,6 +8,38 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### R's classical hypothesis tests — 2026-12-28
+
+**Added**
+
+- Two samples and k groups: `var.test`, `bartlett.test`, `fligner.test`, `kruskal.test`,
+  `friedman.test`, `quade.test`, `oneway.test`, `mood.test`, `ansari.test`, `ks.test`.
+- Counts: `binom.test`, `prop.test`, `prop.trend.test`, `poisson.test`, `mcnemar.test`,
+  `mantelhaen.test`. `fisher.test` takes tables of any size.
+- Series: `Box.test`, `PP.test`.
+- Several comparisons: `p.adjust`, `pairwise.t.test`, `pairwise.wilcox.test`, `pairwise.prop.test`.
+- Power and sample size: `power.t.test`, `power.prop.test`, `power.anova.test`.
+- The formula form (`y ~ g`, `y ~ g | block`, `subset =`) of each test that has it in R, and
+  `cor.test(~ x + y, data = d)`.
+- `ncp` in `pt`, `pf`, `pchisq` and `pbeta`.
+- `chisq.test` returns `$observed`, `$expected`, `$residuals` and `$stdres`, and warns when an
+  expected count is below 5.
+
+**Changed**
+
+- Every test prints R's report and returns R's fields. The Pearson correlation of a paired
+  `t.test` is no longer printed; it is still there as `$cor`.
+- `chisq.test(x, p = )` refuses probabilities that do not sum to 1, as R does, unless
+  `rescale.p = TRUE`. It rescaled them without saying so.
+
+**Fixed**
+
+- `fisher.test` reports the conditional odds ratio with its interval. It gave the plain ratio
+  of the products, 3.09 where the estimate is 2.98.
+- `wilcox.test` with tied values or zeros in small samples is exact, as in R 4.6 (0.00116 for
+  `mpg ~ am` in `mtcars`, not 0.00187), and `conf.int = TRUE` is no longer ignored.
+- `r[["name"]]` of a result without that component is `NULL`, not an error.
+
 ### Shapiro-Wilk, `gsub` groups and `Reduce` — 2026-12-28
 
 **Fixed**

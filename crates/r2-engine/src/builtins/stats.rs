@@ -430,6 +430,37 @@ pub(crate) fn bi_wilcox_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 pub(crate) fn bi_fisher_test(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::bi_fisher_test(a) }
 
+// ── the other tests: their code is in r2_stats::htest ────────────────
+
+macro_rules! tests {
+    ($($name:ident)*) => { $(pub(crate) fn $name(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::htest::$name(a) })* };
+}
+tests! {
+    bi_ansari_test bi_bartlett_test bi_binom_test bi_box_test bi_fligner_test bi_friedman_test bi_kruskal_test
+    bi_mantelhaen_test bi_mcnemar_test bi_mood_test bi_oneway_test bi_p_adjust bi_pairwise_prop_test
+    bi_pairwise_t_test bi_pairwise_wilcox_test bi_poisson_test bi_power_anova_test bi_power_prop_test
+    bi_power_t_test bi_pp_test bi_prop_test bi_prop_trend_test bi_quade_test bi_var_test
+}
+
+/// `ks.test(x, y)`, or `ks.test(x, "pnorm", mean, sd)`: a distribution to
+/// test against is a function, called here on the sorted sample.
+pub(crate) fn bi_ks_test(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let Some((f, x, dots)) = r2_stats::htest::ks_one_sample(a)? else { return r2_stats::htest::bi_ks_test(a) };
+    let f = match &f {
+        RVal::Character(s, _) => {
+            let name = s.first().cloned().flatten().unwrap_or_default();
+            e.eval_in(&Expr::Symbol(name), env)?
+        }
+        _ => f,
+    };
+    let n = x.len();
+    let mut args = vec![EvalArg { name: None, value: rnums(&x) }];
+    args.extend(dots);
+    let cdf: Vec<f64> = e.call_fn(&f, &args, env)?.as_reals()?.into_iter().map(r2_types::na::to_cell).collect();
+    if cdf.len() != n { return Err(R2Err { msg: "'y' must be numeric or a function or a string naming a valid function".into(), kind: ErrKind::Runtime }); }
+    r2_stats::htest::ks_test_one(a, &cdf)
+}
+
 // ── weighted.mean(), IQR(), mad(), fivenum() ─────────────────────────
 
 pub(crate) fn bi_weighted_mean(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::robust::bi_weighted_mean(a) }

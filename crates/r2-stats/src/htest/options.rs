@@ -2,21 +2,14 @@
 //! interval for it.
 
 use super::*;
-use r2_types::{EvalArg, R2Err, RVal};
+use r2_types::R2Err;
 
 /// R's `alternative =`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Tail { Two, Less, Greater }
 
 impl Tail {
-    /// Read `alternative =`, which R lets be shortened.
-    pub(super) fn of(a: &[EvalArg]) -> Result<Tail, R2Err> {
-        let Some(RVal::Character(s, _)) = arg_named(a, "alternative") else { return Ok(Tail::Two) };
-        let given = s.first().cloned().flatten().unwrap_or_else(|| Arc::from(""));
-        [Tail::Two, Tail::Less, Tail::Greater].into_iter()
-            .find(|t| !given.is_empty() && t.name().starts_with(given.as_ref()))
-            .ok_or_else(|| runtime_err("'arg' should be one of ‘two.sided’, ‘less’, ‘greater’".into()))
-    }
+
     pub(super) fn name(self) -> &'static str {
         match self { Tail::Two => "two.sided", Tail::Less => "less", Tail::Greater => "greater" }
     }

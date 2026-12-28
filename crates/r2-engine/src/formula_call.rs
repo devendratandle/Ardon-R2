@@ -9,6 +9,7 @@ use std::sync::Arc;
 use r2_types::*;
 use crate::Engine;
 use crate::err;
+use crate::test_calls::is_formula_test;
 use crate::formula::{expand_dot, fmt_expr, is_dot, names_in, split_error_term, split_random_effects};
 
 impl Engine {
@@ -60,7 +61,7 @@ impl Engine {
             .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()));
         let mut df = match data_arg {
             Some(d) => match self.eval_in(&d.value, env)? { RVal::DataFrame(df) => df, _ => return Ok(None) },
-            None if fname == "aggregate" => self.formula_variables(tilde, env)?,
+            None if fname == "aggregate" || is_formula_test(fname) => self.formula_variables(tilde, env)?,
             None => return Ok(None),
         };
         // A formula built by a function may read that function's variables,
@@ -111,8 +112,8 @@ impl Engine {
                 return Ok(Some(v));
             }
         }
-        if fname == "wilcox.test" {
-            return self.two_groups_call(func, lhs, rhs, df, args, env).map(Some);
+        if is_formula_test(fname) {
+            return self.formula_test(fname, func, lhs, rhs, df, args, env).map(Some);
         }
         let v = if is_dot(rhs) {
             self.dot_formula_call(func, lhs, df, args, env)?
@@ -133,31 +134,6 @@ impl Engine {
             if crate::recycle::is_column(&v) { columns.push((n, v)); }
         }
         Ok(DataFrame { columns, row_names: None })
-    }
-
-    /// `test(y ~ g, data = df)` for a two-sample test: the values of `y` in
-    /// the first level of `g` become `x`, those in the second `y`, as R's
-    /// formula methods split them. The other arguments pass through.
-    fn two_groups_call(&mut self, func: &Expr, lhs: &Expr, rhs: &Expr, df: &DataFrame, args: &[CallArg],
-                       env: &EnvRef) -> Result<RVal, R2Err> {
-        let first = |v: RVal| match v { RVal::List(items, _) if !items.is_empty() => items[0].1.clone(), other => other };
-        let y = first(self.resolve_formula_term(lhs, df, env)?);
-        let g = first(self.resolve_formula_term(rhs, df, env)?);
-        let Some(f) = Factor::from_values(&g) else {
-            return Err(R2Err { msg: "the grouping term must be a factor, text or numbers".into(), kind: ErrKind::Runtime });
-        };
-        if f.levels.len() != 2 {
-            return Err(R2Err { msg: "grouping factor must have exactly 2 levels".into(), kind: ErrKind::Runtime });
-        }
-        let values = self.as_reals(&y)?;
-        let group = |k: u32| RVal::Numeric(values.iter().zip(&f.codes).filter(|(_, c)| **c == Some(k)).map(|(v, _)| *v).collect(), Attrs::default());
-        let mut ea = vec![EvalArg { name: None, value: group(0) }, EvalArg { name: Some(Arc::from("y")), value: group(1) }];
-        for a in args.iter().skip(1) {
-            if a.name.as_deref() == Some("data") || a.name.is_none() { continue; }
-            ea.push(EvalArg { name: a.name.clone(), value: self.eval_in(&a.value, env)? });
-        }
-        let f = self.eval_in(func, env)?;
-        self.call_fn(&f, &ea, env)
     }
 
     /// aggregate(cbind(y1, y2) ~ g1 + g2, data = df, FUN = ...) — any
@@ -316,6 +292,9 @@ impl Engine {
         // Capture original call for `$call` field on the fitted-model
         // TypeInstance (lm/glm/aov use it).
         ea.push(call_text_arg(func, args));
+        if matches!(func, Expr::Symbol(s) if s.as_ref() == "t.test") {
+            ea.push(crate::test_calls::data_name(format!("{} by {}", fmt_expr(lhs), fmt_expr(rhs))));
+        }
         self.call_fn(&f, &ea, env)
     }
 }

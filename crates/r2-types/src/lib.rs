@@ -36,6 +36,7 @@ pub mod infer;
 //   sort     — R's orderings: collation, sort/order keys, unique keys
 //   replace  — `x[i] <- v`: subscripts, growth, type widening
 //   numfmt   — R's formatReal: one common format per numeric vector
+pub mod args;
 mod error;
 mod columnar;
 mod matrix;

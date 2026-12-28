@@ -3,9 +3,9 @@
 
 use r2_kernel::smath;
 use super::*;
-use r2_types::{na, rnum, EvalArg, R2Err, RVal, TypeInstance};
-use std::collections::HashMap;
-use std::sync::Arc;
+use super::input::Input;
+use super::report::{one, HTest};
+use r2_types::{na, EvalArg, R2Err, RVal};
 use crate::dist::{phi_upper, qnorm_approx};
 
 fn poly(c: &[f64], x: f64) -> f64 { c.iter().rev().fold(0.0, |s, &k| s * x + k) }
@@ -68,17 +68,11 @@ fn shapiro_wilk(x: &[f64]) -> (f64, f64) {
 }
 
 pub fn bi_shapiro_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let mut x = na::present_in(&first(a))?;
+    let q = Input::read("shapiro.test", a, &["x"])?;
+    let mut x = na::present(&q.reals("x")?);
     if !(3..=5000).contains(&x.len()) { return Err(runtime_err("sample size must be between 3 and 5000".into())); }
     x.sort_by(f64::total_cmp);
     if x[0] == x[x.len() - 1] { return Err(runtime_err("all 'x' values are identical".into())); }
     let (w, p) = shapiro_wilk(&x);
-
-    soutln!("\n  Shapiro-Wilk normality test\n");
-    soutln!("W = {}, p-value = {}", fmt_n(w), fmt_pval(p));
-
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("statistic"), rnum(w));
-    fields.insert(Arc::from("p.value"), rnum(p));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("shapiro.test"), fields }))
+    Ok(HTest { statistic: one("W", w), p, method: "Shapiro-Wilk normality test".into(), data: q.text("x"), ..Default::default() }.finish())
 }

@@ -348,6 +348,11 @@ impl Engine {
             ea.push(EvalArg { name: Some(Arc::from(".data.name")),
                               value: rstr(&crate::formula::fmt_expr(&args[0].value)) });
         }
+        // a test's report names its data as the call wrote them
+        if matches!(&f, RVal::BuiltinFn(n) if crate::test_calls::names_its_data(n)) {
+            let texts = self.written_args(args, env);
+            ea.push(texts);
+        }
         // `View(df)` titles its viewer with the expression, as R's does
         // (deparse(substitute(x))) — builtins only see values otherwise.
         if matches!(func, Expr::Symbol(n) if n.as_ref() == "View")
@@ -473,11 +478,9 @@ impl Engine {
 /// number. (`summary` does the same inside `bi_summary`.)
 pub(crate) fn is_htest_builtin(name: &str) -> bool {
     matches!(name,
-        "t.test" | "chisq.test" | "wilcox.test" | "var.test" | "ks.test" |
-        "fisher.test" | "cor.test" | "prop.test" | "binom.test" |
-        "oneway.test" | "kruskal.test" | "shapiro.test" | "bartlett.test" |
-        "poisson.test" | "hotelling.test" | "anova" | "aov" | "manova" |
+        "hotelling.test" | "anova" | "aov" | "manova" |
         "kmeans" | "lmer" | "plssem" | "rpart" | "rf" | "gbm" | "naive.bayes" | "knn" | "cv")
+        || crate::test_calls::names_its_data(name)
 }
 
 /// Functions whose value R returns invisibly — their result is not

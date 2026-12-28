@@ -46,8 +46,10 @@ fn a_missing_shape_is_an_error_not_a_default() {
 }
 
 #[test]
-fn a_non_central_beta_says_it_is_not_implemented() {
-    assert!(err("pbeta(0.5, 2, 3, ncp = 1)").contains("not implemented"));
+fn a_non_central_beta_is_there_for_pbeta_only() {
+    // sum(dpois(j, 0.5) * pbeta(0.5, 2 + j, 3)) in R
+    assert!((run("pbeta(0.5, 2, 3, ncp = 1)")[0] - 0.597790444818481).abs() < 1e-12);
+    assert!(err("dbeta(0.5, 2, 3, ncp = 1)").contains("non-central"));
     assert_eq!(run("pbeta(0.5, 2, 3, ncp = 0)"), run("pbeta(0.5, 2, 3)"));
 }
 

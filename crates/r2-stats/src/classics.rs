@@ -12,7 +12,7 @@ use r2_types::{EvalArg, R2Err, RVal, Real};
 
 use crate::betagamma::{ln1mexp, map_recycled, map_recycled_with};
 use crate::betatail::{pbeta_log_tails, BetaTails};
-use crate::dist::{flag, phi, phi_upper, pnorm_log_tails, qnorm_approx};
+use crate::dist::{flag, param_vec, phi, phi_upper, pnorm_log_tails, qnorm_approx};
 use crate::families::{d_out, discrete_q, is_whole, ln_db, p_in, pv, reached, reject_ncp, tail};
 use crate::htest::{bd0, ln_dpois_raw, pgamma_log_tails, stirlerr};
 use crate::tquantile::TQuantile;
@@ -144,7 +144,7 @@ pub fn bi_dbinom(a: &[EvalArg]) -> Result<RVal, R2Err> {
 }
 
 /// `P(X <= k)` and `P(X > k)` on the log scale: `I_{1-p}(n - k, k + 1)`.
-fn binom_tails(k: f64, n: f64, pb: f64) -> (f64, f64) {
+pub(crate) fn binom_tails(k: f64, n: f64, pb: f64) -> (f64, f64) {
     if k < 0.0 { return (f64::NEG_INFINITY, 0.0); }
     let k = (k + 1e-7).floor();
     if k >= n { return (0.0, f64::NEG_INFINITY); }
@@ -198,7 +198,7 @@ pub fn bi_dpois(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `P(X <= k)` and `P(X > k)` on the log scale: the two tails of the gamma,
 /// swapped, since `P(X <= k) = Q(k + 1, lambda)`.
-fn pois_tails(k: f64, l: f64) -> (f64, f64) {
+pub(crate) fn pois_tails(k: f64, l: f64) -> (f64, f64) {
     if k < 0.0 { return (f64::NEG_INFINITY, 0.0); }
     if !k.is_finite() || l == 0.0 { return (0.0, f64::NEG_INFINITY); }
     let (lp, lq) = pgamma_log_tails((k + 1e-7).floor() + 1.0, l);
@@ -235,6 +235,22 @@ fn df_param(a: &[EvalArg], f: &str) -> Result<Vec<Vec<Real>>, R2Err> {
     Ok(vec![pv(a, f, "df", 1, None)?])
 }
 
+/// A distribution function with `ncp` given and not 0: `tails` of the value
+/// and its parameters, `ncp` last. `None` for the central distribution.
+pub(crate) fn with_ncp(a: &[EvalArg], params: Vec<Vec<Real>>, pos: usize, tails: impl Fn(f64, &[f64]) -> (f64, f64) + Sync) -> Result<Option<RVal>, R2Err> {
+    let Some(ncp) = param_vec(a, "ncp", pos)?.filter(|n| n.iter().any(|v| *v != Some(0.0))) else { return Ok(None) };
+    let mut params = params;
+    params.push(ncp);
+    let (lower, logp) = (flag(a, "lower.tail", pos + 1, true), flag(a, "log.p", pos + 2, false));
+    map_recycled(a, &params, move |x, p| {
+        let (ncp, shapes) = (p[p.len() - 1], &p[..p.len() - 1]);
+        if x.is_nan() || !ncp.is_finite() || shapes.iter().any(|v| v.is_nan() || *v <= 0.0) { return f64::NAN; }
+        let (l, u) = tails(x, p);
+        let v = if lower { l } else { u };
+        if logp { smath::ln(v) } else { v }
+    }).map(Some)
+}
+
 /// `dt(x, df, ncp, log = FALSE)`, in Loader's form as R's, so large `df` and far
 /// tails do not overflow before they cancel.
 pub fn bi_dt(a: &[EvalArg]) -> Result<RVal, R2Err> {
@@ -263,6 +279,7 @@ pub fn bi_dt(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// value is the small probability, on the log scale so a far tail reaches past
 /// underflow.
 pub fn bi_pt(a: &[EvalArg]) -> Result<RVal, R2Err> {
+    if let Some(r) = with_ncp(a, vec![pv(a, "pt", "df", 1, None)?], 2, |x, p| crate::noncentral::t(x, p[0], p[1]))? { return Ok(r); }
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
     // I_y(1/2, n/2) at y = t^2 / (n + t^2) is P(|T| <= |t|)
     let setup = |p: &[f64]| (p[0] > 0.0 && p[0].is_finite()).then(|| BetaTails::new(0.5, p[0] / 2.0));
@@ -320,8 +337,9 @@ pub fn bi_qt(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// `pf(q, df1, df2, ncp, lower.tail = TRUE, log.p = FALSE)`: both tails from the
 /// beta, with `1 - x` formed directly as `df2 / (df1 q + df2)`.
 pub fn bi_pf(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    reject_ncp(a, "pf", 3, "F")?;
     let params = vec![pv(a, "pf", "df1", 1, None)?, pv(a, "pf", "df2", 2, None)?];
+    let off = |x: f64, p: &[f64]| if p[2] < 0.0 { (f64::NAN, f64::NAN) } else { crate::noncentral::f(x, p[0], p[1], p[2]) };
+    if let Some(r) = with_ncp(a, params.clone(), 3, off)? { return Ok(r); }
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
     let setup = |p: &[f64]| p.iter().all(|&v| v > 0.0 && v.is_finite()).then(|| BetaTails::new(p[0] / 2.0, p[1] / 2.0));
     map_recycled_with(a, &params, setup, move |q, p, beta| {

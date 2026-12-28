@@ -6,8 +6,9 @@ use super::wilcox::midranks;
 use super::*;
 use crate::dist::phi_upper;
 use r2_kernel::smath;
-use r2_types::{R2Err, RVal, TypeInstance};
-use std::collections::HashMap;
+use super::input::refuse;
+use super::report::{one, HTest};
+use r2_types::R2Err;
 
 /// P(T <= q) for the number of concordant pairs among n: the permutations of
 /// n by their number of inversions.
@@ -121,26 +122,11 @@ fn kendall(x: &[f64], y: &[f64], tail: Tail, exact: Option<bool>, correct: bool)
 }
 
 /// The test on complete pairs.
-pub(super) fn rank_cor_test(x: &[f64], y: &[f64], is_kendall: bool, tail: Tail, exact: Option<bool>, correct: bool) -> Result<RVal, R2Err> {
-    if x.len() < 2 { return Err(runtime_err("not enough finite observations".into())); }
+pub(super) fn rank_cor_test(x: &[f64], y: &[f64], is_kendall: bool, tail: Tail, exact: Option<bool>, correct: bool) -> Result<HTest, R2Err> {
+    if x.len() < 2 { return refuse("not enough finite observations"); }
     let (stat_name, stat, p, est_name, est, method) =
         if is_kendall { kendall(x, y, tail, exact, correct) } else { spearman(x, y, tail, exact, correct) };
-    let known = |v: f64, n: &str| RVal::Numeric(vec![r2_types::na::from_cell(v)].into(),
-        Attrs { names: Some(vec![Arc::from(n)]), ..Default::default() });
-    soutln!("\n  {}\n", method);
-    soutln!("{} = {}, p-value = {}", stat_name, fmt_n(stat), fmt_pval(p));
-    soutln!("alternative hypothesis: true {} is {} 0", est_name, tail.words());
-    soutln!("sample estimates:\n{:>9}\n{:>9}", est_name, fmt_n(est));
-    let mut fields = HashMap::new();
-    fields.insert(Arc::from("statistic"), known(stat, stat_name));
-    fields.insert(Arc::from("parameter"), RVal::Null);
-    fields.insert(Arc::from("p.value"), RVal::Numeric(vec![r2_types::na::from_cell(p)].into(), Attrs::default()));
-    fields.insert(Arc::from("estimate"), known(est, est_name));
-    fields.insert(Arc::from("null.value"), named(&[0.0], &[est_name]));
-    fields.insert(Arc::from("alternative"), rstr(tail.name()));
-    fields.insert(Arc::from("method"), rstr(method));
-    fields.insert(Arc::from("data.name"), rstr("x and y"));
-    let order = ["statistic", "parameter", "p.value", "estimate", "null.value", "alternative", "method", "data.name"];
-    fields.insert(Arc::from(".order"), RVal::Character(order.iter().map(|s| Some(Arc::from(*s))).collect(), Attrs::default()));
-    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("htest"), fields }))
+    Ok(HTest {
+        statistic: one(stat_name, stat), p, estimate: one(est_name, est), null: one(est_name, 0.0), method: method.into(), ..Default::default()
+    })
 }

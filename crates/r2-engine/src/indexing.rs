@@ -141,8 +141,8 @@ impl Engine {
             RVal::TypeInstance(inst) if matches!(idx, RVal::Character(..)) => {
                 let RVal::Character(cv, _) = idx else { unreachable!() };
                 let name = cv.first().cloned().flatten().unwrap_or_else(|| Arc::from(""));
-                inst.fields.get(name.as_ref()).cloned().ok_or_else(|| R2Err {
-                    msg: format!("subscript out of bounds: '{name}'"), kind: ErrKind::Runtime })
+                // no component of that name is NULL, as for any list
+                Ok(inst.fields.get(name.as_ref()).cloned().unwrap_or(RVal::Null))
             }
             RVal::DataFrame(df) => {
                 if let RVal::Character(cv, _) = idx {

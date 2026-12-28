@@ -11,3 +11,4 @@ r2-oracle = { path = "../r2-oracle" }
 r2-linalg = { path = "../r2-linalg" }
 r2-memory = { path = "../r2-memory" }
 r2-arrow  = { path = "../r2-arrow" }
+r2-numerics = { path = "../r2-numerics" }

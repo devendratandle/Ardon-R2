@@ -362,8 +362,9 @@ pub fn bi_dchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `pchisq(q, df, ncp = 0, lower.tail = TRUE, log.p = FALSE)`.
 pub fn bi_pchisq(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    no_ncp(a, "pchisq", 2)?;
     let df = chisq_df(a, "pchisq")?;
+    let off = |x: f64, p: &[f64]| if p[1] < 0.0 { (f64::NAN, f64::NAN) } else { crate::noncentral::chi_squared(x, p[0], p[1]) };
+    if let Some(r) = crate::classics::with_ncp(a, vec![df.clone()], 2, off)? { return Ok(r); }
     let (lower, logp) = (flag(a, "lower.tail", 3, true), flag(a, "log.p", 4, false));
     crate::betagamma::map_recycled_with(a, &[df], |p| GammaTails::of(p[0] / 2.0), move |x, p, tails| {
         if x.is_nan() || p[0].is_nan() || p[0] < 0.0 { return f64::NAN; }

@@ -347,3 +347,6 @@ mod chisq_properties {
         assert_eq!(chi_sq_quantile(f64::NEG_INFINITY, 3.0, true), 0.0);    // p = 0
     }
 }
+
+/// ln C(n, k)
+pub(crate) fn ln_choose(n: f64, k: f64) -> f64 { ln_gamma(n + 1.0) - ln_gamma(k + 1.0) - ln_gamma(n - k + 1.0) }

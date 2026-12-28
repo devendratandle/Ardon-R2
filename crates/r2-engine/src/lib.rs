@@ -101,7 +101,8 @@ mod assign;
 mod fusion;
 mod formula_eval;
 mod formula_call;  // lm(y ~ x, data = df) and friends: the formula interface
-mod special_forms; // NSE calls intercepted before argument evaluation
+mod special_forms;
+mod test_calls; // NSE calls intercepted before argument evaluation
 mod s3;            // UseMethod, NextMethod, and methods for builtins and operators
 mod call;          // call_fn: builtins, closures, type constructors
 mod lazy;          // lazy expression parameters, capture.output

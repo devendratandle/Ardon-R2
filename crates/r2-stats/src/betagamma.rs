@@ -267,17 +267,23 @@ pub fn bi_qgamma(a: &[EvalArg]) -> Result<RVal, R2Err> {
     })
 }
 
-/// `shape1` and `shape2`. A non-central request is an error, not a silently
-/// central answer.
-fn beta_params(a: &[EvalArg], f: &str) -> Result<Vec<Vec<Real>>, R2Err> {
+/// `shape1` and `shape2`.
+fn beta_shapes(a: &[EvalArg], f: &str) -> Result<Vec<Vec<Real>>, R2Err> {
     let s1 = param_vec(a, "shape1", 1)?.ok_or_else(|| missing(f, "shape1"))?;
     let s2 = param_vec(a, "shape2", 2)?.ok_or_else(|| missing(f, "shape2"))?;
+    Ok(vec![s1, s2])
+}
+
+/// The shapes, where a non-central request is an error, not a silently
+/// central answer.
+fn beta_params(a: &[EvalArg], f: &str) -> Result<Vec<Vec<Real>>, R2Err> {
+    let shapes = beta_shapes(a, f)?;
     if let Some(n) = param_vec(a, "ncp", 3)? {
         if n.iter().any(|r| r.map(|x| x != 0.0).unwrap_or(false)) {
             return Err(R2Err { msg: format!("{f}: the non-central beta (ncp != 0) is not implemented"), kind: ErrKind::Runtime });
         }
     }
-    Ok(vec![s1, s2])
+    Ok(shapes)
 }
 
 /// Which limit a beta with a zero or infinite shape is: all its mass at 0, at
@@ -318,7 +324,9 @@ pub fn bi_dbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `pbeta(q, shape1, shape2, ncp = 0, lower.tail = TRUE, log.p = FALSE)`.
 pub fn bi_pbeta(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let params = beta_params(a, "pbeta")?;
+    let params = beta_shapes(a, "pbeta")?;
+    let off = |x: f64, p: &[f64]| if p[2] < 0.0 { (f64::NAN, f64::NAN) } else { crate::noncentral::beta(x, 1.0 - x, p[0], p[1], p[2]) };
+    if let Some(r) = crate::classics::with_ncp(a, params.clone(), 3, off)? { return Ok(r); }
     let (lower, logp) = (flag(a, "lower.tail", 4, true), flag(a, "log.p", 5, false));
     let setup = |p: &[f64]| p.iter().all(|&v| v > 0.0 && v.is_finite()).then(|| BetaTails::new(p[0], p[1]));
     map_recycled_with(a, &params, setup, move |q, p, beta| {
