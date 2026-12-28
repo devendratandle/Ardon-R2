@@ -135,7 +135,7 @@ fn combine(leaves: &[RVal]) -> RVal {
                 }
             }
         }
-        return RVal::Factor(Factor { codes, levels, ordered: false });
+        return RVal::Factor(Factor { codes, levels, ordered: false, contrasts: None });
     }
     let leaves: Vec<RVal> = leaves.iter().map(plain).collect();
     let d = Attrs::default;

@@ -3,8 +3,8 @@
 //!
 //! The formula code hands each term over as one right-side entry; an
 //! interaction `a:b` is an entry whose value lists `~interaction` and then
-//! its variables. `design` expands every term to its columns (treatment
-//! contrasts; an interaction is the product of its variables' columns, the
+//! its variables. `design` expands every term to its columns (a factor by
+//! its contrasts, `contrasts.rs`; an interaction is the product of its variables' columns, the
 //! first varying fastest, as `model.matrix` orders them) and records which
 //! term each column belongs to (R's `assign`).
 //!
@@ -25,6 +25,10 @@ pub struct Design {
     /// For each column, the index of its term in `terms` (0-based).
     pub assign: Vec<usize>,
     pub terms: Vec<String>,
+    /// The variables of each term.
+    pub vars: Vec<Vec<String>>,
+    /// For each column, the coefficient of each of its term's variables.
+    pub parts: Vec<Vec<String>>,
     /// False for `y ~ x - 1` or `y ~ 0 + x`.
     pub intercept: bool,
 }
@@ -68,22 +72,22 @@ fn key(names: &[&str]) -> Vec<String> { let mut k: Vec<String> = names.iter().ma
 /// an intercept), else by indicators: R's marginality rule, which gives
 /// `subject:B` 12 columns in `Error(subject/B)` where contrasts alone give 10.
 fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)], keys: &[Vec<String>], intercept: bool)
-    -> Result<(Vec<Vec<f64>>, Vec<String>), R2Err>
+    -> Result<(Vec<Vec<f64>>, Vec<Vec<String>>), R2Err>
 {
     let vars: Vec<(&str, &RVal)> = parts.iter().filter(|(n, _)| n.as_deref() != Some("~interaction"))
         .map(|(n, v)| (n.as_deref().unwrap_or("x"), v)).collect();
     let mut cols: Vec<Vec<f64>> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
+    let mut names: Vec<Vec<String>> = Vec::new();
     for (i, (n, v)) in vars.iter().enumerate() {
         let others: Vec<&str> = vars.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (m, _))| *m).collect();
         let margin_present = if others.is_empty() { intercept } else { keys.contains(&key(&others)) };
         let (vc, vn) = if is_factor(v) && !margin_present { indicator_columns(n, v)? } else { variable_columns(n, v)? };
-        if cols.is_empty() { cols = vc; names = vn; continue; }
+        if cols.is_empty() { cols = vc; names = vn.into_iter().map(|n| vec![n]).collect(); continue; }
         let (mut nc, mut nn) = (Vec::new(), Vec::new());
         for (b, bn) in vc.iter().zip(&vn) {
             for (a, an) in cols.iter().zip(&names) {
                 nc.push(a.iter().zip(b).map(|(x, y)| x * y).collect());
-                nn.push(format!("{an}:{bn}"));
+                nn.push(an.iter().chain([bn]).cloned().collect());
             }
         }
         cols = nc;
@@ -94,12 +98,14 @@ fn interaction_columns(parts: &[(Option<Arc<str>>, RVal)], keys: &[Vec<String>],
 
 /// The design of a formula's right side (without the intercept column).
 pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
-    let mut d = Design { cols: Vec::new(), names: Vec::new(), assign: Vec::new(), terms: Vec::new(), intercept: true };
-    let add = |d: &mut Design, term: String, (cols, names): (Vec<Vec<f64>>, Vec<String>)| {
+    let mut d = Design { cols: Vec::new(), names: Vec::new(), assign: Vec::new(), terms: Vec::new(), vars: Vec::new(), parts: Vec::new(), intercept: true };
+    let add = |d: &mut Design, term: String, vars: Vec<String>, (cols, parts): (Vec<Vec<f64>>, Vec<Vec<String>>)| {
         let t = d.terms.len();
         d.terms.push(term);
-        for (c, n) in cols.into_iter().zip(names) { d.cols.push(c); d.names.push(n); d.assign.push(t); }
+        d.vars.push(vars);
+        for (c, p) in cols.into_iter().zip(parts) { d.cols.push(c); d.names.push(p.join(":")); d.parts.push(p); d.assign.push(t); }
     };
+    let single = |(cols, names): (Vec<Vec<f64>>, Vec<String>)| (cols, names.into_iter().map(|n| vec![n]).collect());
     match rhs {
         RVal::List(items, _) => {
             // First pass: the intercept and every term's variables, for the
@@ -120,9 +126,9 @@ pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
             for (i, (name, val)) in items.iter().enumerate() {
                 if name.as_deref().map(|s| s.starts_with('~')).unwrap_or(false) { continue; }
                 let term = name.as_deref().map(str::to_string).unwrap_or(format!("x{}", i + 1));
-                let cols = match val {
+                let (vars, cols) = match val {
                     RVal::List(inner, _) if inner.first().and_then(|x| x.0.as_deref()) == Some("~interaction") =>
-                        interaction_columns(inner, &keys, d.intercept)?,
+                        (inner.iter().skip(1).map(|(n, _)| n.as_deref().unwrap_or("x").to_string()).collect(), interaction_columns(inner, &keys, d.intercept)?),
                     other => {
                         let (n, v) = match other {
                             RVal::List(inner, _) if !inner.is_empty() =>
@@ -133,14 +139,15 @@ pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
                         // indicators (all its levels).
                         let full = is_factor(v) && !d.intercept && !factor_seen;
                         if is_factor(v) { factor_seen = true; }
-                        if full { indicator_columns(&n, v)? } else { variable_columns(&n, v)? }
+                        let cols = single(if full { indicator_columns(&n, v)? } else { variable_columns(&n, v)? });
+                        (vec![n], cols)
                     }
                 };
-                add(&mut d, term, cols);
+                add(&mut d, term, vars, cols);
             }
         }
         RVal::Null => {}
-        v => { let c = variable_columns("x1", v)?; add(&mut d, "x1".into(), c); }
+        v => { let c = single(variable_columns("x1", v)?); add(&mut d, "x1".into(), vec!["x1".into()], c); }
     }
     Ok(d)
 }
@@ -148,8 +155,18 @@ pub fn design(rhs: &RVal) -> Result<Design, R2Err> {
 pub struct Sequential {
     pub term_df: Vec<usize>,
     pub term_ss: Vec<f64>,
+    /// Each kept column's term and its effect squared, in the fit's order.
+    pub column_ss: Vec<(usize, usize, f64)>,
     pub resid_df: usize,
     pub resid_ss: f64,
+}
+
+/// The fit of `y` on [1, cols], as R's `lm.fit` makes it.
+pub fn least_squares(y: &[f64], cols: &[Vec<f64>], intercept: bool) -> r2_linalg::linpack::LeastSquares {
+    let n = y.len();
+    let mut x = if intercept { vec![1.0; n] } else { Vec::with_capacity(n * cols.len()) };
+    for c in cols { x.extend_from_slice(c); }
+    r2_linalg::linpack::dqrls(&x, n, cols.len() + intercept as usize, y, 1e-7)
 }
 
 /// Type I sums of squares of `y` on [1, cols], terms in order.
@@ -158,9 +175,8 @@ pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usi
     // effects squared, summed by term, are the sequential sums of squares.
     let n = y.len();
     let off = intercept as usize;
-    let mut x = if intercept { vec![1.0; n] } else { Vec::with_capacity(n * cols.len()) };
-    for c in cols { x.extend_from_slice(c); }
-    let fit = r2_linalg::linpack::dqrls(&x, n, cols.len() + off, y, 1e-7);
+    let fit = least_squares(y, cols, intercept);
+    let mut column_ss = Vec::new();
     let mut term_df = vec![0usize; nterms];
     let mut term_ss = vec![0.0; nterms];
     for (k, j) in fit.kept().into_iter().enumerate() {
@@ -168,9 +184,10 @@ pub fn sequential_ss(y: &[f64], cols: &[Vec<f64>], assign: &[usize], nterms: usi
         let t = assign[j - off];
         term_df[t] += 1;
         term_ss[t] += fit.effects[k] * fit.effects[k];
+        column_ss.push((t, j - off, fit.effects[k] * fit.effects[k]));
     }
     let resid_ss = fit.effects[fit.rank..].iter().map(|v| v * v).sum();
-    Sequential { term_df, term_ss, resid_df: n - fit.rank, resid_ss }
+    Sequential { term_df, term_ss, column_ss, resid_df: n - fit.rank, resid_ss }
 }
 
 /// The table as R's columns: rows are the terms (a term whose columns were
@@ -290,13 +307,7 @@ pub fn aov_multi(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// takes them: the predictor columns (no intercept column), their names
 /// with `(Intercept)` first when the model has one, and whether it does.
 pub fn model_columns(rhs: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>, bool), R2Err> {
-    let d = match rhs {
-        RVal::List(..) | RVal::Null => design(rhs)?,
-        v => {
-            let (cols, names) = variable_columns("x1", v)?;
-            Design { assign: vec![0; cols.len()], cols, names, terms: vec!["x1".into()], intercept: true }
-        }
-    };
+    let d = design(rhs)?;
     let intercept = d.intercept;
     let (cols, names) = d.into_columns();
     Ok((cols, names, intercept))

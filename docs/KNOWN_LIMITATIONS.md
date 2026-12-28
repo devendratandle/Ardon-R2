@@ -173,6 +173,10 @@ answer `class()` more simply than in R:
 
 - **The models leave out rows with a missing value**, where R's `rpart`
   keeps them through surrogate splits and `randomForest` stops with an error.
+- **Contrasts**: `options()` knows only `contrasts`; `summary(aov, split = )` is not
+  there for a fit with an `Error()` term, and `contrast()` not for `glm` and `lmer`.
+  `model.matrix()` has no `assign` attribute. In `contrast()` a covariate written as an
+  expression, such as `log(x)`, is held at the mean of the expression.
 - **Not in the tree models yet**: surrogate splits, `$variable.importance` and the
   cross-validated columns of `rpart`'s `$cptable`, `prune`; proximity and forests without a
   response in `randomForest`.

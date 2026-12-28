@@ -10,7 +10,7 @@ use super::adjust::{adjust, METHODS};
 use super::input::{refuse, Input};
 use super::options::Tail;
 use super::report::{format_all, format_one, format_pvals, object};
-use super::samples::{pooled, pooled_ranks, rank_variance, se_shared, welch, Sample};
+use super::samples::{pooled, pooled_ranks, rank_variance, se_contrast, se_shared, welch, Sample};
 use super::*;
 use crate::dist::phi_upper;
 use crate::term_means::{fitted_means, FittedMeans, TermMeans};
@@ -21,10 +21,10 @@ const SQRT_2: f64 = std::f64::consts::SQRT_2;
 
 /// One comparison: the difference, its interval and its p-value.
 #[derive(Clone, Copy)]
-struct Pair { diff: f64, lo: f64, hi: f64, p: f64 }
+pub(super) struct Pair { pub diff: f64, pub lo: f64, pub hi: f64, pub p: f64 }
 
 /// What the t statistic of a pair is judged by.
-enum Judge {
+pub(super) enum Judge {
     /// Student's t: each pair on its own (Fisher's LSD).
     Alone,
     /// Student's t, for so many pairs at once.
@@ -49,7 +49,7 @@ impl Judge {
     }
     /// The t whose p-value is `alpha`: the half width of an interval in
     /// standard errors.
-    fn critical(&self, alpha: f64, df: f64) -> f64 {
+    pub(super) fn critical(&self, alpha: f64, df: f64) -> f64 {
         match self {
             Judge::Alone => -qt(alpha / 2.0, df),
             Judge::Bonferroni(pairs) => Judge::Alone.critical(alpha / pairs, df),
@@ -62,7 +62,7 @@ impl Judge {
         }
     }
     /// A pair from its difference and standard error, given the critical t.
-    fn pair(&self, diff: f64, se: f64, df: f64, critical: f64) -> Pair {
+    pub(super) fn pair(&self, diff: f64, se: f64, df: f64, critical: f64) -> Pair {
         let one_sided = |t: Tail| matches!(self, Judge::Control { tail, .. } if *tail == t);
         Pair {
             diff, p: self.p(diff / se, df),
@@ -77,7 +77,7 @@ struct Compared { term: String, rows: Vec<String>, pairs: Vec<Pair>, of: Vec<(us
 
 /// Every pair of `labels`, the later minus the earlier, first against the
 /// first, as the lower triangle of a table reads.
-fn every_pair(k: usize) -> Vec<(usize, usize)> { (0..k).flat_map(|j| (j + 1..k).map(move |i| (i, j))).collect() }
+pub(super) fn every_pair(k: usize) -> Vec<(usize, usize)> { (0..k).flat_map(|j| (j + 1..k).map(move |i| (i, j))).collect() }
 
 impl Compared {
     fn new(term: &str, labels: &[String], means: &[f64], of: Vec<(usize, usize)>, pairs: Vec<Pair>) -> Compared {
@@ -98,7 +98,8 @@ impl Compared {
 
 /// The result: a matrix for each term, and what `cld` needs to read it.
 fn result(class: &str, all: Vec<Compared>, cols: &[&str], intervals: bool, more: Vec<(&str, RVal)>) -> RVal {
-    let groups: Vec<_> = all.iter().map(|c| {
+    // contrasts of several means say nothing about each pair
+    let groups: Vec<_> = all.iter().filter(|c| !c.of.is_empty()).map(|c| {
         let k = c.labels.len();
         let mut p = Matrix::new(vec![1.0; k * k], k, k);
         for (&(i, j), v) in c.of.iter().zip(&c.pairs) { p.data[j * k + i] = v.p; p.data[i * k + j] = v.p; }
@@ -108,7 +109,7 @@ fn result(class: &str, all: Vec<Compared>, cols: &[&str], intervals: bool, more:
     let mut parts: Vec<(&str, RVal)> = all.iter().map(|c| (c.term.as_str(), RVal::Matrix(c.matrix(cols, intervals, |p| p)))).collect();
     parts.extend(more);
     let RVal::TypeInstance(mut inst) = object(class, parts) else { return RVal::Null };
-    inst.fields.insert(Arc::from(".groups"), RVal::list(groups));
+    if !groups.is_empty() { inst.fields.insert(Arc::from(".groups"), RVal::list(groups)); }
     RVal::TypeInstance(inst)
 }
 
@@ -216,9 +217,20 @@ pub fn bi_post_hoc_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     post_hoc("PostHocTest", &q, method)
 }
 
-/// `ScheffeTest(x, which, conf.level = 0.95)`.
+/// Scheffe's judgement of the contrasts given in place of the pairs.
+fn contrasted(t: &TermMeans, given: &RVal, ms: f64, df: f64, judge: &Judge, conf: f64) -> Result<Compared, R2Err> {
+    let critical = judge.critical(1.0 - conf, df);
+    let (rows, pairs) = super::contrast::weights(given, &t.labels)?.into_iter().map(|(name, w)| {
+        let diff = w.iter().zip(&t.means).map(|(w, m)| w * m).sum();
+        (name, judge.pair(diff, se_contrast(ms, w.iter().copied().zip(t.n.iter().copied())), df, critical))
+    }).unzip();
+    Ok(Compared { term: t.term.clone(), rows, pairs, of: Vec::new(), labels: t.labels.clone(), means: t.means.clone() })
+}
+
+/// `ScheffeTest(x, which, contrasts, conf.level = 0.95)`: every pair, or the
+/// contrasts in the columns of a matrix.
 pub fn bi_scheffe_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    post_hoc("ScheffeTest", &Input::read("ScheffeTest", a, &["x", "which", "conf.level", "..."])?, "scheffe")
+    post_hoc("ScheffeTest", &Input::read("ScheffeTest", a, &["x", "which", "contrasts", "conf.level", "..."])?, "scheffe")
 }
 
 fn post_hoc(fname: &str, q: &Input, method: &str) -> Result<RVal, R2Err> {
@@ -227,7 +239,9 @@ fn post_hoc(fname: &str, q: &Input, method: &str) -> Result<RVal, R2Err> {
     let (df, ms) = (m.resid_df, m.resid_ss / m.resid_df);
     let ranges = matches!(method, "hsd" | "newmankeuls" | "duncan");
     if ranges && df < 2.0 { return refuse(format!("{fname}: the studentized range needs 2 residual degrees of freedom")); }
-    let all: Vec<Compared> = m.terms.iter().map(|t| match method {
+    let given = if fname == "ScheffeTest" { q.value("contrasts") } else { None };
+    let all: Vec<Compared> = m.terms.iter().map(|t| Ok(match method {
+        "scheffe" if given.is_some() => contrasted(t, given.unwrap_or(&RVal::Null), ms, df, &Judge::Scheffe(t.means.len() as f64), conf)?,
         "hsd" => hsd(t, ms, df, conf),
         "newmankeuls" | "duncan" => stepwise(t, ms, df, method == "duncan"),
         _ => {
@@ -236,7 +250,7 @@ fn post_hoc(fname: &str, q: &Input, method: &str) -> Result<RVal, R2Err> {
             let judge = match method { "scheffe" => Judge::Scheffe(k), "bonferroni" => Judge::Bonferroni(of.len() as f64), _ => Judge::Alone };
             compared(t, of, ms, df, &judge, conf)
         }
-    }).collect();
+    })).collect::<Result<_, R2Err>>()?;
     let title = match method {
         "hsd" => "Tukey HSD", "bonferroni" => "Bonferroni", "lsd" => "Fisher LSD", "scheffe" => "Scheffe Test",
         "newmankeuls" => "Newman-Keuls", _ => "Duncan's new multiple range test",

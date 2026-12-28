@@ -70,7 +70,8 @@ impl Engine {
             "with" if args.len() >= 2 => self.nse_with(args, env)?,
             "switch" if !args.is_empty() => self.nse_switch(args, env)?,
             "curve" if !args.is_empty() => self.nse_curve(args, env)?,
-            "lm" | "glm" | "t.test" | "rpart" | "rf" | "randomForest" | "nnet" | "svm" | "gbm" | "cv" | "aov" | "manova"
+            "C" if args.len() > 1 => return self.nse_c(args, env),
+            "lm" | "glm" | "model.matrix" | "t.test" | "rpart" | "rf" | "randomForest" | "nnet" | "svm" | "gbm" | "cv" | "aov" | "manova"
                 | "lmer" | "aggregate" | "boxplot" => return self.formula_call(fname, func, args, env),
             _ if crate::test_calls::is_formula_test(fname) => return self.formula_call(fname, func, args, env),
             "system.time" if !args.is_empty() => self.nse_system_time(&args[0].value, env)?,
@@ -88,6 +89,20 @@ impl Engine {
             _ => return Ok(None),
         };
         Ok(Some(v))
+    }
+
+    /// `C(f, sum)`: the second argument, written as one of R's five short
+    /// names, is that contrast function and not the variable `sum`.
+    fn nse_c(&mut self, args: &[CallArg], env: &EnvRef) -> Result<Option<RVal>, R2Err> {
+        let Some(at) = args.iter().position(|a| a.name.as_deref() == Some("contr")).or(args[1].name.is_none().then_some(1)) else { return Ok(None) };
+        let Expr::Symbol(s) = &args[at].value else { return Ok(None) };
+        if !matches!(s.as_ref(), "treatment" | "sum" | "helmert" | "poly" | "SAS") { return Ok(None); }
+        let mut ea = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let value = if i == at { RVal::BuiltinFn(Arc::from(format!("contr.{s}"))) } else { self.eval_in(&a.value, env)? };
+            ea.push(EvalArg { name: a.name.clone(), value });
+        }
+        builtins::contrasts::bi_c_contrasts(self, &ea, env).map(Some)
     }
 
     /// library(stats), detach(stats), require(stats) accept bare symbols:

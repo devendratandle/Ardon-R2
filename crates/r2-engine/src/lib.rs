@@ -53,6 +53,7 @@ pub fn __rerr(s: &str) { r2_types::out::rerr(s); }
 
 mod builtins;
 use builtins::cells::*;
+use builtins::contrasts::*;
 use builtins::core::*;
 use builtins::math_extra::*;
 use builtins::env_access::*;
@@ -156,6 +157,9 @@ pub struct Engine {
     /// What `library()` put in reach: between the workspace and `base`.
     attached: EnvRef,
     pub(crate) warnings: Vec<String>,
+    /// `options(contrasts =)`, for unordered and ordered factors; NULL when
+    /// it was never set.
+    pub(crate) contrasts: [RVal; 2],
     /// Active `tryCatch(..., warning = )` handlers: while above zero, a
     /// warning raised by a builtin unwinds as `ErrKind::Warning` (call.rs).
     pub(crate) warn_catch: usize,
@@ -295,6 +299,7 @@ impl Engine {
             methods: self.methods.clone(),
             packages: self.packages.clone(), attached: self.attached.clone(),
             warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
+            contrasts: self.contrasts.clone(),
             // Carry the caller's frame stack (Arc clones — frames are shared
             // live envs guarded by RwLock) so a mapped closure still sees
             // enclosing-function locals. Pure map closures only read.
@@ -381,7 +386,7 @@ impl Engine {
                 paths
             },
             installed: HashMap::new(),
-            types: HashMap::new(), methods: HashMap::new(), packages: Vec::new(), attached, warnings: Vec::new(), warn_catch: 0, quiet_messages: 0,
+            types: HashMap::new(), methods: HashMap::new(), packages: Vec::new(), attached, warnings: Vec::new(), warn_catch: 0, quiet_messages: 0, contrasts: [RVal::Null, RVal::Null],
             frames: Vec::new(),
             jit_cache: HashMap::new(),
             jit_enabled: std::env::var("R2_JIT").map(|v| v != "0").unwrap_or(true),

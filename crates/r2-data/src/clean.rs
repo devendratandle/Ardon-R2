@@ -163,7 +163,7 @@ fn gather_col(col: &RVal, idx: &[u32]) -> RVal {
         RVal::Factor(f) => RVal::Factor(r2_types::Factor {
             codes: idx.iter().map(|&i| opt(i).and_then(|i| f.codes.get(i).copied()).flatten()).collect(),
             levels: f.levels.clone(),
-            ordered: f.ordered,
+            ordered: f.ordered, contrasts: f.contrasts.clone(),
         }),
         _ => col.clone(),
     }

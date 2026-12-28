@@ -233,7 +233,7 @@ fn deserialize_rval(s: &str) -> Option<RVal> {
             let codes = parts.next()?.split(',').filter(|c| !c.is_empty())
                 .map(|c| c.parse::<u32>().ok().map(|k| k - 1)).collect();
             let ordered = parts.next() == Some("T");
-            Some(RVal::Factor(Factor { codes, levels, ordered }))
+            Some(RVal::Factor(Factor { codes, levels, ordered, contrasts: None }))
         }
         'M' => {
             // Matrix: M:nrow:ncol:data

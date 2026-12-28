@@ -8,6 +8,7 @@ use crate::Engine;
 macro_rules! from {
     ($module:path: $($name:ident)*) => { $(pub(crate) fn $name(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { use $module as m; m::$name(a) })* };
 }
+pub(crate) use from;
 from! { r2_ml::cluster: bi_dist bi_as_dist bi_hclust bi_cutree bi_cophenetic }
 from! { r2_ml::trees::single: bi_rpart bi_rpart_control }
 from! { r2_ml::trees::forest: bi_random_forest bi_importance }

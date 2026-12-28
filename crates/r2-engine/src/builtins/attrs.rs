@@ -6,13 +6,9 @@ use std::sync::Arc;
 use r2_types::*;
 
 use super::attr_access::set_one_attr;
+use super::cells::assigned;
 use super::core::str_vec;
 use crate::{err, gv, Engine};
-
-/// The value being assigned to a replacement function.
-fn assigned(a: &[EvalArg]) -> RVal {
-    a.iter().find(|x| x.name.as_deref() == Some("value")).map(|x| x.value.clone()).unwrap_or_else(|| gv(a, 1))
-}
 
 /// A classed result of a builtin (`lm`, `htest`, `qr`) as against a type the
 /// user declared with `type`, or an out-of-core column: only the first is a list

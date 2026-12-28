@@ -70,8 +70,8 @@ pub(crate) fn bi_manova(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     r2_stats::multivariate::bi_manova(a)
 }
 // Phase R.S.3 — linear mixed-effects model (random intercept)
-pub(crate) fn bi_lmer(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    r2_stats::mixed::bi_lmer(a)
+pub(crate) fn bi_lmer(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_stats::mixed::bi_lmer(&super::contrasts::coded(e, a, "contrasts", env)?)
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -485,7 +485,13 @@ pub(crate) fn bi_coef(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
         RVal::TypeInstance(inst) if inst.type_name.as_ref() == "lm" || inst.type_name.as_ref() == "glm" => {
             inst.fields.get("coefficients").cloned().ok_or(R2Err{msg:"no coefficients".into(),kind:ErrKind::Runtime})
         }
-        _ => err!(Runtime, "coef() needs an lm or glm object"),
+        RVal::TypeInstance(inst) if inst.type_name.as_ref() == "aov" => {
+            // R's coef.aov leaves out what the fit could not estimate
+            let Some(RVal::Numeric(b, at)) = super::contrasts::as_lm(inst)?.fields.remove("coefficients") else { return err!(Runtime, "no coefficients") };
+            let kept: Vec<usize> = (0..b.len()).filter(|&i| b[i].is_some()).collect();
+            Ok(take(&RVal::Numeric(b, at), &kept))
+        }
+        _ => err!(Runtime, "coef() needs an lm, glm or aov object"),
     }
 }
 
@@ -768,8 +774,8 @@ pub(crate) fn bi_exists(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 // glm() — Generalized Linear Model (logistic regression via IRLS)
 // ═══════════════════════════════════════════════════════════════════════
 
-pub(crate) fn bi_glm(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let mut fit = r2_stats::models::bi_glm(a)?;
+pub(crate) fn bi_glm(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    let mut fit = r2_stats::models::bi_glm(&super::contrasts::coded(e, a, "contrasts", env)?)?;
     // glm.fit's warnings travel on the fit; they belong on the warning list.
     if let RVal::TypeInstance(inst) = &mut fit {
         if let Some(RVal::Character(w, _)) = inst.fields.remove(".warnings") {

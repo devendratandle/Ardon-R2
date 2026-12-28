@@ -35,7 +35,7 @@ fn strata(q: &Input) -> Result<(Strata, String), R2Err> {
     if f.codes.len() != g.codes.len() || f.codes.len() != h.codes.len() { return refuse("'x', 'y', and 'z' must have the same length"); }
     // the rows known in all three, then the levels they use
     let known: Vec<usize> = (0..f.codes.len()).filter(|&i| f.codes[i].is_some() && g.codes[i].is_some() && h.codes[i].is_some()).collect();
-    let cut = |f: &Factor| Factor { codes: known.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: false }.drop_unused();
+    let cut = |f: &Factor| Factor { codes: known.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: false, contrasts: None }.drop_unused();
     let (f, g, h) = (cut(&f), cut(&g), cut(&h));
     let (rows, cols) = (f.levels.len(), g.levels.len());
     if rows < 2 || cols < 2 { return refuse("'x' and 'y' must have at least 2 levels"); }

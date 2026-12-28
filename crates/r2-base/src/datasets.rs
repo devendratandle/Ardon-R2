@@ -198,7 +198,7 @@ fn factor(o: &Obj, ordered: bool) -> RVal {
         _ => Vec::new(),
     };
     let levels = o.attr("levels").map(names_of).unwrap_or_default();
-    RVal::Factor(Factor { codes, levels, ordered })
+    RVal::Factor(Factor { codes, levels, ordered, contrasts: None })
 }
 
 /// A numeric array with exactly two dimensions becomes a `Matrix`.

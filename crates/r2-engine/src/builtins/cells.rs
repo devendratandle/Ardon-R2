@@ -80,7 +80,7 @@ pub(crate) fn bi_as_matrix(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
 }
 
 /// The `value` of a replacement function.
-fn assigned(a: &[EvalArg]) -> RVal {
+pub(crate) fn assigned(a: &[EvalArg]) -> RVal {
     gn(a, "value").or_else(|| a.iter().filter(|x| x.name.is_none()).nth(1).map(|x| x.value.clone())).unwrap_or(RVal::Null)
 }
 

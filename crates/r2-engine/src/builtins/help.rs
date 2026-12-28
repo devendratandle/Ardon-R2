@@ -392,6 +392,7 @@ fn explicit_help(topic: &str) -> Option<&'static str> {
         "anyNA" => "anyNA(x)\n  TRUE when x holds a missing value: a vector, matrix or data frame.\n  Example: anyNA(c(1, NA))",
         "dim<-" => "dim(x) <- c(nrow, ncol)\n  Lay the elements of x out as a matrix, column by column; NULL makes it\n  a plain vector again.\n  Example: x <- 1:6; dim(x) <- c(2, 3)",
         "dimnames<-" => "dimnames(x) <- list(rows, columns)\n  Name the rows and columns of a matrix; NULL in either place leaves that\n  side unnamed.\n  Example: m <- matrix(1:4, 2); dimnames(m) <- list(c(\"a\", \"b\"), NULL)",
+        "contrasts<-" => "contrasts(f) <- value\ncontrasts(f, how.many) <- value\n  Set how a factor enters a model: a name (\"contr.sum\"), a contrast\n  function, a matrix with a row for each level, or NULL for the usual.\n  Example: contrasts(f) <- \"contr.sum\"; lm(y ~ f)",
         "names<-" | "colnames<-" | "rownames<-" => "names(x) <- value, colnames(x) <- value, rownames(x) <- value\n  Replacement forms: set names on a vector/list, or the column/row\n  names of a data frame or matrix. Nested use works: names(x)[2] <- \"b\"",
         "chol" => "chol(x)\n  Cholesky factor of a symmetric positive-definite matrix: the upper\n  triangular R with t(R) %*% R == x.\n  Example: chol(crossprod(matrix(c(2, 1, 1, 3), 2)))",
         "is.ordered" =>"is.ordered(x)\n  TRUE for an ordered factor (factor(..., ordered = TRUE)).\n  Example: is.ordered(factor(c(\"s\", \"m\"), ordered = TRUE))",

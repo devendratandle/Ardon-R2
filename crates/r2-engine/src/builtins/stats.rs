@@ -225,8 +225,8 @@ pub(crate) fn bi_qpois(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 pub(crate) fn bi_density(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::dist::bi_density(a) }
 
 // ─── models / hypothesis tests / time series ────────────────────────
-pub(crate) fn bi_lm(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    r2_stats::models::bi_lm(a)
+pub(crate) fn bi_lm(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_stats::models::bi_lm(&super::contrasts::coded(e, a, "contrasts", env)?)
 }
 pub(crate) fn bi_plssem(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     r2_stats::plssem::bi_plssem(a)
@@ -336,7 +336,9 @@ pub(crate) fn bi_colMeans(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
 
 // ── aov() / anova() and the hypothesis tests ─────────────────────────
 
-pub(crate) fn bi_aov(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> { r2_stats::models::bi_aov(a) }
+pub(crate) fn bi_aov(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal, R2Err> {
+    r2_stats::models::bi_aov(&super::contrasts::coded(e, a, "contrasts", env)?)
+}
 
 pub(crate) fn bi_anova(_e: &mut Engine, a: &[EvalArg], _env: &EnvRef) -> Result<RVal, R2Err> { r2_stats::anova::bi_anova(a) }
 

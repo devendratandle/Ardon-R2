@@ -1,4 +1,4 @@
-# Ardon-R2 Function Reference — 636 Built-in Functions and Operators
+# Ardon-R2 Function Reference — 649 Built-in Functions and Operators
 
 ## Core (105)
 ```
@@ -261,7 +261,7 @@ cophenetic(x)  The height at which each pair joins in an hclust() tree
 rect.hclust(tree, k, border="red")  Boxes round k clusters of a drawn dendrogram
 TukeyHSD(x, which, ordered=FALSE, conf.level=0.95)  Tukey's honest significant differences between the means of each factor of an aov() fit
 PostHocTest(x, which, method="hsd", conf.level=0.95)  Every pair of means of an aov() fit: hsd, bonferroni, lsd, scheffe, newmankeuls or duncan
-ScheffeTest(x, which, conf.level=0.95)  Scheffe's test of every pair of means of an aov() fit
+ScheffeTest(x, which, contrasts, conf.level=0.95)  Scheffe's test of every pair of means of an aov() fit, or of the contrasts in the columns of a matrix
 DunnettTest(x, g, control, conf.level=0.95, alternative="two.sided")  Each group against a control; also DunnettTest(y ~ g, data=df, control="A")
 DunnTest(x, g, method="holm", alternative="two.sided")  Pairs of mean ranks after kruskal.test; also DunnTest(y ~ g, data=df)
 GamesHowellTest(x, g, conf.level=0.95)  Pairs of means when the variances differ; also GamesHowellTest(y ~ g, data=df)
@@ -376,6 +376,14 @@ hnc.date(date)     Hindu National Calendar form SSSS-MM-P-TT (Saka year, month, 
 rpart(y~.,data)         Decision tree (CART)
 rpart.control(minsplit=20, minbucket, cp=0.01, maxdepth=30)  When rpart() stops splitting
 randomForest(y~., data, ntree=500, mtry, nodesize, importance=FALSE)  Random forest with out-of-bag error; predict(fit, newdata, type="prob")
+contr.treatment(n, base=1) / contr.sum(n) / contr.helmert(n) / contr.poly(n, scores) / contr.SAS(n)  Coding matrix of a factor with n levels
+contrasts(f)            A factor's coding matrix; contrasts(f) <- "contr.sum", a function or a matrix sets it
+C(f, sum)               A factor with its contrasts, inside a formula: lm(y ~ C(g, sum)), C(g, poly, 1)
+relevel(f, ref)         The same factor with another first (reference) level
+options(contrasts=c("contr.sum","contr.poly"))  Contrasts for unordered and ordered factors from here on; gives the old ones
+model.matrix(~a*b, data, contrasts.arg)  The columns of a model, or of a fit
+contrast(fit, which, coef, adjust="none", conf.level=0.95)  Planned comparisons of a factor's means after lm() or aov(): coef is weights, a matrix with a column for each contrast or a named list; adjust "bonferroni" or "scheffe"
+summary.lm(fit)         The coefficient table of an aov() fit: a t test of each contrast
 importance(forest, scale=TRUE)  What shuffling each predictor costs, and what its splits gain
 rf(y~.,data,ntrees)     randomForest by its older name (rf(n,df1,df2) with single numbers draws F variates, as in R)
 gbm(y~.,data,ntrees)    Gradient boosted trees; predict(fit, newdata, type="prob")

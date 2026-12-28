@@ -133,7 +133,7 @@ mod tests {
     fn a_data_frame_formats_like_print() {
         let df = RVal::DataFrame(DataFrame { columns: vec![
             ("x".into(), RVal::Numeric(vec![Some(1.5), Some(10.0), None].into(), Attrs::default())),
-            ("g".into(), RVal::Factor(Factor { codes: vec![Some(0), Some(1), None], levels: vec!["lo".into(), "hi".into()], ordered: false })),
+            ("g".into(), RVal::Factor(Factor { codes: vec![Some(0), Some(1), None], levels: vec!["lo".into(), "hi".into()], ordered: false, contrasts: None })),
             ("s".into(), RVal::Character(vec![Some("a fairly long label".into()), None, Some("b".into())].into(), Attrs::default())),
         ], row_names: None });
         let g = DataGrid::from_value(&df).unwrap();

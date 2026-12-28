@@ -63,11 +63,8 @@ pub(crate) fn val_to_str(v: &RVal) -> String {
 /// Phase S.1 — design-matrix expansion for one predictor column.
 ///
 /// Numeric/Integer/Logical/Single columns pass through as a single f64
-/// column. Character and Factor columns expand into k-1 dummy columns
-/// using treatment contrasts: the first level (sorted, for a character
-/// column) becomes the reference (absorbed into the intercept) and the remaining levels each
-/// get a 0/1 indicator column named `{base}{level}` — matching R's
-/// `model.matrix()` output when `contrasts = "contr.treatment"`.
+/// column. Character and Factor columns expand into k-1 columns by their
+/// contrasts (`contrasts.rs`), named as R's `model.matrix()` names them.
 ///
 /// Returns `(columns, names)` where each column is length n.
 pub fn model_matrix_expand(base_name: &str, col: &RVal)
@@ -80,28 +77,7 @@ pub fn model_matrix_expand(base_name: &str, col: &RVal)
             let (labels, levels) = factor_labels(col).unwrap_or_default();
             model_matrix_expand(base_name, &RVal::Factor(Factor::with_levels(&labels, levels, false)))
         }
-        RVal::Factor(f) => {
-            if f.levels.len() < 2 {
-                return Err(R2Err {
-                    msg: format!("contrasts can be applied only to factors with 2 or more levels (got '{}')", base_name),
-                    kind: ErrKind::Runtime,
-                });
-            }
-            // Reference = first level (R's default). Emit k-1 dummies.
-            let mut cols = Vec::with_capacity(f.levels.len() - 1);
-            let mut names = Vec::with_capacity(f.levels.len() - 1);
-            for (li, lvl) in f.levels.iter().enumerate().skip(1) {
-                let li_u = li as u32;
-                let dummy: Vec<f64> = f.codes.iter().map(|c| match c {
-                    Some(code) if *code == li_u => 1.0,
-                    Some(_)                     => 0.0,
-                    None                        => r2_types::na::NA_CELL,
-                }).collect();
-                cols.push(dummy);
-                names.push(format!("{}{}", base_name, lvl));
-            }
-            Ok((cols, names))
-        }
+        RVal::Factor(f) => crate::contrasts::columns(base_name, f),
         // Numeric-ish: single column passthrough.
         _ => {
             let v: Vec<f64> = col.as_reals()?.into_iter()
@@ -147,14 +123,15 @@ pub(crate) fn refuse_unused(a: &[EvalArg], who: &str) -> Result<(), R2Err> {
 }
 
 /// What `predict(newdata)` needs of the formula: the expression, and the
-/// levels of each factor or text variable (R's `xlevels`). The dot keeps
+/// levels and contrasts of each factor or text variable, as a factor with
+/// no values (R's `xlevels` and `contrasts`). The dot keeps
 /// both out of `names(fit)`.
 pub(crate) fn keep_formula(fields: &mut HashMap<Arc<str>, RVal>, formula: &RVal) {
     fn levels(name: &str, v: &RVal, out: &mut Vec<(Option<Arc<str>>, RVal)>) {
         match v {
             RVal::List(items, _) => for (n, v) in items { levels(n.as_deref().unwrap_or(""), v, out); },
             RVal::Factor(_) | RVal::Character(..) if !name.starts_with('~') => if let Some(f) = Factor::from_values(v) {
-                out.push((Some(Arc::from(name)), RVal::Character(f.levels.iter().cloned().map(Some).collect(), Attrs::default())));
+                out.push((Some(Arc::from(name)), RVal::Factor(Factor { codes: Vec::new(), ..f })));
             },
             _ => {}
         }

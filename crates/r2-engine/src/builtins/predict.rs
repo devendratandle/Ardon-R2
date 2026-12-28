@@ -88,7 +88,7 @@ fn recode(v: RVal, levels: &RVal) -> Result<RVal, R2Err> {
     let RVal::List(items, at) = v else { return Ok(v) };
     let known = |name: &str| match levels {
         RVal::List(l, _) => l.iter().find(|(n, _)| n.as_deref() == Some(name)).and_then(|(_, v)| match v {
-            RVal::Character(c, _) => Some(c.iter().flatten().cloned().collect::<Vec<_>>()),
+            RVal::Factor(f) => Some(f.clone()),
             _ => None,
         }),
         _ => None,
@@ -102,12 +102,12 @@ fn recode(v: RVal, levels: &RVal) -> Result<RVal, R2Err> {
                 let mut codes = Vec::with_capacity(f.levels.len());
                 let used = f.drop_unused();
                 for l in &used.levels {
-                    match fit.iter().position(|k| k == l) {
+                    match fit.levels.iter().position(|k| k == l) {
                         Some(k) => codes.push(k as u32),
                         None => return err!(Runtime, "factor {} has new level {}", name.unwrap_or_default(), l),
                     }
                 }
-                RVal::Factor(Factor { codes: used.codes.iter().map(|c| c.map(|c| codes[c as usize])).collect(), levels: fit.into(), ordered: false })
+                RVal::Factor(Factor { codes: used.codes.iter().map(|c| c.map(|c| codes[c as usize])).collect(), ..fit })
             }
             _ => col,
         };

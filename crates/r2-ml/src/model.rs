@@ -41,7 +41,7 @@ pub(crate) fn levels_of(fit: &TypeInstance) -> Option<Vec<Arc<str>>> {
 /// Predictions: numbers as they are, class numbers (from 0) as a factor.
 pub(crate) fn classes(v: &[Real], labels: Option<&[Arc<str>]>) -> RVal {
     match labels {
-        Some(l) => RVal::Factor(Factor { codes: v.iter().map(|c| c.map(|c| c as u32)).collect(), levels: l.to_vec(), ordered: false }),
+        Some(l) => RVal::Factor(Factor { codes: v.iter().map(|c| c.map(|c| c as u32)).collect(), levels: l.to_vec(), ordered: false, contrasts: None }),
         None => RVal::Numeric(v.to_vec().into(), Attrs::default()),
     }
 }

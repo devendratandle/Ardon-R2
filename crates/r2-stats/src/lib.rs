@@ -73,6 +73,8 @@ pub(crate) mod rhyper;
 pub mod sample;
 pub mod terms;
 pub mod term_means;
+pub mod contrasts;
+pub mod aov_split;
 pub mod tukey;
 pub mod strata;
 pub mod multivariate;

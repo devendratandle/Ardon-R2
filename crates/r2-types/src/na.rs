@@ -205,7 +205,7 @@ pub fn omit_incomplete(args: &[EvalArg]) -> Cow<'_, [EvalArg]> {
     let n = rows_of(lhs);
     let mut drop = vec![false; n];
     for (_, v) in items { mark_missing(v, &mut drop); }
-    if !drop.contains(&true) { return Cow::Borrowed(args); }
+    if !drop.contains(&true) && !items.iter().any(|(_, v)| has_unused_levels(v)) { return Cow::Borrowed(args); }
     let keep: Vec<usize> = (0..n).filter(|&i| !drop[i]).collect();
     let kept = items.iter().map(|(k, v)| (k.clone(), keep_rows(v, n, &keep))).collect();
     let mut out = args.to_vec();
@@ -288,6 +288,21 @@ pub fn matrix_rows(m: &crate::Matrix, keep: &[usize]) -> crate::Matrix {
     out
 }
 
+/// A model has no term for a level that no row has.
+fn has_unused_levels(v: &RVal) -> bool {
+    match v {
+        RVal::List(items, _) => items.iter().any(|(_, v)| has_unused_levels(v)),
+        RVal::Factor(f) => {
+            let mut used = vec![false; f.levels.len()];
+            for c in f.codes.iter().flatten() { used[*c as usize] = true; }
+            used.contains(&false)
+        }
+        _ => false,
+    }
+}
+
+/// `f` without the levels no value has. A contrast matrix has a row for
+/// each level, so it goes with them.
 fn used_levels(mut f: crate::Factor) -> crate::Factor {
     let used: Vec<bool> = (0..f.levels.len()).map(|l| f.codes.iter().any(|c| c.is_some_and(|c| c as usize == l))).collect();
     if used.iter().all(|u| *u) { return f; }
@@ -295,6 +310,10 @@ fn used_levels(mut f: crate::Factor) -> crate::Factor {
     let renumbered: Vec<_> = used.iter().map(|u| { let c = next; next += *u as u32; c }).collect();
     f.codes = f.codes.iter().map(|c| c.map(|c| renumbered[c as usize] as _)).collect();
     f.levels = f.levels.iter().zip(&used).filter(|(_, u)| **u).map(|(l, _)| l.clone()).collect();
+    if matches!(f.contrasts, Some(crate::Coding::Matrix(_))) {
+        warn("contrasts dropped from a factor due to missing levels");
+        f.contrasts = None;
+    }
     f
 }
 

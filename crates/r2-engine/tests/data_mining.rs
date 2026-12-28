@@ -5,7 +5,12 @@ use r2_engine::Engine;
 use r2_parser::Parser;
 use r2_types::{R2Err, RVal};
 
+/// The random numbers have one state for the whole program, as in R, and
+/// tests run side by side: each script has it to itself.
+static SEED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn eval(src: &str) -> Result<RVal, R2Err> {
+    let _turn = SEED.lock().unwrap_or_else(|e| e.into_inner());
     let mut e = Engine::new();
     let mut last = RVal::Null;
     for ex in Parser::parse(src).expect("parse") { last = e.eval(&ex)?; }

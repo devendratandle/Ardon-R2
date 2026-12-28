@@ -5,7 +5,7 @@
 //! are adjusted for the terms before.
 
 use crate::moments;
-use crate::terms::{design, response_name};
+use crate::terms::{design, least_squares, response_name};
 use r2_types::{Factor, R2Err, RVal};
 use std::sync::Arc;
 
@@ -23,6 +23,16 @@ pub struct FittedMeans {
 }
 
 type Item = (Option<Arc<str>>, RVal);
+
+/// The entries of a right side, each by its variables.
+pub(crate) fn entries(rhs: &RVal) -> Vec<Vec<(String, RVal)>> {
+    match rhs {
+        RVal::List(v, _) => v.iter().filter(|(name, _)| !name.as_deref().is_some_and(|s| s.starts_with('~')))
+            .map(|(name, v)| variables(name.as_deref().unwrap_or("x"), v)).collect(),
+        RVal::Null => Vec::new(),
+        v => vec![variables("x1", v)],
+    }
+}
 
 /// The variables of a right-side entry: one, or those of an interaction.
 fn variables(name: &str, v: &RVal) -> Vec<(String, RVal)> {
@@ -62,17 +72,10 @@ pub fn fitted_means(formula: &RVal) -> Result<FittedMeans, R2Err> {
     if d.cols.iter().any(|c| c.len() != n) { return Err(bad(&format!("the terms and {} have different lengths", response_name(items)))); }
 
     let off = d.intercept as usize;
-    let mut x = vec![1.0; n * off];
-    for c in &d.cols { x.extend_from_slice(c); }
-    let fit = r2_linalg::linpack::dqrls(&x, n, d.cols.len() + off, &y, 1e-7);
+    let fit = least_squares(&y, &d.cols, d.intercept);
     let kept = fit.kept();
 
-    let entries: Vec<Vec<(String, RVal)>> = match &rhs {
-        RVal::List(v, _) => v.iter().filter(|(name, _)| !name.as_deref().is_some_and(|s| s.starts_with('~')))
-            .map(|(name, v)| variables(name.as_deref().unwrap_or("x"), v)).collect(),
-        RVal::Null => Vec::new(),
-        v => vec![variables("x1", v)],
-    };
+    let entries = entries(&rhs);
     let within = |a: usize, b: usize| entries[a].iter().all(|(v, _)| entries[b].iter().any(|(w, _)| v == w));
     let mut terms = Vec::new();
     for (t, vars) in entries.iter().enumerate() {

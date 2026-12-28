@@ -244,7 +244,7 @@ pub fn take(v: &RVal, idx: &[usize]) -> RVal {
         RVal::Logical(x, at) => RVal::Logical(idx.iter().map(|&i| x[i]).collect::<Vec<Logical>>().into(), names(at)),
         RVal::Character(x, at) => RVal::Character(idx.iter().map(|&i| x[i].clone()).collect(), names(at)),
         RVal::Factor(f) => RVal::Factor(Factor {
-            codes: idx.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: f.ordered,
+            codes: idx.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: f.ordered, contrasts: f.contrasts.clone(),
         }),
         other => other.clone(),
     }

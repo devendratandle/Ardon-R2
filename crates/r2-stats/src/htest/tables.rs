@@ -61,7 +61,7 @@ fn table_names(x: &RVal, y: Option<&RVal>) -> [Option<Vec<Arc<str>>>; 2] {
             // the levels that `cross_counts` keeps
             let (Some(f), Some(g)) = (Factor::from_values(x), Factor::from_values(y)) else { return [None, None] };
             let both = |a: &Factor, b: &Factor| Factor {
-                codes: a.codes.iter().zip(&b.codes).map(|(a, b)| b.and(*a)).collect(), levels: a.levels.clone(), ordered: false }.drop_unused();
+                codes: a.codes.iter().zip(&b.codes).map(|(a, b)| b.and(*a)).collect(), levels: a.levels.clone(), ordered: false, contrasts: None }.drop_unused();
             [Some(both(&f, &g).levels.to_vec()), Some(both(&g, &f).levels.to_vec())]
         }
         _ => [None, None],

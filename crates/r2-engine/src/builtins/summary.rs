@@ -20,6 +20,9 @@ pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
     if let RVal::Numeric(..) | RVal::Integer(..) = &x {
         return Ok(summary_default(&x.as_reals()?));
     }
+    if let (RVal::TypeInstance(fit), Some(split)) = (&x, a.iter().find(|x| x.name.as_deref() == Some("split")).map(|x| &x.value)) {
+        return split_summary(fit, split, a);
+    }
     let (r, report) = r2_types::out::capture(|| summary_report(e, a, env));
     let r = r?;
     let (type_name, mut fields): (Arc<str>, HashMap<Arc<str>, RVal>) = match &x {
@@ -41,6 +44,20 @@ pub(crate) fn bi_summary(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<
     };
     fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
     Ok(RVal::TypeInstance(TypeInstance { type_name, fields }))
+}
+
+/// `summary(aov, split, expand.split = TRUE)`: the table with terms divided
+/// among their contrasts.
+fn split_summary(fit: &TypeInstance, split: &RVal, a: &[EvalArg]) -> Result<RVal, R2Err> {
+    let formula = fit.fields.get(".formula").filter(|_| fit.type_name.as_ref() == "aov");
+    let Some(formula) = formula else { return Err(R2Err { msg: "summary: 'split' is for a fit by aov() without an Error() term".into(), kind: ErrKind::Runtime }) };
+    let expand = a.iter().find(|x| x.name.as_deref() == Some("expand.split")).and_then(|x| x.value.as_logicals().ok()).is_none_or(|v| v.first() != Some(&Some(false)));
+    let table = r2_stats::aov_split::split_table(formula, split, expand)?;
+    let (_, report) = r2_types::out::capture(|| r2_stats::terms::print_table(&table, 4));
+    let mut fields = fit.fields.clone();
+    fields.extend(table);
+    fields.insert(Arc::from(".report"), RVal::Character(vec![Some(Arc::from(report.as_str()))].into(), Attrs::default()));
+    Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("summary.aov"), fields }))
 }
 
 /// R's `summary.manova(fit, test)$stats`: the term's row (Df, the

@@ -8,6 +8,22 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Contrasts — 2026-12-28
+
+- New: `contr.treatment`, `contr.sum`, `contr.helmert`, `contr.poly`, `contr.SAS`,
+  `contrasts()` and `contrasts(f) <- `, `C()`, `relevel()`, `model.matrix()`,
+  `summary.lm()` and `options(contrasts = )`. `coef()` takes an `aov` fit.
+- `contrast(fit, which, coef)` tests planned comparisons of a factor's means after
+  `lm()` or `aov()`, adjusted for the other terms, also in unbalanced designs.
+- `lm`, `glm`, `aov` and `lmer` use the contrasts a factor has or the call asks for.
+  `lm(contrasts = )`, `summary(aov, split = )` and `ScheffeTest(contrasts = )` were
+  ignored without a word.
+- **Changed results:** an ordered factor enters a model by orthogonal polynomials
+  (`g.L`, `g.Q`), as in R, and a level no row has is left out, so the first level that
+  is in the data is the reference. The fitted values are the same as before.
+- **Fixed:** `aov(y ~ x + Error(s), df)` ignored `Error()` unless the data frame was
+  given as `data = df`, and so tested against the wrong residuals.
+
 ### Tables and arrays as data frames — 2026-12-28
 
 - `as.data.frame()` and `data.frame()` read tables of any number of dimensions:

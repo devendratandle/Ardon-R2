@@ -605,7 +605,7 @@ pub(crate) fn bi_cut(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
     if matches!(gn(a, "labels"), Some(RVal::Logical(ref l, _)) if l.first() == Some(&Some(false))) {
         return Ok(RVal::Integer(codes.iter().map(|c| c.map(|i| i as i32 + 1)).collect(), Attrs::default()));
     }
-    Ok(RVal::Factor(Factor { codes, levels, ordered: flag("ordered_result", false) }))
+    Ok(RVal::Factor(Factor { codes, levels, ordered: flag("ordered_result", false), contrasts: None }))
 }
 
 // ── Tier-1 functional / control builtins ───────────────────────────

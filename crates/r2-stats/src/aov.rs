@@ -40,7 +40,8 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // formula-construction code when it sees Error(subject/treatment)),
     // dispatch to the rm-aov computation. The classical one-way / between-
     // subject path below is untouched.
-    if let Some(RVal::DataFrame(_)) = &data {
+    // The data frame may have come by position: the formula alone decides.
+    {
         let items: Vec<(Option<Arc<str>>, RVal)> = match &first { RVal::List(v, _) => v.clone(), _ => vec![] };
         if items.iter().any(|(n, _)| n.as_ref().map(|s| s.as_ref()) == Some("~error")) {
             // Several error terms (`subject/B`) or several treatment terms: R's
@@ -134,6 +135,7 @@ pub fn bi_aov(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let labels: Vec<Option<Arc<str>>> = group_vec.iter().map(|g| Some(Arc::from(g.as_str()))).collect();
     let group = RVal::list(vec![(Some(Arc::from("group")), RVal::Character(labels.into(), Default::default()))]);
     fields.insert(Arc::from(".formula"), RVal::list(vec![
+        (Some(Arc::from("~class")), rstr("formula")),
         (Some(Arc::from("~lhs")), RVal::list(vec![(Some(Arc::from("y")), rnums(&y_vec))])), (Some(Arc::from("~rhs")), group)]));
     Ok(RVal::TypeInstance(TypeInstance { type_name: Arc::from("aov"), fields }))
 }

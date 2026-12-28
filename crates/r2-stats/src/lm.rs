@@ -130,6 +130,8 @@ pub fn bi_lm(a: &[EvalArg]) -> Result<RVal, R2Err> {
     fields.insert(Arc::from(".terms"), RVal::Character(terms.iter().map(|t| Some(Arc::from(t.as_str()))).collect(), Attrs::default()));
     fields.insert(Arc::from(".response"), RVal::Character(vec![Some(Arc::from(response.as_str()))].into(), Attrs::default()));
     keep_formula(&mut fields, &first);
+    // the columns it was fitted to, which contrast() asks about
+    if is_formula(&first) { fields.insert(Arc::from(".model"), first.clone()); }
     fields.insert(Arc::from("coefficients"), coef_val);
     fields.insert(Arc::from("residuals"), rnums(&residuals));
     fields.insert(Arc::from("deviance"), rnum(ss_res)); // deviance.lm = RSS

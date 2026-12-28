@@ -24,8 +24,15 @@ pub(super) fn pooled(s: &[Sample]) -> (f64, f64) {
     (s.iter().map(|s| s.ss).sum::<f64>() / df, df)
 }
 
-/// The standard error of a difference of two means with a shared variance.
-pub(super) fn se_shared(var: f64, n: f64, m: f64) -> f64 { (var * (1.0 / n + 1.0 / m)).sqrt() }
+/// The standard error of a weighted sum of means with a shared variance.
+/// Each `(w, n)` is a mean's weight and size.
+pub(super) fn se_contrast(var: f64, means: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    (var * means.into_iter().map(|(w, n)| w * w / n).sum::<f64>()).sqrt()
+}
+
+/// The standard error of a difference of two means with a shared variance:
+/// the contrast (1, -1).
+pub(super) fn se_shared(var: f64, n: f64, m: f64) -> f64 { se_contrast(var, [(1.0, n), (-1.0, m)]) }
 
 /// The standard error of a difference of two means whose variances differ,
 /// and Welch's degrees of freedom.

@@ -54,6 +54,8 @@ pub use shapiro::bi_shapiro_test;
 mod wilcox;
 pub use wilcox::bi_wilcox_test;
 // what the tests share
+mod contrast;
+pub use contrast::bi_contrast;
 mod exact;
 pub mod input;
 mod odds;

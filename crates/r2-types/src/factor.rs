@@ -121,9 +121,9 @@ impl Factor {
         if let RVal::Factor(f) = x { return Some(f.clone()); }
         // Numbers code straight from their values (no string per element).
         match x {
-            RVal::Numeric(v, _) => { let (codes, levels) = num_codes(v); return Some(Factor { codes, levels, ordered: false }); }
-            RVal::Integer(v, _) => { let (codes, levels) = int_codes(v); return Some(Factor { codes, levels, ordered: false }); }
-            RVal::Character(v, _) => { let (codes, levels) = chr_codes(v); return Some(Factor { codes, levels, ordered: false }); }
+            RVal::Numeric(v, _) => { let (codes, levels) = num_codes(v); return Some(Factor { codes, levels, ordered: false, contrasts: None }); }
+            RVal::Integer(v, _) => { let (codes, levels) = int_codes(v); return Some(Factor { codes, levels, ordered: false, contrasts: None }); }
+            RVal::Character(v, _) => { let (codes, levels) = chr_codes(v); return Some(Factor { codes, levels, ordered: false, contrasts: None }); }
             _ => {}
         }
         let (labels, levels) = factor_labels(x)?;
@@ -135,7 +135,7 @@ impl Factor {
     pub fn with_levels(labels: &[Option<Arc<str>>], levels: Vec<Arc<str>>, ordered: bool) -> Factor {
         let index: HashMap<&str, u32> = levels.iter().enumerate().map(|(i, l)| (l.as_ref(), i as u32)).collect();
         let codes = labels.iter().map(|x| x.as_ref().and_then(|s| index.get(s.as_ref()).copied())).collect();
-        Factor { codes, levels, ordered }
+        Factor { codes, levels, ordered, contrasts: None }
     }
 
     /// `factor(f)` / `droplevels(f)`: only the levels in use, in their
@@ -149,7 +149,7 @@ impl Factor {
             if used[i] { remap[i] = Some(levels.len() as u32); levels.push(l.clone()); }
         }
         let codes = self.codes.iter().map(|c| c.and_then(|i| remap.get(i as usize).copied().flatten())).collect();
-        Factor { codes, levels, ordered: self.ordered }
+        Factor { codes, levels, ordered: self.ordered, contrasts: None }
     }
 }
 

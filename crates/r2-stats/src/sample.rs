@@ -123,7 +123,7 @@ fn pick(x: &RVal, idx: &[usize]) -> Result<RVal, R2Err> {
         RVal::Character(v, _) => RVal::Character(idx.iter().map(|&i| v[i].clone()).collect(), Attrs::default()),
         RVal::Logical(v, _) => RVal::Logical(idx.iter().map(|&i| v[i]).collect::<Vec<_>>().into(), Attrs::default()),
         RVal::Factor(f) => RVal::Factor(r2_types::Factor {
-            codes: idx.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: f.ordered }),
+            codes: idx.iter().map(|&i| f.codes[i]).collect(), levels: f.levels.clone(), ordered: f.ordered, contrasts: f.contrasts.clone() }),
         RVal::List(items, _) => RVal::list(idx.iter().map(|&i| items[i].clone()).collect()),
         other => return Err(err(&format!("cannot sample from {}", other.type_name()))),
     })

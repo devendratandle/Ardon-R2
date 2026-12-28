@@ -478,7 +478,7 @@ impl Engine {
 /// number. (`summary` does the same inside `bi_summary`.)
 pub(crate) fn is_htest_builtin(name: &str) -> bool {
     matches!(name,
-        "hotelling.test" | "anova" | "aov" | "manova" |
+        "hotelling.test" | "contrast" | "anova" | "aov" | "manova" |
         "hclust" | "roc" | "confusion.matrix" | "kmeans" | "lmer" | "plssem" | "rpart" | "rf" | "randomForest" | "nnet" | "svm" | "gbm" | "naive.bayes" | "knn" | "cv")
         || crate::test_calls::names_its_data(name)
 }
@@ -505,7 +505,7 @@ pub(crate) fn is_invisible_builtin(name: &str) -> bool {
 /// visibility that code left (`tryCatch(invisible(1))` is invisible).
 fn is_passthrough_builtin(name: &str) -> bool {
     matches!(name,
-        "eval" | "evalq" | "local" | "with" | "switch" | "do.call" | "Recall" |
+        "options" | "eval" | "evalq" | "local" | "with" | "switch" | "do.call" | "Recall" |
         "tryCatch" | "try" | "withCallingHandlers" | "suppressWarnings" | "suppressMessages")
 }
 

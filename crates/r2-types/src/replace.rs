@@ -162,7 +162,7 @@ pub fn replace_elems(obj: &RVal, idx: &RVal, val: &RVal) -> Result<RVal, R2Err> 
             let top = pos.iter().map(|p| p + 1).max().unwrap_or(0);
             if codes.len() < top { codes.resize(top, None); }
             for (k, &p) in pos.iter().enumerate() { codes[p] = coded.codes[k % vlen]; }
-            return Ok(RVal::Factor(Factor { codes, levels: f.levels.clone(), ordered: f.ordered }));
+            return Ok(RVal::Factor(Factor { codes, levels: f.levels.clone(), ordered: f.ordered, contrasts: f.contrasts.clone() }));
         }
         _ => {}
     }

@@ -136,7 +136,7 @@ fn from_formula(y: &[Real], g: &RVal, id: Option<RVal>, pairs: bool, equal: bool
     let column = |v: &RVal, what: &str| -> Result<Factor, R2Err> {
         let Some(f) = Factor::from_values(v) else { return refuse(format!("t.test: the {what} must be a factor, text or numbers")) };
         if f.codes.len() != y.len() { return refuse(format!("t.test: the {what} must have one value for each row ({} and {})", f.codes.len(), y.len())); }
-        Ok(Factor { codes: keep.iter().map(|&i| f.codes[i]).collect(), levels: f.levels, ordered: false }.drop_unused())
+        Ok(Factor { codes: keep.iter().map(|&i| f.codes[i]).collect(), levels: f.levels, ordered: false, contrasts: None }.drop_unused())
     };
     let id = id.map(|v| column(&v, "subject")).transpose()?;
     if matches!(g, RVal::Null) || matches!(g, RVal::Numeric(v, _) if v.len() == 1 && y.len() > 1) {

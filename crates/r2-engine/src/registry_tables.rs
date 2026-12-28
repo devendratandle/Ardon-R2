@@ -105,6 +105,9 @@ pub(crate) fn base_table() -> Vec<(&'static str, BuiltinFn)> {
         ("ls",bi_ls),("rm",bi_rm),("exists",bi_exists),
         // factor and data inspection
         ("levels",bi_levels),("nlevels",bi_nlevels),
+        ("contr.treatment",bi_contr_treatment),("contr.sum",bi_contr_sum),("contr.helmert",bi_contr_helmert),("contr.poly",bi_contr_poly),("contr.SAS",bi_contr_sas),
+        ("contrasts",bi_contrasts),("contrasts<-",bi_contrasts_set),("C",bi_c_contrasts),("relevel",bi_relevel),("options",bi_options),
+        ("model.matrix",bi_model_matrix),("contrast",bi_contrast),("summary.lm",bi_summary_lm),
         ("dim",bi_dim),("colnames",bi_colnames),("rownames",bi_rownames),
         ("data",bi_data),
         // row/col operations

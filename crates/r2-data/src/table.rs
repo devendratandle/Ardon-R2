@@ -124,7 +124,7 @@ pub fn table_frame(v: &RVal, response: &str) -> Result<DataFrame, R2Err> {
         let name = if name.is_empty() { Arc::from(format!("Var{}", k + 1).as_str()) } else { name };
         let codes = (0..len).map(|i| Some((i / each % levels.len()) as _)).collect();
         each *= levels.len();
-        columns.push((name, RVal::Factor(Factor { codes, levels, ordered: false })));
+        columns.push((name, RVal::Factor(Factor { codes, levels, ordered: false, contrasts: None })));
     }
     columns.push((Arc::from(response), cells));
     Ok(DataFrame { columns, row_names: None })

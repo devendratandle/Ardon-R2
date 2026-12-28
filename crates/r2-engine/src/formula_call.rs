@@ -61,7 +61,7 @@ impl Engine {
             .or_else(|| args.iter().skip(1).find(|a| a.name.is_none()));
         let mut df = match data_arg {
             Some(d) => match self.eval_in(&d.value, env)? { RVal::DataFrame(df) => df, _ => return Ok(None) },
-            None if fname == "aggregate" || is_formula_test(fname) => self.formula_variables(tilde, env)?,
+            None if fname == "aggregate" || is_formula_test(fname) || (fname == "aov" && split_error_term(rhs).1.is_some()) => self.formula_variables(tilde, env)?,
             None => return Ok(None),
         };
         // A formula built by a function may read that function's variables,

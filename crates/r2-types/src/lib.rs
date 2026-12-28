@@ -114,7 +114,14 @@ pub struct Factor {
     pub codes: Vec<Option<u32>>,
     pub levels: Vec<Arc<str>>,
     pub ordered: bool,
+    /// How models code it, when `contrasts(f) <- ` said so.
+    pub contrasts: Option<Coding>,
 }
+
+/// The contrasts of a factor: a coding function's name, or its matrix with a
+/// row for each level.
+#[derive(Debug, Clone)]
+pub enum Coding { Named(Arc<str>), Matrix(Arc<Matrix>) }
 
 // ── Formula (first-class for statistical modeling) ───────────────────
 
