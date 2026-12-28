@@ -64,6 +64,8 @@ use builtins::functional_r::*;
 use builtins::unlist_r::*;
 use builtins::data_apply::*;
 use builtins::sys_models::*;
+use builtins::install::*;
+use builtins::fit_reads::*;
 use builtins::ml_data::*;
 use builtins::{matrix_ops::*, memory_gpu::*, parallel::*, on_disk::*};
 use builtins::qr::*;
