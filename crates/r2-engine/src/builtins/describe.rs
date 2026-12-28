@@ -5,6 +5,21 @@ use std::sync::Arc;
 use r2_types::*;
 use crate::{gv, val_to_str, Engine};
 
+/// A factor as `str` shows it, in a data frame or alone.
+fn factor_line(f: &Factor) -> String {
+    let vals: Vec<String> = f.codes.iter().take(10).map(|x| match x { Some(c) => format!("{}", c + 1), None => "NA".into() }).collect();
+    let vals = if f.codes.len() > 10 { let mut v = vals; v.push("...".into()); v } else { vals };
+    // R's str shows levels up to the one that passes 13 characters
+    let mut width = 0;
+    let shown = f.levels.iter().position(|l| { width += 3 + l.chars().count(); width > 13 }).map_or(f.levels.len(), |k| k + 1);
+    let sep = if f.ordered { "<" } else { "," };
+    let levels: Vec<String> = f.levels.iter().take(shown).map(|s| format!("\"{}\"", s)).collect();
+    let more = if f.levels.len() > shown { format!("{sep}..") } else { String::new() };
+    let kind = if f.ordered { "Ord.factor" } else { "Factor" };
+    format!(" {} w/ {} level{} {}{}: {}", kind, f.levels.len(), if f.levels.len() == 1 { "" } else { "s" },
+        levels.join(sep), more, vals.join(" "))
+}
+
 pub(crate) fn bi_str(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let v = gv(a,0);
     // a matrix shows its extents and then its cells
@@ -35,15 +50,7 @@ pub(crate) fn bi_str(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
                         let vals: Vec<String> = v.iter().take(6).map(|x| match x { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect();
                         format!(" logi {}{}", vals.join(" "), more(v.len(), 6))
                     }
-                    RVal::Factor(f) => {
-                        let vals: Vec<String> = f.codes.iter().take(10).map(|x| match x { Some(c) => format!("{}", c + 1), None => "NA".into() }).collect();
-                        let vals = if f.codes.len() > 10 { let mut v = vals; v.push("...".into()); v } else { vals };
-                        let levels: Vec<String> = f.levels.iter().take(4).map(|s| format!("\"{}\"", s)).collect();
-                        let more = if f.levels.len() > 4 { ",.." } else { "" };
-                        let kind = if f.ordered { "Ord.factor" } else { "Factor" };
-                        format!(" {} w/ {} level{} {}{}: {}", kind, f.levels.len(), if f.levels.len() == 1 { "" } else { "s" },
-                            levels.join(","), more, vals.join(" "))
-                    }
+                    RVal::Factor(f) => factor_line(f),
                     _ => format!(" {}", c.type_name()),
                 };
                 soutln!(" $ {:w$}:{}", n, preview, w = width);
@@ -54,6 +61,7 @@ pub(crate) fn bi_str(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, 
         RVal::Character(v, _) => { let vals: Vec<String> = v.iter().take(5).map(|x| match x { Some(s) => format!("\"{}\"", s), None => "NA".into() }).collect(); soutln!(" chr [{}] {}", extent, vals.join(" ")); }
         RVal::Logical(v, _) => { let vals: Vec<&str> = v.iter().take(6).map(|x| match x { Some(true) => "TRUE", Some(false) => "FALSE", None => "NA" }).collect(); soutln!(" logi [{}] {}{}", extent, vals.join(" "), if v.len() > 6 { " ..." } else { "" }); }
         RVal::List(items, _) => { soutln!("List of {}", items.len()); for (i, (n, v)) in items.iter().enumerate().take(10) { let label = n.as_ref().map(|s| format!("${}", s)).unwrap_or(format!("[[{}]]", i+1)); soutln!(" {} : {} [1:{}]", label, v.type_name(), rval_length(v)); } }
+        RVal::Factor(f) => soutln!("{}", factor_line(f)),
         _ => soutln!(" {} [1:{}]", v.type_name(), rval_length(&v)),
     }
     Ok(RVal::Null)

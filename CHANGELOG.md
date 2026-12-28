@@ -8,6 +8,16 @@ choices and refactors live in the code and `docs/ARCHITECTURE.md`.
 
 ## Unreleased
 
+### Tables and arrays as data frames — 2026-12-28
+
+- `as.data.frame()` and `data.frame()` read tables of any number of dimensions:
+  `as.data.frame(Titanic)` gave one column of numbers, and now has a factor for each
+  variable and `Freq`. Tables of numbers (`table(x) / n`) and `responseName =` work too.
+- An array of three or more dimensions gives a row for each level of the first, as in R;
+  it gave one long column.
+- `array(..., dimnames = )` and `dimnames(x) <- ` keep the names of every dimension.
+- `str()` shows a factor's levels as R does, also for a factor on its own.
+
 ### Post-hoc tests, clustering and data mining — 2026-12-28
 
 **Added**

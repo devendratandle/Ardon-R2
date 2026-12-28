@@ -122,13 +122,17 @@ pub(crate) fn bi_rownames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Resu
 
 /// `dimnames(x) <- list(rows, cols)`; NULL removes both.
 pub(crate) fn bi_dimnames_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
+    let x = gv(a, 0);
+    if let RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) = &x {
+        if at.dim.as_ref().is_some_and(|d| d.len() > 2) { return with_dimnames(x, &assigned(a)); }
+    }
     let (rows, cols) = match assigned(a) {
         RVal::Null => (RVal::Null, RVal::Null),
         RVal::List(items, _) if items.len() == 2 => (items[0].1.clone(), items[1].1.clone()),
         RVal::List(items, _) => return err!(Runtime, "length of 'dimnames' [{}] must match that of 'dims' [2]", items.len()),
         _ => return err!(Runtime, "'dimnames' must be a list"),
     };
-    set_side(set_side(gv(a, 0), 1, &rows)?, 2, &cols)
+    set_side(set_side(x, 1, &rows)?, 2, &cols)
 }
 
 /// `dim(x) <- c(nrow, ncol)`: the elements laid out column by column. Any

@@ -1,6 +1,7 @@
 //! Two-dimensional vectors that are not a `Matrix`: logical and text cells
 //! with a `dim` attribute, and a `dimnames` list when rows or columns are named.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::*;
@@ -32,6 +33,53 @@ pub fn shape_of(v: &RVal) -> Option<Shape> {
         _ => None,
     };
     Some(Shape { nrow, ncol, rows: side(0, nrow), cols: side(1, ncol) })
+}
+
+/// An array of three or more dimensions with the names `names` gives them:
+/// a list with one part for each, or NULL for none.
+pub fn with_dimnames(mut v: RVal, names: &RVal) -> Result<RVal, R2Err> {
+    let (RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at)) = &mut v else { return Ok(v) };
+    let dim = at.dim.clone().unwrap_or_default();
+    let refuse = |msg: String| Err(R2Err { msg, kind: ErrKind::Runtime });
+    match names {
+        RVal::Null => { at.custom.remove("dimnames"); }
+        RVal::List(parts, _) if parts.len() > dim.len() => return refuse(format!("length of 'dimnames' [{}] must match that of 'dims' [{}]", parts.len(), dim.len())),
+        RVal::List(parts, _) => {
+            let mut sides = Vec::with_capacity(dim.len());
+            for (k, &extent) in dim.iter().enumerate() {
+                let (name, labels) = match parts.get(k) { Some((n, l)) => (n.clone(), dim_labels(l, extent, k + 1)?), None => (None, None) };
+                sides.push((name, labels.map_or(RVal::Null, |l| RVal::Character(l.into_iter().map(Some).collect(), Attrs::default()))));
+            }
+            at.custom.insert(Arc::from("dimnames"), RVal::list(sides));
+        }
+        _ => return refuse("'dimnames' must be a list".into()),
+    }
+    Ok(v)
+}
+
+/// An array of three or more dimensions as the matrix a data frame makes of
+/// it: the first dimension down the rows, a column for every combination of
+/// the others, named `Brown.Male`. Anything else as it is.
+pub fn array_as_matrix(v: &RVal) -> Result<Cow<'_, RVal>, R2Err> {
+    let Some((at, dim)) = atomic_attrs(v).and_then(|at| Some((at, at.dim.as_deref().filter(|d| d.len() > 2)?))) else { return Ok(Cow::Borrowed(v)) };
+    let (nrow, ncol) = (dim[0], dim[1..].iter().product());
+    let (mut rows, mut cols) = (None, None);
+    if let Some(RVal::List(dn, _)) = at.custom.get("dimnames") {
+        let side = |k: usize| dn.get(k).map_or(Ok(None), |(_, l)| dim_labels(l, dim[k], k + 1));
+        rows = side(0)?;
+        let mut names = vec![String::new(); ncol];
+        let mut each = 1;
+        for k in 1..dim.len() {
+            let labels = side(k)?.unwrap_or_else(|| (1..=dim[k]).map(|i| Arc::from(i.to_string())).collect());
+            for (j, name) in names.iter_mut().enumerate() {
+                if k > 1 { name.push('.'); }
+                name.push_str(&labels[j / each % dim[k]]);
+            }
+            each *= dim[k];
+        }
+        cols = Some(names.into_iter().map(Arc::from).collect());
+    }
+    with_shape(v, Shape { nrow, ncol, rows, cols }).map(Cow::Owned)
 }
 
 /// The position of the element `want` names, by the rule of R's `$`: the

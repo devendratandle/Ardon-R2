@@ -79,33 +79,54 @@ pub fn bi_table(a: &[EvalArg]) -> Result<RVal, R2Err> {
     Ok(RVal::Integer(vals.into(), attrs))
 }
 
-/// A result of `table()`.
+/// A table of counts or of numbers (`Titanic`, `table(x) / n`), in any
+/// number of dimensions.
 pub fn is_table(v: &RVal) -> bool {
-    matches!(v, RVal::Integer(_, at) if at.class.as_deref() == Some("table"))
+    matches!(v, RVal::Integer(_, at) | RVal::Numeric(_, at) if at.classes().iter().any(|c| &**c == "table"))
 }
 
-/// A table as a data frame: a factor for each variable, and `Freq`, with a
-/// row for every combination of levels, the first variable fastest.
-pub fn table_frame(v: &RVal) -> Result<DataFrame, R2Err> {
-    let RVal::Integer(counts, at) = v else {
-        return Err(R2Err { msg: "not a table".into(), kind: ErrKind::Type });
+/// How many variables a table counts.
+pub fn table_ways(v: &RVal) -> usize {
+    match v { RVal::Integer(_, at) | RVal::Numeric(_, at) => at.dim.as_ref().map_or(1, |d| d.len()), _ => 0 }
+}
+
+/// Names for the `n` levels of a dimension that has none, as R makes them:
+/// A to Z, then A.1 to Z.1.
+fn made_levels(n: usize) -> Vec<Arc<str>> {
+    (0..n).map(|i| {
+        let letter = (b'A' + (i % 26) as u8) as char;
+        Arc::from(if i < 26 { letter.to_string() } else { format!("{letter}.{}", i / 26) })
+    }).collect()
+}
+
+/// A table as a data frame: a factor for each variable, and the cells as
+/// column `response` (R's `Freq`), with a row for every combination of
+/// levels, the first variable fastest.
+pub fn table_frame(v: &RVal, response: &str) -> Result<DataFrame, R2Err> {
+    let (len, at, cells) = match v {
+        RVal::Integer(x, at) => (x.len(), at, RVal::Integer(x.clone(), Attrs::default())),
+        RVal::Numeric(x, at) => (x.len(), at, RVal::Numeric(x.clone(), Attrs::default())),
+        _ => return Err(R2Err { msg: "not a table".into(), kind: ErrKind::Type }),
     };
+    let dim = at.dim.as_ref().map_or_else(|| vec![len], |d| d.to_vec());
     let text = |v: Option<&RVal>| match v {
         Some(RVal::Character(s, _)) => s.iter().map(|x| x.clone().unwrap_or_else(|| Arc::from(""))).collect(),
         _ => Vec::new(),
     };
-    let vars: Vec<(Arc<str>, Vec<Arc<str>>)> = match at.custom.get("dimnames") {
+    let mut vars: Vec<(Arc<str>, Vec<Arc<str>>)> = match at.custom.get("dimnames") {
         Some(RVal::List(d, _)) => d.iter().map(|(n, l)| (n.clone().unwrap_or_else(|| Arc::from("")), text(Some(l)))).collect(),
         _ => vec![(text(at.custom.get("dnn")).first().cloned().unwrap_or_else(|| Arc::from("")), at.names.clone().unwrap_or_default())],
     };
+    vars.resize(dim.len(), (Arc::from(""), Vec::new()));
+    for ((_, levels), &n) in vars.iter_mut().zip(&dim) { if levels.len() != n { *levels = made_levels(n); } }
     let (mut columns, mut each) = (Vec::new(), 1);
     for (k, (name, levels)) in vars.into_iter().enumerate() {
         let name = if name.is_empty() { Arc::from(format!("Var{}", k + 1).as_str()) } else { name };
-        let codes = (0..counts.len()).map(|i| Some((i / each % levels.len()) as _)).collect();
+        let codes = (0..len).map(|i| Some((i / each % levels.len()) as _)).collect();
         each *= levels.len();
         columns.push((name, RVal::Factor(Factor { codes, levels, ordered: false })));
     }
-    columns.push((Arc::from("Freq"), RVal::Integer(counts.clone(), Attrs::default())));
+    columns.push((Arc::from(response), cells));
     Ok(DataFrame { columns, row_names: None })
 }
 

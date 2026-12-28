@@ -266,7 +266,7 @@ pub(crate) fn bi_array(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
         at.names = None;
         at.dim = Some(dim);
     }
-    Ok(out)
+    match m.get("dimnames") { Some(names) => r2_types::with_dimnames(out, names), None => Ok(out) }
 }
 
 /// `lengths(x, use.names = TRUE)`: the length of each element of a list

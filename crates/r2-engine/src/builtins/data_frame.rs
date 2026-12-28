@@ -23,9 +23,11 @@ fn is_plain_list(v: &RVal) -> bool {
 pub(crate) fn frame_width(v: &RVal) -> usize {
     match v {
         RVal::Null => 0,
-        _ if r2_data::table::is_table(v) => 2,
+        _ if r2_data::table::is_table(v) => r2_data::table::table_ways(v) + 1,
         RVal::DataFrame(df) => df.columns.len(),
         RVal::List(items, _) if is_plain_list(v) => items.len(),
+        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) | RVal::Character(_, at) =>
+            at.dim.as_ref().filter(|d| d.len() > 1).map_or(1, |d| d[1..].iter().product()),
         _ => shape_of(v).map_or(1, |s| s.ncol),
     }
 }
@@ -46,20 +48,20 @@ fn part(v: &RVal) -> Result<Part, R2Err> {
     let as_frame = |v: &RVal| r2_data::meta::bi_as_data_frame(&[EvalArg { name: None, value: v.clone() }]);
     Ok(match v {
         RVal::Null => Part { names: None, columns: Vec::new(), rows: None },
-        _ if r2_data::table::is_table(v) => of_frame(r2_data::table::table_frame(v)?, true),
+        _ if r2_data::table::is_table(v) => of_frame(r2_data::table::table_frame(v, "Freq")?, true),
         RVal::DataFrame(df) => of_frame(df.clone(), true),
         RVal::List(items, _) if is_plain_list(v) => {
             let args: Vec<EvalArg> = items.iter().map(|(n, v)| EvalArg { name: n.clone(), value: v.clone() })
                 .chain([EvalArg { name: Some(Arc::from("check.names")), value: rbool(false) }]).collect();
             of_frame(frame_of(&args)?.0, true)
         }
-        _ => match shape_of(v) {
+        _ => { let flat = array_as_matrix(v)?; let flat: &RVal = &flat; match shape_of(flat) {
             Some(s) => {
-                let RVal::DataFrame(df) = as_frame(v)? else { unreachable!("as.data.frame gives a data frame") };
+                let RVal::DataFrame(df) = as_frame(flat)? else { unreachable!("as.data.frame gives a data frame") };
                 of_frame(df, s.cols.is_some())
             }
             None => { let mut v = v.clone(); let rows = vector_rows(&mut v); Part { names: None, columns: vec![v], rows } }
-        },
+        } },
     })
 }
 
@@ -152,16 +154,23 @@ fn frame_of(a: &[EvalArg]) -> Result<(DataFrame, bool), R2Err> {
 pub(crate) fn bi_as_data_frame(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     let Some(x) = a.first() else { return err!(Runtime, "argument \"x\" is missing, with no default") };
     let table = r2_data::table::is_table(&x.value);
-    if !table && !is_plain_list(&x.value) && (!is_column(&x.value) || shape_of(&x.value).is_some()) {
-        return r2_data::meta::bi_as_data_frame(a);
+    if !table && !is_plain_list(&x.value) {
+        let flat = array_as_matrix(&x.value)?;
+        if !is_column(&flat) || shape_of(&flat).is_some() {
+            return r2_data::meta::bi_as_data_frame(&[EvalArg { name: None, value: flat.into_owned() }]);
+        }
     }
     let mut args = a.to_vec();
     if table || is_plain_list(&x.value) { args[0].name = None; }
     else { args.push(EvalArg { name: Some(Arc::from("check.names")), value: rbool(false) }); }
-    if table && gn(a, "stringsAsFactors").is_some_and(|v| matches!(v.as_logicals().as_deref(), Ok([Some(false)]))) {
-        let mut frame = r2_data::table::table_frame(&x.value)?;
-        for (_, c) in frame.columns.iter_mut() { if matches!(c, RVal::Factor(_)) { *c = cells_of(c); } }
-        return Ok(RVal::DataFrame(frame));
+    if table {
+        let response = match gn(a, "responseName") { Some(RVal::Character(s, _)) => s.first().cloned().flatten(), _ => None };
+        let mut frame = r2_data::table::table_frame(&x.value, response.as_deref().unwrap_or("Freq"))?;
+        if gn(a, "stringsAsFactors").is_some_and(|v| matches!(v.as_logicals().as_deref(), Ok([Some(false)]))) {
+            for (_, c) in frame.columns.iter_mut() { if matches!(c, RVal::Factor(_)) { *c = cells_of(c); } }
+        }
+        args[0].value = RVal::DataFrame(frame);
+        args.retain(|x| x.name.as_deref() != Some("responseName"));
     }
     Ok(RVal::DataFrame(frame_of(&args)?.0))
 }

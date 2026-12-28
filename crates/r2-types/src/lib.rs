@@ -65,7 +65,7 @@ pub use matrix::*;
 pub use tensor::*;
 pub use expr::*;
 pub use factor::*;
-pub use shape::{numeric_matrix, name_match, cells_of, columns_joined, dim_labels, math1_wrap, shape_of, with_shape, Names, Shape};
+pub use shape::{array_as_matrix, with_dimnames, numeric_matrix, name_match, cells_of, columns_joined, dim_labels, math1_wrap, shape_of, with_shape, Names, Shape};
 pub use sort::*;
 pub use replace::*;
 pub use numfmt::*;
