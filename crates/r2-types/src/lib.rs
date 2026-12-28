@@ -59,7 +59,7 @@ pub use matrix::*;
 pub use tensor::*;
 pub use expr::*;
 pub use factor::*;
-pub use shape::{cells_of, columns_joined, dim_labels, shape_of, with_shape, Names, Shape};
+pub use shape::{cells_of, columns_joined, dim_labels, math1_wrap, shape_of, with_shape, Names, Shape};
 pub use sort::*;
 pub use replace::*;
 pub use numfmt::*;

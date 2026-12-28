@@ -21,6 +21,7 @@ pub(crate) mod ml_data;
 pub(crate) mod matrix_ops;
 pub(crate) mod on_disk;
 pub(crate) mod memory_gpu;
+pub(crate) mod parallel;
 pub(crate) mod qr;
 pub(crate) mod help;
 pub(crate) mod session;

@@ -138,3 +138,29 @@ pub(crate) fn cells_text(cells: &[String], shape: &Shape, left: bool) -> String 
         if from >= ncol { return lines.join("\n"); }
     }
 }
+
+/// The result of an element-wise maths function in the shape of its input:
+/// a matrix with its labels, or a vector with its names and dimensions.
+pub fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {
+    match input {
+        RVal::Matrix(m) => RVal::Matrix(Matrix {
+            // Matrix stores dense f64 (NaN for missing), same column-major
+            // order as_reals flattened, so `out` maps straight back.
+            data: out.into_iter().map(|x| x.unwrap_or(crate::na::NA_CELL)).collect(),
+            nrow: m.nrow,
+            ncol: m.ncol,
+            col_names: m.col_names.clone(),
+            row_names: m.row_names.clone(),
+        }),
+        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => {
+            let mut na = Attrs::default();
+            na.names = at.names.clone();  // named vector keeps names
+            na.dim = at.dim.clone();      // array keeps dim
+            if let Some(dn) = at.custom.get("dimnames") {
+                na.custom.insert(Arc::from("dimnames"), dn.clone());
+            }
+            RVal::Numeric(out.into(), na)
+        }
+        _ => RVal::Numeric(out.into(), Attrs::default()),
+    }
+}

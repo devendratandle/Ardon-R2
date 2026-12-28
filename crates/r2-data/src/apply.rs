@@ -71,7 +71,7 @@ pub fn pure_apply(name: &str, arg: &RVal) -> Option<Result<RVal, R2Err>> {
                 "log" => smath::ln, "log2" => smath::log2, "log10" => smath::log10,
                 _ => unreachable!(),
             };
-            Some(Ok(RVal::Numeric(v.iter().map(|x| x.map(f)).collect(), Attrs::default())))
+            Some(Ok(r2_types::math1_wrap(arg, v.iter().map(|x| x.map(f)).collect())))
         }
         _ => None,
     }

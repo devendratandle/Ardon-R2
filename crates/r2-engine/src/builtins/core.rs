@@ -353,29 +353,7 @@ fn nans_produced(e: &mut Engine, op: r2_kernel::MapOp) {
     e.warnings.push(format!("Warning: In {name}() : NaNs produced"));
 }
 
-pub(crate) fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {
-    match input {
-        RVal::Matrix(m) => RVal::Matrix(Matrix {
-            // Matrix stores dense f64 (NaN for missing), same column-major
-            // order as_reals flattened, so `out` maps straight back.
-            data: out.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
-            nrow: m.nrow,
-            ncol: m.ncol,
-            col_names: m.col_names.clone(),
-            row_names: m.row_names.clone(),
-        }),
-        RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => {
-            let mut na = Attrs::default();
-            na.names = at.names.clone();  // named vector keeps names
-            na.dim = at.dim.clone();      // array keeps dim
-            if let Some(dn) = at.custom.get("dimnames") {
-                na.custom.insert(Arc::from("dimnames"), dn.clone());
-            }
-            RVal::Numeric(out.into(), na)
-        }
-        _ => RVal::Numeric(out.into(), Attrs::default()),
-    }
-}
+pub(crate) use r2_types::math1_wrap;
 
 pub(crate) fn bi_abs(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     super::core::math1(e, a, r2_kernel::MapOp::Abs)

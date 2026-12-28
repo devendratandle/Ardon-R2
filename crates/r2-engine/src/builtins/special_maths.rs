@@ -3,7 +3,6 @@
 use r2_kernel::smath;
 use r2_stats::htest::ln_gamma;
 use r2_types::*;
-use super::core::*;
 use crate::{gv, Engine};
 
 // ── Tier-2 math / special functions ────────────────────────────────
