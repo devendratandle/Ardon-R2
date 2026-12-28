@@ -3,6 +3,7 @@
 //! Counts occurrences of each level of `as.factor(x)`, as a named
 //! `Integer` vector of class "table" (printed with its header line).
 
+use std::borrow::Cow;
 use r2_types::na::{self, CountNa};
 use r2_types::{Attrs, ErrKind, EvalArg, Factor, Integer, R2Err, RVal};
 use std::sync::Arc;
@@ -17,7 +18,9 @@ const OPTIONS: [&str; 4] = ["dnn", "useNA", "exclude", "deparse.level"];
 
 fn levels_of(x: &RVal, count: CountNa) -> Result<Factor, R2Err> {
     // neither NA nor NaN is counted, unless asked for
-    Factor::from_values(&na::nan_as_na(x)).map(|f| na::level_for_na(f, count)).ok_or_else(|| R2Err {
+    // (R then keeps NaN a level of its own, before <NA>)
+    let x = if count == CountNa::No { na::nan_as_na(x) } else { Cow::Borrowed(x) };
+    Factor::from_values(&x).map(|f| na::level_for_na(f, count)).ok_or_else(|| R2Err {
         msg: "table() works with character, numeric, logical, or factor vectors. Try as.factor() first".into(),
         kind: ErrKind::Runtime,
     })

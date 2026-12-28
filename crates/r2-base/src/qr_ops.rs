@@ -57,7 +57,7 @@ fn flag(v: Option<&RVal>) -> bool {
 }
 
 fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> {
-    Ok(v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+    Ok(v.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect())
 }
 
 /// A matrix, or a vector as a one-column matrix with its names as row names.
@@ -215,7 +215,7 @@ pub fn bi_qr_fitted(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// The coefficients in the original column order, NA for the columns left out.
 fn coef(q: &Qr<'_>, y: &Rhs<'_>) -> Result<RVal, R2Err> {
     let (n, p, k) = (q.m.nrow, q.m.ncol, q.rank);
-    let mut out = vec![f64::NAN; p * y.ncol];
+    let mut out = vec![r2_types::na::NA_CELL; p * y.ncol];
     if k > 0 {
         for c in 0..y.ncol {
             let b = linpack::coef(&q.m.data, n, k, &q.qraux, &y.data[c * n..(c + 1) * n])

@@ -111,15 +111,15 @@ pub fn bi_matrix(a: &[EvalArg]) -> Result<RVal, R2Err> {
             else { RVal::Character(vec![None; total].into(), Attrs::default()) };
         return with_shape(&filled, shape);
     }
-    // NA is NaN in a matrix
+    // NA becomes the matrix NA cell
     let column;
     let owned: Vec<f64>;
     let v: &[f64] = match data {
         RVal::Matrix(m) => &m.data,
-        RVal::Numeric(x, _) => { column = x.columnar(); column.values() }
-        _ => { owned = data.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect(); &owned }
+        RVal::Numeric(x, _) if x.columnar().is_dense() => { column = x.columnar(); column.values() }
+        _ => { owned = data.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(); &owned }
     };
-    let cells: Vec<f64> = if n == 0 { vec![f64::NAN; total] }
+    let cells: Vec<f64> = if n == 0 { vec![r2_types::na::NA_CELL; total] }
         else if n == total && !byrow { v.to_vec() }
         else if n == total { (0..nc).flat_map(|j| (0..nr).map(move |i| v[i * nc + j])).collect() }
         else { (0..total).map(|k| v[from(k) % n]).collect() };
@@ -128,7 +128,7 @@ pub fn bi_matrix(a: &[EvalArg]) -> Result<RVal, R2Err> {
 
 /// `tensor(data, shape=)` — n-dimensional tensor constructor.
 pub fn bi_tensor(a: &[EvalArg]) -> Result<RVal, R2Err> {
-    let data: Vec<f64> = gv(a, 0).as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+    let data: Vec<f64> = gv(a, 0).as_reals()?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
     let shape: Vec<usize> = if let Some(s) = gn(a, "shape") {
         s.as_reals()?.into_iter().filter_map(|x| x.map(|n| n as usize)).collect()
     } else {
@@ -148,7 +148,7 @@ pub fn bi_transpose(a: &[EvalArg]) -> Result<RVal, R2Err> {
 /// A matrix as it is, a vector as one column (a missing value as NaN).
 fn column_matrix(v: &RVal) -> Result<Matrix, R2Err> {
     if let RVal::Matrix(m) = v { return Ok(m.clone()); }
-    let data: Vec<f64> = v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+    let data: Vec<f64> = v.as_reals()?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
     let n = data.len();
     Ok(Matrix::new(data, n, 1))
 }

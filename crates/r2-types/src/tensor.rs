@@ -196,12 +196,12 @@ impl Tensor {
             match col {
                 RVal::Numeric(v, _) => {
                     for (r, val) in v.iter().enumerate() {
-                        data[r * ncol + c] = val.unwrap_or(f64::NAN);
+                        data[r * ncol + c] = val.unwrap_or(crate::na::NA_CELL);
                     }
                 }
                 RVal::Integer(v, _) => {
                     for (r, val) in v.iter().enumerate() {
-                        data[r * ncol + c] = val.map(|n| n as f64).unwrap_or(f64::NAN);
+                        data[r * ncol + c] = val.map(|n| n as f64).unwrap_or(crate::na::NA_CELL);
                     }
                 }
                 _ => return Err(format!("column '{}' is not numeric", col_name)),

@@ -27,7 +27,7 @@ fn gn(args: &[EvalArg], name: &str) -> Option<RVal> {
 
 /// Values with every element in its place, a missing one as NaN.
 pub(crate) fn aligned(v: &RVal) -> Result<Vec<f64>, R2Err> {
-    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect())
 }
 
 /// `na.action = na.omit`: the rows where the response and every predictor
@@ -92,13 +92,13 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
             RVal::Character(v, _) => {
                 let mut levels: Vec<String> = Vec::new();
                 v.iter().map(|x| {
-                    let Some(s) = x.as_ref().map(|s| s.to_string()) else { return f64::NAN };
+                    let Some(s) = x.as_ref().map(|s| s.to_string()) else { return r2_types::na::NA_CELL };
                     if let Some(pos) = levels.iter().position(|l| l == &s) { (pos + 1) as f64 }
                     else { levels.push(s); levels.len() as f64 }
                 }).collect()
             }
             RVal::Factor(f) => {
-                f.codes.iter().map(|c| c.map(|i| (i + 1) as f64).unwrap_or(f64::NAN)).collect()
+                f.codes.iter().map(|c| c.map(|i| (i + 1) as f64).unwrap_or(r2_types::na::NA_CELL)).collect()
             }
             _ => aligned(&y_col)?,
         };
@@ -126,7 +126,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
             for (name, col) in &df.columns {
                 if y_name.as_ref().map(|yn| yn == name.as_ref()).unwrap_or(false) { continue; }
                 if let Ok(vals) = col.as_reals() {
-                    let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                    let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                     if nums.len() == nrow { x_data.extend(&nums); col_names.push(name.to_string()); }
                 }
             }
@@ -137,7 +137,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
                         if name.as_ref().map(|s| s.starts_with("~")).unwrap_or(false) { continue; }
                         let actual = match val { RVal::List(inner, _) if !inner.is_empty() => &inner[0].1, v => v };
                         if let Ok(vals) = actual.as_reals() {
-                            let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                            let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                             if nums.len() == nrow {
                                 x_data.extend(&nums);
                                 let cname = match val {
@@ -151,7 +151,7 @@ pub fn extract_ml_data(a: &[EvalArg]) -> Result<(Vec<f64>, Matrix, Vec<String>),
                 }
                 _ => {
                     if let Ok(vals) = rhs_raw.as_reals() {
-                        let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                        let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                         x_data.extend(&nums);
                         col_names.push("X1".into());
                     }

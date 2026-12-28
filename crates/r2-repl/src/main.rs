@@ -63,32 +63,7 @@ fn json_main() -> i32 {
         }
         o
     }
-    // Extract the "expr" string from a {"expr": "..."} request line —
-    // a tiny scanner (find the key, decode the JSON string after it), so
-    // the protocol needs no serde dependency.
-    fn parse_expr(line: &str) -> Option<String> {
-        let key = line.find("\"expr\"")?;
-        let colon = line[key + 6..].find(':')? + key + 6;
-        let rest = line[colon + 1..].trim_start();
-        let mut chars = rest.strip_prefix('"')?.chars();
-        let mut out = String::new();
-        while let Some(c) = chars.next() {
-            match c {
-                '"' => return Some(out),
-                '\\' => match chars.next()? {
-                    'n' => out.push('\n'), 't' => out.push('\t'), 'r' => out.push('\r'),
-                    '"' => out.push('"'), '\\' => out.push('\\'), '/' => out.push('/'),
-                    'u' => {
-                        let hex: String = chars.by_ref().take(4).collect();
-                        if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) { out.push(ch); }
-                    }
-                    other => out.push(other),
-                },
-                c => out.push(c),
-            }
-        }
-        None
-    }
+    let parse_expr = |line: &str| serve::json_str(line, "expr");
 
     // Capture routed output (cat/print/summary…) per request.
     let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));

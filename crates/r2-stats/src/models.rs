@@ -93,7 +93,7 @@ pub fn model_matrix_expand(base_name: &str, col: &RVal)
                 let dummy: Vec<f64> = f.codes.iter().map(|c| match c {
                     Some(code) if *code == li_u => 1.0,
                     Some(_)                     => 0.0,
-                    None                        => f64::NAN,
+                    None                        => r2_types::na::NA_CELL,
                 }).collect();
                 cols.push(dummy);
                 names.push(format!("{}{}", base_name, lvl));
@@ -103,7 +103,7 @@ pub fn model_matrix_expand(base_name: &str, col: &RVal)
         // Numeric-ish: single column passthrough.
         _ => {
             let v: Vec<f64> = col.as_reals()?.into_iter()
-                .map(|x| x.unwrap_or(f64::NAN)).collect();
+                .map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             Ok((vec![v], vec![base_name.to_string()]))
         }
     }
@@ -626,7 +626,7 @@ fn weighted_xtx_inv(x_mat: &Matrix, w: &[f64], n: usize, p: usize) -> Result<Vec
     let k = fit.rank;
     let inv = r2_linalg::chol2inv(k, &fit.r_factor())?;
     let kept = fit.kept();
-    let mut out = vec![f64::NAN; p * p];
+    let mut out = vec![r2_types::na::NA_CELL; p * p];
     for (a, &i) in kept.iter().enumerate() {
         for (b, &j) in kept.iter().enumerate() { out[j * p + i] = inv[b * k + a]; }
     }

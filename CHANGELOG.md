@@ -44,6 +44,15 @@ about 70 of them are checked against R on NA, NaN, empty and mixed data.
 - `diff` uses `lag =` and `differences =`, `window` its start and end by place,
   `rank` its `na.last =`, `table` its `useNA =` and `exclude = NULL`, and
   `range` its `finite =`.
+- A numeric matrix keeps NA and NaN apart, as R does; both were NA. So
+  `is.nan`, `is.finite`, printing, arithmetic, `rowSums` and `apply` on a matrix
+  give R's answer.
+- `sort`, `rev`, `rep`, `order`, `rank`, `match`, `table`, `mapply` and
+  `as.character` take a matrix. `diff` of a matrix goes down each column.
+- `scale` of a column with no spread gives NaN, not 0. `cor` of one complete row
+  is NA. `gamma(Inf)` is Inf. `all.equal` finds NA and NaN equal.
+- `r2 --serve` and the editor link read emoji and other characters sent as a
+  pair of `\u` escapes; they were dropped.
 - `det` and `solve` of a matrix holding NA give NA, not 0 or "singular".
   `chol` reads the upper triangle, as R does.
 - `rollmean` and `rollsum` recover after a NaN or an infinity leaves the window.

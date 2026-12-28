@@ -410,7 +410,7 @@ pub fn bi_t_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
         // column is cut by the same rows; `rows` is a no-op on a column that
         // is already cut or is not per-row.
         let keep: Vec<usize> = (0..raw.len()).filter(|&i| raw[i].is_some_and(|v| !v.is_nan())).collect();
-        let values: Vec<f64> = keep.iter().map(|&i| raw[i].unwrap_or(f64::NAN)).collect();
+        let values: Vec<f64> = keep.iter().map(|&i| raw[i].unwrap_or(r2_types::na::NA_CELL)).collect();
         let n_rows = raw.len();
         let rows = |v: RVal| -> RVal {
             let len = match &v {
@@ -518,7 +518,7 @@ pub(super) fn two_way_counts(v: &RVal) -> Option<(Vec<f64>, usize, usize)> {
     let (data, nr, nc) = match v {
         RVal::Matrix(m) => (m.data.to_vec(), m.nrow, m.ncol),
         RVal::Numeric(_, at) | RVal::Integer(_, at) | RVal::Logical(_, at) => match at.dim.as_deref() {
-            Some(&[r, c]) => (v.as_reals().ok()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect(), r, c),
+            Some(&[r, c]) => (v.as_reals().ok()?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(), r, c),
             _ => return None,
         },
         _ => return None,
@@ -668,7 +668,7 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
         .filter(|m| m.n >= 3)
         .ok_or_else(|| runtime_err("not enough finite observations".into()))?;
     let (n, r) = (c.n, c.cor());
-    if r.is_nan() { na::warn("the standard deviation is zero"); }
+    let r = if r.is_nan() { na::warn("the standard deviation is zero"); na::NA_CELL } else { r };
     let df = (n - 2) as f64;
     let t_stat = df.sqrt() * r / (1.0 - r * r).sqrt();   // +-Inf at r = +-1, NaN with no spread
     // R: pt(-|t|, df)*2 — the t distribution, not the normal. The normal
@@ -706,7 +706,7 @@ pub fn bi_cor_test(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let mut fields = HashMap::new();
     fields.insert(Arc::from("statistic"), named(&[t_stat], &["t"]));
     fields.insert(Arc::from("parameter"), named(&[df], &["df"]));
-    fields.insert(Arc::from("p.value"), RVal::Numeric(vec![na::from_cell(p_value)].into(), Attrs::default()));
+    fields.insert(Arc::from("p.value"), RVal::Numeric(vec![na::from_cell(na::cell_result(r, r, p_value))].into(), Attrs::default()));
     fields.insert(Arc::from("estimate"), named(&[r], &["cor"]));
     fields.insert(Arc::from("null.value"), named(&[0.0], &["correlation"]));
     fields.insert(Arc::from("alternative"), rstr(alternative));

@@ -160,6 +160,21 @@ pub fn bi_diff(a: &[EvalArg]) -> Result<RVal, R2Err> {
             .ok_or_else(|| R2Err { msg: "'lag' and 'differences' must be integers >= 1".into(), kind: ErrKind::Runtime })
     };
     let (lag, differences) = (count("lag")?, count("differences")?);
+    // a matrix: down each column, as R
+    if let RVal::Matrix(m) = first(a) {
+        let mut m = m.clone();
+        for _ in 0..differences {
+            let rows = m.nrow.saturating_sub(lag);
+            let at = |i: usize, j: usize| m.data[j * m.nrow + i];
+            let cells = (0..m.ncol).flat_map(|j| (0..rows).map(move |i| (i, j)))
+                .map(|(i, j)| { let (x, y) = (at(i + lag, j), at(i, j)); r2_types::na::cell_result(x, y, x - y) }).collect();
+            let mut next = r2_types::Matrix::new(cells, rows, m.ncol);
+            next.col_names = m.col_names.clone();
+            next.row_names = m.row_names.as_ref().map(|r| r[lag.min(r.len())..].to_vec());
+            m = next;
+        }
+        return Ok(RVal::Matrix(m));
+    }
     for _ in 0..differences {
         v = (lag..v.len()).map(|i| Some(v[i]? - v[i - lag]?)).collect();
     }

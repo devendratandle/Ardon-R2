@@ -114,7 +114,7 @@ pub(crate) fn bi_diag(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal,
     };
     let (nrow, ncol) = (size("nrow")?, size("ncol")?);
     let x: Vec<f64> = match m.get("x") {
-        Some(v) => v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect(),
+        Some(v) => v.as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect(),
         None => vec![1.0],
     };
     let (n, x) = match nrow {
@@ -147,7 +147,7 @@ pub(crate) fn rval_identical(a: &RVal, b: &RVal) -> bool {
         (RVal::Numeric(x,_),   RVal::Numeric(y,_))   => x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| na::same(*a, *b)),
         (RVal::Matrix(x),      RVal::Matrix(y))      => x.nrow == y.nrow && x.ncol == y.ncol
             && x.row_names == y.row_names && x.col_names == y.col_names
-            && x.data.iter().zip(y.data.iter()).all(|(a, b)| na::same(Some(*a), Some(*b))),
+            && x.data.iter().zip(y.data.iter()).all(|(a, b)| na::same(na::from_cell(*a), na::from_cell(*b))),
         (RVal::Integer(x,_),   RVal::Integer(y,_))   => x.as_vec() == y.as_vec(),
         (RVal::Character(x,_), RVal::Character(y,_)) => x == y,
         (RVal::Logical(x,_),   RVal::Logical(y,_))   => x.as_vec() == y.as_vec(),
@@ -177,7 +177,9 @@ pub(crate) fn bi_all_equal(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
         for (xi, yi) in xr.iter().zip(yr.iter()) {
             match (xi, yi) {
                 _ if na::same(*xi, *yi) => sumtarget += xi.filter(|v| v.is_finite()).unwrap_or(0.0).abs(),
-                (Some(x), Some(y)) if x.is_nan() || y.is_nan() => return Ok(rstr("NA mismatch")),
+                // NA and NaN count as the same missing value here, as in R
+                (x, y) if na::is_missing(*x) && na::is_missing(*y) => {}
+                (x, y) if na::is_missing(*x) || na::is_missing(*y) => return Ok(rstr("NA mismatch")),
                 (Some(xv), Some(yv)) => { sumabs += (xv - yv).abs(); sumtarget += xv.abs(); }
                 _ => return Ok(rstr("NA mismatch")),
             }
@@ -196,7 +198,8 @@ pub(crate) fn bi_is_vector(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<
 
 /// Γ(x) via lgamma, with Euler reflection for x ≤ 0.
 pub(crate) fn gamma_fn(x: f64) -> f64 {
-    if x > 0.0 { smath::exp(ln_gamma(x)) }
+    if x == f64::INFINITY { x }
+    else if x > 0.0 { smath::exp(ln_gamma(x)) }
     else {
         let s = smath::sin(std::f64::consts::PI * x);
         if s == 0.0 { f64::NAN } else { std::f64::consts::PI / (s * smath::exp(ln_gamma(1.0 - x))) }
@@ -357,7 +360,7 @@ pub(crate) fn bi_format(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
         RVal::Numeric(nv, _) => r2_types::format_reals(nv, digits, nsmall),
         // a matrix formats all its cells in one format and keeps its dim
         RVal::Matrix(mx) => {
-            let cells: Vec<Real> = mx.data.iter().map(|&x| Some(x)).collect();
+            let cells = na::from_cells(&mx.data);
             let strs = r2_types::format_reals(&cells, digits, nsmall);
             return Ok(RVal::Character(strs.into_iter().map(|s| Some(Arc::from(s.as_str()))).collect(),
                 Attrs { dim: Some(vec![mx.nrow, mx.ncol]), ..Default::default() }));

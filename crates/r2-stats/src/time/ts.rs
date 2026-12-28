@@ -60,7 +60,7 @@ pub fn get_tsp(v: &RVal) -> Result<(f64, f64, f64), R2Err> {
         .ok_or_else(|| R2Err { msg: "not a ts object (no tsp attr)".into(), kind: ErrKind::Type })?;
     if let RVal::Numeric(xs, _) = tsp {
         if xs.len() == 3 {
-            return Ok((xs[0].unwrap_or(f64::NAN), xs[1].unwrap_or(f64::NAN), xs[2].unwrap_or(f64::NAN)));
+            return Ok((xs[0].unwrap_or(r2_types::na::NA_CELL), xs[1].unwrap_or(r2_types::na::NA_CELL), xs[2].unwrap_or(r2_types::na::NA_CELL)));
         }
     }
     Err(R2Err { msg: "ts object has malformed tsp".into(), kind: ErrKind::Type })

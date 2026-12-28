@@ -337,7 +337,7 @@ pub fn bi_apply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef)
     let numbers: Option<&[f64]> = if let RVal::Matrix(m) = &x { Some(&m.data) } else { None };
     let cells = if numbers.is_some() { RVal::Null } else { cells_of(&x) };
     let slice = |idx: &mut dyn Iterator<Item = usize>| match numbers {
-        Some(d) => RVal::Numeric(idx.map(|k| Some(d[k]).filter(|v| !v.is_nan())).collect::<Vec<Real>>().into(), Attrs::default()),
+        Some(d) => RVal::Numeric(idx.map(|k| r2_types::na::from_cell(d[k])).collect::<Vec<Real>>().into(), Attrs::default()),
         None => take(&cells, &idx.collect::<Vec<_>>()),
     };
     if margin == [Some(1.0), Some(2.0)] {

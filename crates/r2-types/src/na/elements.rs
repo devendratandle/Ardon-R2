@@ -11,17 +11,37 @@ use crate::{EvalArg, Integer, Logical, R2Err, RVal, Real, Reals};
 
 // ── Changing storage ─────────────────────────────────────────────────
 
-/// A matrix cell as a vector element. A matrix keeps NA as a NaN and cannot
-/// tell the two apart, so its NaN reads as NA. The one place that says so.
+/// NA in a matrix, which stores plain doubles: R's own NA, a NaN whose low
+/// word is 1954. Arithmetic carries it along, as in R, so `NA + 1` is NA
+/// and `0 / 0` stays NaN.
+pub const NA_CELL: f64 = f64::from_bits(0x7FF8_0000_0000_07A2);
+
+/// Whether a matrix cell is NA (a NaN of any other kind is NaN).
 #[inline]
-pub fn from_cell(x: f64) -> Real { if x.is_nan() { None } else { Some(x) } }
+pub fn is_na_cell(x: f64) -> bool { x.is_nan() && x.to_bits() as u32 == 1954 }
+
+/// A matrix cell as a vector element. The one place that reads NA in one.
+#[inline]
+pub fn from_cell(x: f64) -> Real { if is_na_cell(x) { None } else { Some(x) } }
+
+/// The result of arithmetic on two cells: NA when a cell was NA and the
+/// result is missing (`NA^0` is 1), whichever NaN the hardware kept.
+#[inline]
+pub fn cell_result(a: f64, b: f64, r: f64) -> f64 { if r.is_nan() && (is_na_cell(a) || is_na_cell(b)) { NA_CELL } else { r } }
 
 /// The cells of a matrix as vector elements.
 pub fn from_cells(cells: &[f64]) -> Vec<Real> { cells.iter().map(|&x| from_cell(x)).collect() }
 
+/// NA or NaN: R's `is.na` of one number.
+#[inline]
+pub fn is_missing(x: Real) -> bool { x.is_none_or(f64::is_nan) }
+
+/// What a total over cells is when one is missing: NA if any is NA, else NaN.
+pub fn missing_cells(mut cells: impl Iterator<Item = f64>) -> Real { if cells.any(is_na_cell) { None } else { Some(f64::NAN) } }
+
 /// A vector element as a matrix cell.
 #[inline]
-pub fn to_cell(x: Real) -> f64 { x.unwrap_or(f64::NAN) }
+pub fn to_cell(x: Real) -> f64 { x.unwrap_or(NA_CELL) }
 
 /// `as.integer` of one number: cut towards zero; NA for NaN and for a value
 /// no integer can hold.

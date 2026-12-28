@@ -113,7 +113,7 @@ fn rank(v: &RVal) -> u8 {
 fn plain(v: &RVal) -> RVal {
     match v {
         RVal::Factor(f) => RVal::Integer(f.codes.iter().map(|c| c.map(|i| i as i32 + 1)).collect::<Vec<_>>().into(), Attrs::default()),
-        RVal::Matrix(m) => RVal::Numeric(m.data.iter().map(|&x| Some(x)).collect::<Vec<_>>().into(), Attrs::default()),
+        RVal::Matrix(m) => RVal::Numeric(r2_types::na::from_cells(&m.data).into(), Attrs::default()),
         other => other.clone(),
     }
 }

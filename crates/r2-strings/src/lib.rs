@@ -413,7 +413,7 @@ fn paste_elems(v: &RVal) -> Vec<String> {
         RVal::Factor(f)       => f.codes.iter().map(|c| c.and_then(|i| f.levels.get(i as usize).map(|s| s.to_string())).unwrap_or_else(|| "NA".into())).collect(),
         RVal::Null            => Vec::new(),
         // A matrix pastes its cells column by column; NaN cells are NA.
-        RVal::Matrix(m)       => m.data.iter().map(|x| if x.is_nan() { "NA".into() } else { r2_types::as_character(*x) }).collect(),
+        RVal::Matrix(m)       => m.data.iter().map(|x| if r2_types::na::is_na_cell(*x) { "NA".into() } else { r2_types::as_character(*x) }).collect(),
         other                 => vec![val_to_str(other)],
     }
 }

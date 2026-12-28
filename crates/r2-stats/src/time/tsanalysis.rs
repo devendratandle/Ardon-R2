@@ -22,8 +22,8 @@ use std::sync::Arc;
 
 fn extract_numeric(v: &RVal) -> Result<Vec<f64>, R2Err> {
     match v {
-        RVal::Numeric(xs, _) => Ok(xs.iter().map(|x| x.unwrap_or(f64::NAN)).collect()),
-        RVal::Integer(xs, _) => Ok(xs.iter().map(|x| x.map(|n| n as f64).unwrap_or(f64::NAN)).collect()),
+        RVal::Numeric(xs, _) => Ok(xs.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect()),
+        RVal::Integer(xs, _) => Ok(xs.iter().map(|x| x.map(|n| n as f64).unwrap_or(r2_types::na::NA_CELL)).collect()),
         other => Err(R2Err { msg: format!("need numeric vector, got '{}'", other.type_name()), kind: ErrKind::Type }),
     }
 }
@@ -153,7 +153,7 @@ pub fn bi_decompose(a: &[EvalArg]) -> Result<RVal, R2Err> {
         return Err(R2Err { msg: "decompose(): time series has no or 1 periods per cycle (frequency must be > 1)".into(), kind: ErrKind::Runtime });
     }
     let x: Vec<f64> = match v {
-        RVal::Numeric(xs, _) => xs.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
+        RVal::Numeric(xs, _) => xs.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
         _ => return Err(R2Err { msg: "decompose(): need ts object".into(), kind: ErrKind::Type }),
     };
     // missing values may stand at the ends only

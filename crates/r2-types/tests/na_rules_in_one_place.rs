@@ -5,10 +5,11 @@
 use std::path::{Path, PathBuf};
 
 /// What only `na.rs` and `na/` may contain, and what to call instead.
-const PRIVATE: [(&str, &str); 3] = [
+const PRIVATE: [(&str, &str); 4] = [
     ("\"na.rm\"", "na::na_rm, na::na_rm_value or na::NA_RM"),
     ("is_nan() { None } else { Some(", "na::from_cell or na::from_cells"),
     ("const ABSENT", "na::ABSENT"),
+    ("unwrap_or(f64::NAN)", "na::to_cell or na::NA_CELL (a plain NaN is not NA)"),
 ];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {

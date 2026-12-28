@@ -81,7 +81,7 @@ pub(crate) fn bi_solve(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
         }
         // solve(a, b): b a vector.
         Some(other) => {
-            let bvec: Vec<f64> = e.as_reals(other)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let bvec: Vec<f64> = e.as_reals(other)?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             if bvec.len() != m.nrow { return err!(Runtime, "solve: length of 'b' must match the matrix dimension"); }
             let x = lu_solve(&m, &bvec, 1)?;
             Ok(RVal::Numeric(r2_types::na::from_cells(&x).into(), Attrs::default()))
@@ -157,7 +157,7 @@ fn triangular_solve(e: &mut Engine, a: &[EvalArg], default_upper: bool, who: &st
             Ok(RVal::Matrix(Matrix::new(out, k, x.ncol)))
         }
         other => {
-            let xv: Vec<f64> = e.as_reals(&other)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let xv: Vec<f64> = e.as_reals(&other)?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             if xv.len() < k { return err!(Runtime, "{}: length of 'x' is less than 'k'", who); }
             let mut b = xv[..k].to_vec();
             solve_col(&mut b)?;
@@ -231,7 +231,7 @@ pub(crate) fn bi_kappa(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVa
 fn rstr_(s: &str) -> RVal { RVal::Character(vec![Some(Arc::from(s))].into(), Attrs::default()) }
 
 pub(crate) fn bi_mmap_write(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let x: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    let x: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|v| v.unwrap_or(r2_types::na::NA_CELL)).collect();
     let path = val_to_str(&gv(a, 1));
     if path.is_empty() { return err!(Runtime, "mmap.write(x, path): a file path is required"); }
     r2_arrow::write_packed_f64(&path, &x)
@@ -307,7 +307,7 @@ fn csv_write_row(
 ) -> Result<(), String> {
     for (c, w) in writers.iter_mut().enumerate() {
         if let Some((_, ww)) = w.as_mut() {
-            let v = fields.get(c).and_then(|s| s.parse::<f64>().ok()).unwrap_or(f64::NAN);
+            let v = fields.get(c).and_then(|s| s.parse::<f64>().ok()).unwrap_or(r2_types::na::NA_CELL);
             ww.append(&[v])?;
         }
     }
@@ -574,7 +574,7 @@ pub(crate) fn bi_scale(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     let mat = match &gv(a,0) {
         RVal::Matrix(m) => m.clone(),
         v @ (RVal::Numeric(..) | RVal::Integer(..) | RVal::Logical(..)) => {
-            let d: Vec<f64> = e.as_reals(v)?.into_iter().map(|o| o.unwrap_or(f64::NAN)).collect();
+            let d: Vec<f64> = e.as_reals(v)?.into_iter().map(|o| o.unwrap_or(r2_types::na::NA_CELL)).collect();
             let n = d.len();
             Matrix::new(d, n, 1)
         }
@@ -582,7 +582,7 @@ pub(crate) fn bi_scale(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     };
     let center = gn(a,"center").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
     let do_scale = gn(a,"scale").and_then(|v| e.as_logicals(&v).ok()).map(|v| v[0] == Some(true)).unwrap_or(true);
-    let (scaled, _, _) = mat.center_scale(center, do_scale, |sd| sd.max(1e-15));
+    let (scaled, _, _) = mat.center_scale(center, do_scale, |sd| sd);
     let (mut scaled, _, _) = (scaled, (), ());
     scaled.col_names = None; scaled.row_names = None;
     Ok(RVal::Matrix(scaled))
@@ -974,8 +974,8 @@ pub(crate) fn bi_arrange(_e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
     let nrow = df.nrow();
     let mut indices: Vec<usize> = (0..nrow).collect();
     indices.sort_by(|&a, &b| {
-        let va = sort_vals.get(a).and_then(|x| *x).unwrap_or(f64::NAN);
-        let vb = sort_vals.get(b).and_then(|x| *x).unwrap_or(f64::NAN);
+        let va = sort_vals.get(a).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
+        let vb = sort_vals.get(b).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
         if decreasing { vb.partial_cmp(&va).unwrap_or(std::cmp::Ordering::Equal) }
         else { va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal) }
     });
@@ -1047,7 +1047,7 @@ pub(crate) fn bi_mem_status(_e: &mut Engine, _a: &[EvalArg], _: &EnvRef) -> Resu
 }
 
 pub(crate) fn bi_mem_spill(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let data: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|o| o.unwrap_or(f64::NAN)).collect();
+    let data: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|o| o.unwrap_or(r2_types::na::NA_CELL)).collect();
     if data.is_empty() { return err!(Runtime, "mem.spill: needs a non-empty numeric vector"); }
     // Spill target: given dir arg, else a unique temp file.
     let dir = if a.len() > 1 { val_to_str(&gv(a, 1)) } else { std::env::temp_dir().to_string_lossy().into_owned() };
@@ -1139,7 +1139,7 @@ pub(crate) fn bi_gpu_map(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
     let op = gpu_op_by_name(&name, a, e)?;
     // f32 in/out at the GPU boundary; the result is promoted back to f64
     // for the numeric vector (the CPU reference and GPU agree within f32).
-    let xs: Vec<f32> = e.as_reals(&gv(a, 1))?.into_iter().map(|o| o.unwrap_or(f64::NAN) as f32).collect();
+    let xs: Vec<f32> = e.as_reals(&gv(a, 1))?.into_iter().map(|o| o.unwrap_or(r2_types::na::NA_CELL) as f32).collect();
     if xs.is_empty() { return err!(Runtime, "gpu.map: needs a non-empty numeric vector"); }
     let out = r2_gpu::dispatch(op, &xs);
     Ok(RVal::Numeric(Reals::from_dense_f64(out.into_iter().map(|v| v as f64).collect()), Attrs::default()))

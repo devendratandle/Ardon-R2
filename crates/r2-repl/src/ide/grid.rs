@@ -45,7 +45,7 @@ impl DataGrid {
                 for c in 0..m.ncol {
                     let name = m.col_names.as_ref().and_then(|n| n.get(c)).map(|s| s.to_string())
                         .unwrap_or_else(|| format!("V{}", c + 1));
-                    let data: Vec<Option<f64>> = (0..m.nrow).map(|r| Some(m.get(r, c))).collect();
+                    let data: Vec<Option<f64>> = (0..m.nrow).map(|r| r2_types::na::from_cell(m.get(r, c))).collect();
                     let f = real_format(&data, 7, 0);
                     g.add(name, "num", Col::Num(data, f));
                 }

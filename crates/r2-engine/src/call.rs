@@ -62,6 +62,16 @@ impl Engine {
             counted = args.iter().map(|a| crate::ops_attrs::matrix_first(std::slice::from_ref(a)).remove(0)).collect();
             &counted[..]
         } else { args };
+        // These read a matrix as the vector of its cells.
+        let flat: Vec<EvalArg>;
+        let args = if matches!(bare, "rep" | "rev" | "sort" | "order" | "rank" | "table" | "mapply" | "as.character" | "match" | "%in%" | "is.element")
+            && args.iter().any(|a| matches!(a.value, RVal::Matrix(_))) {
+            flat = args.iter().map(|a| match &a.value {
+                m @ RVal::Matrix(_) => EvalArg { name: a.name.clone(), value: r2_types::cells_of(m) },
+                _ => a.clone(),
+            }).collect();
+            &flat[..]
+        } else { args };
         // Normal resolution through search order
         let Some((f, _pkg)) = self.registry.resolve(name.as_ref()) else {
             return err!(Runtime, "unknown function '{}'", name);

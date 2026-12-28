@@ -34,7 +34,7 @@ impl Engine {
                     let mat = |v: &RVal| -> Result<(Matrix, bool), R2Err> {
                         if let RVal::Matrix(m) = v { return Ok((m.clone(), false)); }
                         let shape = shape_of(v);
-                        let d: Vec<f64> = self.as_reals(v)?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                        let d: Vec<f64> = self.as_reals(v)?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                         let n = d.len();
                         Ok(match shape { Some(s) => (s.matrix(d), false), None => (Matrix::new(d, n, 1), true) })
                     };
@@ -64,7 +64,7 @@ impl Engine {
                     Ok(match v {
                         RVal::Matrix(m) => m.data.to_vec(),
                         other => e.as_reals(other)?.into_iter()
-                            .map(|o| o.unwrap_or(f64::NAN)).collect(),
+                            .map(|o| o.unwrap_or(r2_types::na::NA_CELL)).collect(),
                     })
                 };
                 let lv = to_data(self, lhs)?;
@@ -75,12 +75,13 @@ impl Engine {
                 for i in 0..n {
                     let a = lv[i % lv.len()];
                     let b = rv[i % rv.len()];
-                    out.push(match op {
+                    let r = match op {
                         BinOp::Add => a + b, BinOp::Sub => a - b,
                         BinOp::Mul => a * b, BinOp::Div => a / b,
                         BinOp::Pow => smath::pow(a, b),
                         _ => unreachable!(),
-                    });
+                    };
+                    out.push(r2_types::na::cell_result(a, b, r));
                 }
                 let mut m = Matrix::new(out, nr, nc);
                 if let RVal::Matrix(src) = lhs { m.col_names = src.col_names.clone(); m.row_names = src.row_names.clone(); }

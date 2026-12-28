@@ -120,8 +120,8 @@ pub fn bi_arrange(a: &[EvalArg]) -> Result<RVal, R2Err> {
     let nrow = df.nrow();
     let mut indices: Vec<usize> = (0..nrow).collect();
     indices.sort_by(|&i, &j| {
-        let vi = sort_vals.get(i).and_then(|x| *x).unwrap_or(f64::NAN);
-        let vj = sort_vals.get(j).and_then(|x| *x).unwrap_or(f64::NAN);
+        let vi = sort_vals.get(i).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
+        let vj = sort_vals.get(j).and_then(|x| *x).unwrap_or(r2_types::na::NA_CELL);
         if decreasing { vj.partial_cmp(&vi).unwrap_or(std::cmp::Ordering::Equal) }
         else          { vi.partial_cmp(&vj).unwrap_or(std::cmp::Ordering::Equal) }
     });

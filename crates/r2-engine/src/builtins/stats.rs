@@ -310,7 +310,9 @@ fn named_reals(v: Vec<Option<f64>>, names: Option<Vec<Arc<str>>>) -> RVal {
 
 fn col_reduce(e: &mut Engine, a: &[EvalArg], mean: bool) -> Result<RVal, R2Err> {
     if let Some(RVal::Matrix(m)) = a.first().map(|x| &x.value) {
-        return Ok(named_reals(r2_arrow::rsum::col_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean), m.col_names.clone()));
+        let mut out = r2_arrow::rsum::col_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean);
+        for (j, v) in out.iter_mut().enumerate() { if v.is_none() { *v = r2_types::na::missing_cells(m.data[j * m.nrow..(j + 1) * m.nrow].iter().copied()); } }
+        return Ok(named_reals(out, m.col_names.clone()));
     }
     let (_, cols, _, cn) = numeric_columns(e, &gv(a, 0))?;
     let na_rm = na_rm_arg(a);
@@ -319,7 +321,9 @@ fn col_reduce(e: &mut Engine, a: &[EvalArg], mean: bool) -> Result<RVal, R2Err> 
 
 fn row_reduce(e: &mut Engine, a: &[EvalArg], mean: bool) -> Result<RVal, R2Err> {
     if let Some(RVal::Matrix(m)) = a.first().map(|x| &x.value) {
-        return Ok(named_reals(r2_arrow::rsum::row_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean), m.row_names.clone()));
+        let mut out = r2_arrow::rsum::row_sums(&m.data, m.nrow, m.ncol, na_rm_arg(a), mean);
+        for (i, v) in out.iter_mut().enumerate() { if v.is_none() { *v = r2_types::na::missing_cells((0..m.ncol).map(|j| m.data[j * m.nrow + i])); } }
+        return Ok(named_reals(out, m.row_names.clone()));
     }
     let (n, cols, rn, _) = numeric_columns(e, &gv(a, 0))?;
     let na_rm = na_rm_arg(a);

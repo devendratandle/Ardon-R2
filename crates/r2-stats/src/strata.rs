@@ -24,7 +24,7 @@ pub fn aov_strata(items: &[(Option<Arc<str>>, RVal)], a: &[EvalArg]) -> Result<R
     let err = |m: &str| R2Err { msg: format!("aov: {m}"), kind: ErrKind::Runtime };
     let lhs = find(items, "~lhs").ok_or_else(|| err("no response"))?;
     let ycol = match lhs { RVal::List(v, _) if !v.is_empty() => v[0].1.clone(), v => v.clone() };
-    let y: Vec<f64> = ycol.as_reals()?.iter().map(|v| v.unwrap_or(f64::NAN)).collect();
+    let y: Vec<f64> = ycol.as_reals()?.iter().map(|v| v.unwrap_or(r2_types::na::NA_CELL)).collect();
     if y.iter().any(|v| v.is_nan()) { return Err(err("Error() strata with missing responses are not supported")); }
     let n = y.len();
     let treat = design(find(items, "~rhs").unwrap_or(&RVal::Null))?;

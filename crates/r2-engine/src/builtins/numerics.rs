@@ -34,7 +34,7 @@ fn call(e: &mut Engine, f: &RVal, x: f64, dots: &[EvalArg], env: &EnvRef) -> Res
     let mut args = vec![EvalArg { name: None, value: rnum(x) }];
     args.extend(dots.iter().filter(|d| d.name.as_deref() != Some("_call")).cloned());
     let v = e.call_fn(f, &args, env)?;
-    Ok(v.scalar_f64()?.unwrap_or(f64::NAN))
+    Ok(v.scalar_f64()?.unwrap_or(r2_types::na::NA_CELL))
 }
 
 fn named(items: Vec<(&str, RVal)>) -> RVal {

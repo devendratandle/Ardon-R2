@@ -59,16 +59,49 @@ pub(crate) fn json_str(line: &str, key: &str) -> Option<String> {
             '\\' => match chars.next()? {
                 'n' => out.push('\n'), 't' => out.push('\t'), 'r' => out.push('\r'),
                 '"' => out.push('"'), '\\' => out.push('\\'), '/' => out.push('/'),
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) { out.push(ch); }
-                }
+                'u' => out.push(json_u(&mut chars)?),
                 other => out.push(other),
             },
             c => out.push(c),
         }
     }
     None
+}
+
+/// The character after `\u`. One beyond U+FFFF (emoji, rare CJK) comes as
+/// two escapes, `\ud83d\ude00`; a half without its other half is U+FFFD.
+fn json_u(chars: &mut std::str::Chars) -> Option<char> {
+    let hex4 = |c: &mut std::str::Chars| {
+        let s = c.as_str().get(..4)?;
+        let v = u32::from_str_radix(s, 16).ok()?;
+        *c = c.as_str()[4..].chars();
+        Some(v)
+    };
+    let hi = hex4(chars)?;
+    if !(0xD800..0xDC00).contains(&hi) { return Some(char::from_u32(hi).unwrap_or('\u{FFFD}')); }
+    let mut ahead = chars.clone();
+    if ahead.next() == Some('\\') && ahead.next() == Some('u') {
+        if let Some(lo) = hex4(&mut ahead).filter(|lo| (0xDC00..0xE000).contains(lo)) {
+            *chars = ahead;
+            return char::from_u32(0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00));
+        }
+    }
+    Some('\u{FFFD}')
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::json_str;
+
+    #[test]
+    fn escaped_characters_beyond_the_bmp_arrive_whole() {
+        let get = |s: &str| json_str(&format!("{{\"expr\": \"{s}\"}}"), "expr");
+        assert_eq!(get(r"x <- '\ud83d\ude00!'").as_deref(), Some("x <- '😀!'"));
+        assert_eq!(get("😀 \\u00e9").as_deref(), Some("😀 é"));
+        assert_eq!(get(r"a\ud83db").as_deref(), Some("a\u{FFFD}b"));
+        assert_eq!(get(r"\ud83d\u0041").as_deref(), Some("\u{FFFD}A"));
+        assert_eq!(get(r"\u12"), None);
+    }
 }
 
 /// Decode a JSON number value following `"key":`.

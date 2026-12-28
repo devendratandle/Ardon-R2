@@ -15,7 +15,7 @@ fn fail<T>(msg: &str) -> Result<T, R2Err> { Err(R2Err { msg: msg.into(), kind: E
 fn columns(v: &RVal) -> Result<Cols, R2Err> {
     Ok(match v {
         RVal::Matrix(m) => (
-            (0..m.ncol).map(|j| m.data[j * m.nrow..(j + 1) * m.nrow].iter().map(|&x| Some(x)).collect()).collect(),
+            (0..m.ncol).map(|j| r2_types::na::from_cells(&m.data[j * m.nrow..(j + 1) * m.nrow])).collect(),
             (0..m.ncol).map(|j| m.col_names.as_ref().map(|n| n[j].clone())).collect(),
         ),
         RVal::DataFrame(df) => {
@@ -72,17 +72,17 @@ fn run(a: &[EvalArg], x: &RVal, y: Option<&RVal>, cor: bool) -> Result<RVal, R2E
     };
     if rows.is_empty() && use_ == "complete.obs" { return fail("no complete element pairs"); }
     let (p, q) = (xc.len(), yc.len());
-    let mut out = vec![f64::NAN; p * q]; // NaN is a matrix's NA
+    let mut out = vec![r2_types::na::NA_CELL; p * q];
     for j in 0..q {
         for i in 0..p {
             let pairwise = use_ == "pairwise.complete.obs";
             let (u, v): (Vec<f64>, Vec<f64>) = rows.iter()
                 .filter(|&&r| !pairwise || !(miss(&xc[i][r]) || miss(&yc[j][r])))
-                .map(|&r| (xc[i][r].unwrap_or(f64::NAN), yc[j][r].unwrap_or(f64::NAN))).unzip();
+                .map(|&r| (xc[i][r].unwrap_or(r2_types::na::NA_CELL), yc[j][r].unwrap_or(r2_types::na::NA_CELL))).unzip();
             let s = stat(&u, &v, &method, cor);
             // R's cor(x) has exactly 1 on its diagonal, even for a column
             // with missing values or no spread
-            out[j * p + i] = if cor && y.is_none() && i == j { 1.0 } else { s };
+            out[j * p + i] = if cor && y.is_none() && i == j && u.len() > 1 { 1.0 } else { s };
         }
     }
     let mut m = Matrix::new(out, p, q);
@@ -91,12 +91,14 @@ fn run(a: &[EvalArg], x: &RVal, y: Option<&RVal>, cor: bool) -> Result<RVal, R2E
     Ok(RVal::Matrix(m))
 }
 
-/// One pair of complete-or-NaN columns; NaN when undefined.
+/// One pair of columns: NA with a value missing, one row or no spread, and
+/// NaN from an infinity, as R.
 fn stat(u: &[f64], v: &[f64], method: &str, cor: bool) -> f64 {
-    if u.len() < 2 || u.iter().chain(v).any(|x| x.is_nan()) { return f64::NAN; }
+    if u.len() < 2 || u.iter().chain(v).any(|x| x.is_nan()) { return r2_types::na::NA_CELL; }
     let moments = |u: &[f64], v: &[f64]| {
         let c = crate::moments::centred2_dense(u, v);
-        if cor { c.cor() } else { c.cov() }
+        let r = if cor { c.cor() } else { c.cov() };
+        if r.is_nan() && u.iter().chain(v).all(|x| x.is_finite()) { r2_types::na::NA_CELL } else { r }
     };
     match method {
         "spearman" => moments(&avg_ranks(u), &avg_ranks(v)),

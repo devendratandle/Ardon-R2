@@ -60,7 +60,7 @@ pub(crate) fn bi_as_matrix(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resul
             return with_shape(&RVal::Logical(cells.into(), Attrs::default()), shape);
         }
         let mut cells = Vec::with_capacity(shape.nrow * shape.ncol);
-        for (_, c) in &df.columns { cells.extend(c.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN))); }
+        for (_, c) in &df.columns { cells.extend(c.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL))); }
         return Ok(RVal::Matrix(shape.matrix(cells)));
     }
     let mut cells: Vec<Character> = Vec::with_capacity(shape.nrow * shape.ncol);
@@ -144,7 +144,7 @@ pub(crate) fn bi_dim_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RV
 }
 
 /// Numbers with NA as NaN.
-fn dense(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect()) }
+fn dense(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect()) }
 
 /// `op` on every pair, x fastest.
 fn pairs(xs: &[f64], ys: &[f64], op: impl Fn(f64, f64) -> f64) -> Vec<f64> {
@@ -213,7 +213,7 @@ impl Engine {
         let text = matches!(val, RVal::Character(..));
         if let (RVal::Matrix(m), false) = (&mut *obj, text) {
             let new = val.as_reals()?;
-            for (k, at) in cells.enumerate() { m.data[at] = new[k % len].unwrap_or(f64::NAN); }
+            for (k, at) in cells.enumerate() { m.data[at] = new[k % len].unwrap_or(r2_types::na::NA_CELL); }
             return Ok(());
         }
         let at: Vec<Real> = cells.map(|k| Some((k + 1) as f64)).collect();
@@ -242,8 +242,8 @@ impl Engine {
             _ => None,
         };
         match (slot, val) {
-            (RVal::Matrix(m), RVal::Numeric(v, _)) if v.len() == 1 && i <= m.nrow && j <= m.ncol => { let k = (j - 1) * m.nrow + i - 1; m.data[k] = v[0].unwrap_or(f64::NAN); true }
-            (RVal::Matrix(m), RVal::Integer(v, _)) if v.len() == 1 && i <= m.nrow && j <= m.ncol => { let k = (j - 1) * m.nrow + i - 1; m.data[k] = v[0].map_or(f64::NAN, f64::from); true }
+            (RVal::Matrix(m), RVal::Numeric(v, _)) if v.len() == 1 && i <= m.nrow && j <= m.ncol => { let k = (j - 1) * m.nrow + i - 1; m.data[k] = v[0].unwrap_or(r2_types::na::NA_CELL); true }
+            (RVal::Matrix(m), RVal::Integer(v, _)) if v.len() == 1 && i <= m.nrow && j <= m.ncol => { let k = (j - 1) * m.nrow + i - 1; m.data[k] = v[0].map_or(r2_types::na::NA_CELL, f64::from); true }
             (RVal::Logical(x, at), RVal::Logical(v, _)) if v.len() == 1 => cell(at).map(|k| (&mut **x)[k] = v[0]).is_some(),
             (RVal::Character(x, at), RVal::Character(v, _)) if v.len() == 1 => cell(at).map(|k| (&mut **x)[k] = v[0].clone()).is_some(),
             _ => false,

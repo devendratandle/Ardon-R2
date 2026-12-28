@@ -546,7 +546,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
         let mut names = Vec::new();
         for (nm, v) in &df.columns {
             if let Ok(reals) = v.as_reals() {
-                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                 if !col.is_empty() {
                     cols.push(col);
                     names.push(nm.to_string());
@@ -561,7 +561,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
         let mut names = Vec::new();
         for (idx, (nm, v)) in items.iter().enumerate() {
             if let Ok(reals) = v.as_reals() {
-                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                 if !col.is_empty() {
                     cols.push(col);
                     names.push(nm.as_ref().map(|s| s.to_string())
@@ -576,7 +576,7 @@ fn extract_columns(a: &[EvalArg]) -> (Vec<Vec<f64>>, Vec<String>) {
     let mut names = Vec::new();
     for (i, e) in a.iter().filter(|e| e.name.is_none()).enumerate() {
         if let Ok(reals) = e.value.as_reals() {
-            let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let col: Vec<f64> = reals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             if !col.is_empty() {
                 cols.push(col);
                 names.push(format!("V{}", i + 1));
@@ -871,14 +871,14 @@ fn matrix_columns(v: &RVal) -> (Vec<Vec<f64>>, Vec<String>) {
             let mut names = Vec::new();
             for (nm, col) in &df.columns {
                 if let Ok(r) = col.as_reals() {
-                    cols.push(r.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect());
+                    cols.push(r.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect());
                     names.push(nm.to_string());
                 }
             }
             (cols, names)
         }
         other => match other.as_reals() {
-            Ok(r) => (vec![r.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect()], vec!["V1".into()]),
+            Ok(r) => (vec![r.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect()], vec!["V1".into()]),
             Err(_) => (Vec::new(), Vec::new()),
         },
     }

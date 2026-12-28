@@ -128,7 +128,7 @@ pub(crate) fn bi_ave(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RVal
 
 /// `combn(x, m)`: the combinations as columns; a single number `n` is `1:n`.
 pub(crate) fn bi_combn(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    let xr: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+    let xr: Vec<f64> = e.as_reals(&gv(a, 0))?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
     let x: Vec<f64> = if xr.len() == 1 && !xr[0].is_nan() { (1..=xr[0] as i64).map(|i| i as f64).collect() } else { xr };
     let m = e.scalar_f64(&gv(a, 1))?.unwrap_or(2.0) as usize;
     let n = x.len();
@@ -176,7 +176,7 @@ pub(crate) fn bi_diag_set(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
     let k = m.nrow.min(m.ncol);
     if value.len() != 1 && value.len() != k { return err!(Runtime, "replacement diagonal has wrong length"); }
     for i in 0..k {
-        m.data[i * m.nrow + i] = value[i % value.len()].unwrap_or(f64::NAN);
+        m.data[i * m.nrow + i] = value[i % value.len()].unwrap_or(r2_types::na::NA_CELL);
     }
     Ok(RVal::Matrix(m))
 }

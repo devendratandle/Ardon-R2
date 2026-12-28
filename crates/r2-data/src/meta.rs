@@ -102,7 +102,7 @@ pub fn bi_as_data_frame(a: &[EvalArg]) -> Result<RVal, R2Err> {
         RVal::Matrix(m) => {
             let mut columns = Vec::new();
             for c in 0..m.ncol {
-                let col: Vec<Real> = (0..m.nrow).map(|r| Some(m.get(r, c))).collect();
+                let col: Vec<Real> = (0..m.nrow).map(|r| r2_types::na::from_cell(m.get(r, c))).collect();
                 let name = m.col_names.as_ref().and_then(|cn| cn.get(c)).cloned()
                     .unwrap_or_else(|| Arc::from(format!("V{}", c + 1).as_str()));
                 columns.push((name, RVal::Numeric(col.into(), Attrs::default())));

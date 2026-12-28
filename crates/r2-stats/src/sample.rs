@@ -151,7 +151,7 @@ pub fn bi_sample(a: &[EvalArg]) -> Result<RVal, R2Err> {
     };
     let prob = match arg(a, 3, "prob") {
         None | Some(RVal::Null) => None,
-        Some(v) => Some(v.as_reals()?.iter().map(|p| p.unwrap_or(f64::NAN)).collect()),
+        Some(v) => Some(v.as_reals()?.iter().map(|p| p.unwrap_or(r2_types::na::NA_CELL)).collect()),
     };
     if n == 0 && size > 0 { return Err(err("cannot take a sample larger than the population when 'replace = FALSE'")); }
     let idx = with_stream(|r| indices(n, size, replace, prob, r))?;

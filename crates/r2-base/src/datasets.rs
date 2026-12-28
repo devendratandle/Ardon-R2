@@ -205,8 +205,8 @@ fn factor(o: &Obj, ordered: bool) -> RVal {
 fn matrix(o: &Obj) -> Option<RVal> {
     let dim = match &o.attr("dim")?.vals { Vals::Integer(d) if d.len() == 2 => d.clone(), _ => return None };
     let data: Vec<f64> = match &o.vals {
-        Vals::Double(v) => v.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
-        Vals::Integer(v) => v.iter().map(|x| x.map_or(f64::NAN, f64::from)).collect(),
+        Vals::Double(v) => v.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
+        Vals::Integer(v) => v.iter().map(|x| x.map_or(r2_types::na::NA_CELL, f64::from)).collect(),
         _ => return None,
     };
     let mut m = Matrix::new(data, dim[0]? as usize, dim[1]? as usize);

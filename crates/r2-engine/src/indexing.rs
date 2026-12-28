@@ -24,7 +24,7 @@ impl Engine {
                         }
                     }
                     let out: Vec<Real> = self.selection(obj, i)?.iter().map(|c| {
-                        c.and_then(|k| Some(m.data[k]).filter(|v| !v.is_nan()))
+                        c.and_then(|k| from_cell(m.data[k]))
                     }).collect();
                     return Ok(RVal::Numeric(out.into(), Attrs::default()));
                 }
@@ -246,7 +246,7 @@ impl Engine {
             Some(RVal::Logical(mask, _)) => mask_positions(mask, m.ncol),
             Some(idx) => self.resolve_subscript(idx, m.ncol)?,
         };
-        let cell = |i: usize, j: usize| if i == ABSENT || j == ABSENT { f64::NAN } else { m.data[j * m.nrow + i] };
+        let cell = |i: usize, j: usize| if i == ABSENT || j == ABSENT { r2_types::na::NA_CELL } else { m.data[j * m.nrow + i] };
         let labels = |ns: &Vec<Arc<str>>, keep: &[usize]| -> Vec<Arc<str>> {
             keep.iter().map(|&k| ns.get(k).cloned().unwrap_or_else(|| Arc::from("<NA>"))).collect()
         };

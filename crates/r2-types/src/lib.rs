@@ -896,7 +896,7 @@ fn dim_text(v: &RVal) -> Option<String> {
     }
     let (cells, left): (Vec<String>, bool) = match v {
         RVal::Numeric(..) | RVal::Integer(..) => {
-            let data = v.as_reals().ok()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let data = v.as_reals().ok()?.iter().map(|x| x.unwrap_or(crate::na::NA_CELL)).collect();
             return Some(RVal::Matrix(shape_of(v)?.matrix(data)).to_string());
         }
         RVal::Logical(x, _) => (x.iter().map(|b| match b { Some(true) => "TRUE".into(), Some(false) => "FALSE".into(), None => "NA".into() }).collect(), false),
@@ -1022,7 +1022,7 @@ impl RVal {
             RVal::Logical(v, _) => Ok(v.as_vec().clone()),
             RVal::Numeric(v, _) => Ok(v.iter().map(|x| x.filter(|n| !n.is_nan()).map(|n| n != 0.0)).collect()),
             RVal::Integer(v, _) => Ok(v.iter().map(|x| x.map(|n| n != 0)).collect()),
-            RVal::Matrix(m) => Ok(m.data.iter().map(|&n| na::from_cell(n).map(|n| n != 0.0)).collect()),
+            RVal::Matrix(m) => Ok(m.data.iter().map(|&n| (!n.is_nan()).then_some(n != 0.0)).collect()),
             RVal::Null => Ok(Vec::new()),
             _ => Err(R2Err {
                 msg: format!("cannot coerce {} to logical", self.type_name()),
@@ -1076,9 +1076,9 @@ impl RVal {
                 Some(r2_arrow::ColumnarF64::from_options(opts))
             }
             RVal::Matrix(m) => {
-                // Already contiguous f64; treat as dense column. NaN entries
-                // are *valid values* in Matrix (same as r2-engine convention).
-                Some(r2_arrow::ColumnarF64::from_vec(m.data.to_vec()))
+                // Already contiguous f64: a dense column, unless a cell is NA
+                Some(if m.data.iter().any(|&x| na::is_na_cell(x)) { r2_arrow::ColumnarF64::from_options(na::from_cells(&m.data)) }
+                    else { r2_arrow::ColumnarF64::from_vec(m.data.to_vec()) })
             }
             _ => None,
         }

@@ -50,7 +50,7 @@ pub fn get_xts(v: &RVal) -> Result<(&[Option<f64>], usize, usize, Vec<f64>, Stri
                 _ => "POSIXct".into(),
             };
             let idx_vec: Vec<f64> = match idx {
-                RVal::Numeric(xs, _) => xs.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
+                RVal::Numeric(xs, _) => xs.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
                 _ => return Err(R2Err { msg: "xts: index must be numeric".into(), kind: ErrKind::Type }),
             };
             Ok((xs, nrow, ncol, idx_vec, cls, attrs.names.clone()))
@@ -75,7 +75,7 @@ pub fn bi_xts(a: &[EvalArg]) -> Result<RVal, R2Err> {
                 Some("POSIXct") => "POSIXct",
                 _ => "POSIXct",
             };
-            let v: Vec<f64> = xs.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let v: Vec<f64> = xs.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             (v, cls)
         }
         _ => return Err(R2Err { msg: "xts(): order.by must be Date or POSIXct".into(), kind: ErrKind::Type }),

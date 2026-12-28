@@ -34,7 +34,7 @@ fn argi(a: &[EvalArg], name: &str) -> Option<i32> {
 /// and whatever stands on it is not drawn. Dropping it instead would pair
 /// each later x with another y.
 pub(crate) fn positions(v: &RVal) -> Result<Vec<f64>, R2Err> {
-    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+    Ok(v.as_reals()?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect())
 }
 
 /// The path through `pts`, broken where a point is missing, as R draws it.

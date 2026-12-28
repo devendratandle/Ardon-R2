@@ -1203,7 +1203,7 @@ pub(crate) fn bi_par_sapply(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Resu
             }
             // column-major matrix: len rows × items cols
             let mut data = Vec::with_capacity(len * cols.len());
-            for c in &cols { data.extend(c.iter().map(|x| x.unwrap_or(f64::NAN))); }
+            for c in &cols { data.extend(c.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL))); }
             return Ok(RVal::Matrix(r2_types::Matrix::new(data, len, cols.len())));
         }
     }

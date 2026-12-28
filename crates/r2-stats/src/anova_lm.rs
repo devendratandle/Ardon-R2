@@ -12,7 +12,7 @@ use r2_linalg::linpack;
 use r2_types::{fmt_num, Attrs, RVal, TypeInstance};
 
 fn reals(v: Option<&RVal>) -> Option<Vec<f64>> {
-    v?.as_reals().ok().map(|x| x.into_iter().map(|y| y.unwrap_or(f64::NAN)).collect())
+    v?.as_reals().ok().map(|x| x.into_iter().map(|y| y.unwrap_or(r2_types::na::NA_CELL)).collect())
 }
 
 fn texts(v: Option<&RVal>) -> Vec<String> {

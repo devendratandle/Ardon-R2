@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 fn rt(msg: impl Into<String>) -> R2Err { R2Err { msg: msg.into(), kind: ErrKind::Runtime } }
 
-fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()) }
+fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect()) }
 
 /// C's `%g`/`%#g` with printf's non-finite spellings (R's Rprintf).
 fn c_g(v: f64, prec: Option<usize>, alt: bool) -> String {
@@ -50,7 +50,7 @@ impl Objective for PortProblem<'_> {
     // asReal(): the first element, NA when there is none
     fn value(&mut self, x: &[f64]) -> Result<f64, R2Err> {
         let f = self.f.clone();
-        Ok(reals(&self.call(&f, x)?)?.first().copied().unwrap_or(f64::NAN))
+        Ok(reals(&self.call(&f, x)?)?.first().copied().unwrap_or(r2_types::na::NA_CELL))
     }
     fn gradient(&mut self, x: &[f64]) -> Result<Vec<f64>, R2Err> {
         let g = self.gr.clone().expect("gradient");
@@ -95,7 +95,7 @@ fn read_control(e: &mut Engine, ctl: Option<&RVal>) -> Result<Control, R2Err> {
             if hits.len() == 1 { Some(hits[0]) } else { None }
         });
         let Some(pos) = pos else { bad.push(format!("'{k}'")); continue };
-        let val = reals(v)?.first().copied().unwrap_or(f64::NAN);
+        let val = reals(v)?.first().copied().unwrap_or(r2_types::na::NA_CELL);
         let as_int = || -> i32 { if val.is_finite() { val.trunc() as i32 } else { i32::MIN } };
         match CONTROL_POS[pos].0 {
             "eval.max" => c.eval_max = Some(as_int()),

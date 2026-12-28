@@ -116,7 +116,7 @@ fn with_attrs(out: RVal, keep: Attrs) -> RVal {
         RVal::Numeric(v, _) => {
             if let (Some(&[r, c]), None, true) = (keep.dim.as_deref(), &keep.class, keep.custom.keys().all(|k| k.as_ref() == "dimnames")) {
                 if r * c == v.len() && keep.names.is_none() {
-                    let data = v.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                    let data = v.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                     let out = RVal::Numeric(Vec::<Real>::new().into(), keep);
                     return RVal::Matrix(shape_of(&out).map_or_else(|| Matrix::new(Vec::new(), 0, 0), |s| s.matrix(data)));
                 }
@@ -305,7 +305,7 @@ pub(crate) fn matrix_first(a: &[EvalArg]) -> Vec<EvalArg> {
         if !matches!(first.value, RVal::Matrix(_)) {
             if let (Some(s), Ok(v)) = (shape_of(&first.value), first.value.as_reals()) {
                 if v.len() == s.nrow * s.ncol {
-                    first.value = RVal::Matrix(s.matrix(v.iter().map(|x| x.unwrap_or(f64::NAN)).collect()));
+                    first.value = RVal::Matrix(s.matrix(v.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect()));
                 }
             }
         }
@@ -319,7 +319,7 @@ pub(crate) fn matrix_first(a: &[EvalArg]) -> Vec<EvalArg> {
 pub(crate) fn seq_dates(e: &Engine, a: &[EvalArg]) -> Result<RVal, R2Err> {
     let arg = |name: &str, pos: usize| a.iter().find(|x| x.name.as_deref() == Some(name)).map(|x| x.value.clone())
         .or_else(|| a.iter().filter(|x| x.name.is_none()).nth(pos).map(|x| x.value.clone()));
-    let from = match arg("from", 0) { Some(v) => e.scalar_f64(&v)?.unwrap_or(f64::NAN), None => f64::NAN };
+    let from = match arg("from", 0) { Some(v) => e.scalar_f64(&v)?.unwrap_or(r2_types::na::NA_CELL), None => f64::NAN };
     let to = match arg("to", 1) { Some(v) => e.scalar_f64(&v)?, None => None };
     let length = a.iter().find(|x| matches!(x.name.as_deref(), Some("length.out" | "length"))).map(|x| e.scalar_f64(&x.value)).transpose()?.flatten();
     let (count, unit) = match arg("by", 2) {

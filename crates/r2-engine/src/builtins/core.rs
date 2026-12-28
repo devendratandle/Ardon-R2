@@ -73,7 +73,7 @@ fn print_value(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err>
                         let nrow = d[0];
                         let ncol = d[1];
                         let xs_vec: Vec<Option<f64>> = xs.iter().copied().collect();
-                        let idx_vec: Vec<f64> = idx.iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                        let idx_vec: Vec<f64> = idx.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                         let cls_s = cls.first().and_then(|x| x.as_ref().map(|s| s.to_string())).unwrap_or_else(|| "POSIXct".into());
                         e.emit_output(&r2_stats::time::format_xts(&xs_vec, nrow, ncol, &idx_vec, &cls_s, attrs.names.as_deref()));
                         return Ok(v);
@@ -83,8 +83,8 @@ fn print_value(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err>
             Some("ts") => {
                 if let Some(RVal::Numeric(tsp, _)) = attrs.custom.get(&std::sync::Arc::from("tsp")) {
                     if tsp.len() == 3 {
-                        let s = tsp[0].unwrap_or(f64::NAN);
-                        let e2 = tsp[1].unwrap_or(f64::NAN);
+                        let s = tsp[0].unwrap_or(r2_types::na::NA_CELL);
+                        let e2 = tsp[1].unwrap_or(r2_types::na::NA_CELL);
                         let f = tsp[2].unwrap_or(1.0);
                         let xs_vec: Vec<Option<f64>> = xs.iter().copied().collect();
                         e.emit_output(&r2_stats::time::format_ts(&xs_vec, s, e2, f));
@@ -102,12 +102,12 @@ fn print_value(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err>
 }
 
 /// One string per element as `cat` writes it: a matrix column by column
-/// (NA for its NaN cells), a factor as its codes, a list element by
+/// (its NA cells as NA), a factor as its codes, a list element by
 /// element, NULL as nothing.
 fn cat_elems(v: &RVal) -> Vec<String> {
     match v {
         RVal::Null => Vec::new(),
-        RVal::Matrix(m) => m.data.iter().map(|x| if x.is_nan() { "NA".into() } else { fmt_num(*x) }).collect(),
+        RVal::Matrix(m) => m.data.iter().map(|x| if r2_types::na::is_na_cell(*x) { "NA".into() } else { fmt_num(*x) }).collect(),
         RVal::Factor(f) => f.codes.iter().map(|c| c.map_or("NA".into(), |c| (c + 1).to_string())).collect(),
         RVal::List(items, _) => items.iter().flat_map(|(_, x)| cat_elems(x)).collect(),
         RVal::Numeric(..) | RVal::Single(..) | RVal::Integer(..) | RVal::Character(..) | RVal::Logical(..) =>
@@ -185,7 +185,7 @@ pub(crate) fn bi_is_na(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
         RVal::Logical(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_none())).collect(), Attrs::default())),
         RVal::Character(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_none())).collect(), Attrs::default())),
         RVal::Factor(f) => Ok(RVal::Logical(f.codes.iter().map(|x| Some(x.is_none())).collect(), Attrs::default())),
-        // A numeric matrix stores NA as NaN; the result keeps the shape.
+        // both NA and NaN; the result keeps the shape
         RVal::Matrix(m) => Ok(RVal::Logical(m.data.iter().map(|x| Some(x.is_nan())).collect::<Vec<Logical>>().into(),
             Attrs { dim: Some(vec![m.nrow, m.ncol]), ..Default::default() })),
         _ => Ok(rbool(false)),
@@ -193,28 +193,31 @@ pub(crate) fn bi_is_na(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal
     // names, dim and dimnames stay
     out.map(|o| crate::ops_attrs::shaped_like(&x, o))
 }
+/// A test of each number, with the names or shape of `x` as in R: the same
+/// for a vector and a matrix. `other` answers for a type without NaN.
+fn each_number(x: &RVal, test: impl Fn(Real) -> bool, other: impl Fn(&RVal, usize) -> bool) -> Result<RVal, R2Err> {
+    let out: Vec<Logical> = match x {
+        RVal::Numeric(v, _) => v.iter().map(|x| Some(test(*x))).collect(),
+        RVal::Matrix(m) => m.data.iter().map(|x| Some(test(r2_types::na::from_cell(*x)))).collect(),
+        v => (0..rval_length(v)).map(|i| Some(other(v, i))).collect(),
+    };
+    Ok(crate::ops_attrs::shaped_like(x, RVal::Logical(out.into(), Attrs::default())))
+}
+
+/// R: `is.nan(NA)` is FALSE, NA is not NaN.
 pub(crate) fn bi_is_nan(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    // R: is.nan(NA) is FALSE (NA is not NaN); FALSE elementwise for
-    // non-double types.
-    match &gv(a,0) {
-        RVal::Numeric(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(matches!(x, Some(d) if d.is_nan()))).collect(), Attrs::default())),
-        other => Ok(RVal::Logical(vec![Some(false); rval_length(other).max(1)].into(), Attrs::default())),
-    }
+    each_number(&gv(a, 0), |x| x.is_some_and(f64::is_nan), |_, _| false)
 }
 pub(crate) fn bi_is_infinite(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    match &gv(a,0) {
-        RVal::Numeric(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(matches!(x, Some(d) if d.is_infinite()))).collect(), Attrs::default())),
-        other => Ok(RVal::Logical(vec![Some(false); rval_length(other).max(1)].into(), Attrs::default())),
-    }
+    each_number(&gv(a, 0), |x| x.is_some_and(f64::is_infinite), |_, _| false)
 }
+/// R: NA, NaN and Inf are not finite; an integer or logical is unless NA.
 pub(crate) fn bi_is_finite(_: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
-    // R: NA/NaN/Inf are all not finite; integers/logicals are finite unless NA.
-    match &gv(a,0) {
-        RVal::Numeric(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(matches!(x, Some(d) if d.is_finite()))).collect(), Attrs::default())),
-        RVal::Integer(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_some())).collect(), Attrs::default())),
-        RVal::Logical(v,_) => Ok(RVal::Logical(v.iter().map(|x| Some(x.is_some())).collect(), Attrs::default())),
-        other => Ok(RVal::Logical(vec![Some(false); rval_length(other).max(1)].into(), Attrs::default())),
-    }
+    each_number(&gv(a, 0), |x| x.is_some_and(f64::is_finite), |v, i| match v {
+        RVal::Integer(v, _) => v[i].is_some(),
+        RVal::Logical(v, _) => v[i].is_some(),
+        _ => false,
+    })
 }
 pub(crate) fn bi_seq(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<RVal, R2Err> {
     if matches!(&gv(a,0), RVal::Numeric(_, at) if at.class.as_deref() == Some("Date")) {
@@ -355,7 +358,7 @@ pub(crate) fn math1_wrap(input: &RVal, out: Vec<Option<f64>>) -> RVal {
         RVal::Matrix(m) => RVal::Matrix(Matrix {
             // Matrix stores dense f64 (NaN for missing), same column-major
             // order as_reals flattened, so `out` maps straight back.
-            data: out.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
+            data: out.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
             nrow: m.nrow,
             ncol: m.ncol,
             col_names: m.col_names.clone(),

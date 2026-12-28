@@ -107,7 +107,7 @@ fn bind_cells(a: &[EvalArg], by_col: bool) -> Result<RVal, R2Err> {
     // numbers go straight from a matrix's own cells
     let parts: Vec<Cow<[f64]>> = blocks.iter().map(|b| Ok(match &b.value {
         RVal::Matrix(m) => Cow::Borrowed(&m.data[..]),
-        v => Cow::Owned(v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect()),
+        v => Cow::Owned(v.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect()),
     })).collect::<Result<_, R2Err>>()?;
     Ok(RVal::Matrix(shape.matrix(laid!(parts))))
 }

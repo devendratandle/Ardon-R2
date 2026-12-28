@@ -93,7 +93,7 @@ pub fn bi_weighted_mean(a: &[EvalArg]) -> Result<RVal, R2Err> {
         Clean::Missing(m) => return Ok(num(m)),
     };
     let terms: Vec<Real> = pairs.iter()
-        .filter_map(|(x, w)| { let w = w.unwrap_or(f64::NAN) / total; (w != 0.0).then(|| x.map(|x| x * w)) }).collect();
+        .filter_map(|(x, w)| { let w = w.unwrap_or(r2_types::na::NA_CELL) / total; (w != 0.0).then(|| x.map(|x| x * w)) }).collect();
     Ok(num(match na::clean_reals(&terms, Na::Keep) {
         Clean::Values(t) => Some(r2_arrow::rsum::sum(&t)),
         Clean::Missing(m) => m,

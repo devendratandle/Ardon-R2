@@ -84,7 +84,7 @@ fn as_matrix(v: &RVal) -> Result<(usize, usize, Vec<f64>), R2Err> {
                     });
                 }
                 for (i, val) in vals.iter().enumerate() {
-                    data[i * p + j] = val.unwrap_or(f64::NAN);
+                    data[i * p + j] = val.unwrap_or(r2_types::na::NA_CELL);
                 }
             }
             Ok((n, p, data))
@@ -93,7 +93,7 @@ fn as_matrix(v: &RVal) -> Result<(usize, usize, Vec<f64>), R2Err> {
             // 1-D — treat as a column vector (n × 1).
             let vals = v.as_reals()?;
             let n = vals.len();
-            let data: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let data: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             Ok((n, 1, data))
         }
         _ => Err(R2Err {

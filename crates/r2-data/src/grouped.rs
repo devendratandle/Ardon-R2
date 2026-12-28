@@ -96,7 +96,7 @@ pub fn bi_tapply<C: EngineCtx + ?Sized>(ctx: &mut C, a: &[EvalArg], env: &EnvRef
             other => other,
         });
     }
-    let data: Vec<f64> = v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect();
+    let data: Vec<f64> = v.as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect();
     let mut m = Matrix::new(data, levels[0].len(), levels[1].len());
     m.row_names = Some(levels[0].clone());
     m.col_names = Some(levels[1].clone());
@@ -189,7 +189,7 @@ pub fn bi_rowsum(a: &[EvalArg]) -> Result<RVal, R2Err> {
     // the columns as doubles, NA as NaN, read in place where possible
     let as_f64 = |v: &RVal| -> Result<Vec<f64>, R2Err> {
         if let RVal::Numeric(r, _) = v { let c = r.columnar(); if c.is_dense() { return Ok(c.values().to_vec()); } }
-        Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect())
+        Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect())
     };
     let (cols, col_names): (Vec<Vec<f64>>, Option<Vec<Arc<str>>>) = match &x {
         RVal::Matrix(m) => ((0..m.ncol).map(|j| m.data[j * m.nrow..(j + 1) * m.nrow].to_vec()).collect(), m.col_names.clone()),

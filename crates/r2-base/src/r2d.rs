@@ -74,7 +74,7 @@ fn write_column(out: &mut Vec<u8>, col: &RVal, n_rows: usize) {
             let v = reals.as_vec();
             assert_eq!(v.len(), n_rows, "numeric column row count mismatch");
             for r in v {
-                let f = r.unwrap_or(f64::NAN);
+                let f = r.unwrap_or(r2_types::na::NA_CELL);
                 out.extend_from_slice(&f.to_le_bytes());
             }
             write_validity(out, v.iter().map(|x| x.is_some()), n_rows);

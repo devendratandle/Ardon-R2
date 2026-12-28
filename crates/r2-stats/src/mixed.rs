@@ -558,10 +558,10 @@ fn print_lmer_compact(
 /// r2-engine's `bi_summary` when it sees a TypeInstance of type "lmer".
 pub fn format_lmer_summary(inst: &TypeInstance) -> Result<(), R2Err> {
     let f = |key: &str| inst.fields.get(key);
-    let f_num = |key: &str| f(key).and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(f64::NAN);
+    let f_num = |key: &str| f(key).and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(r2_types::na::NA_CELL);
     let f_vec = |key: &str| -> Vec<f64> {
         f(key).and_then(|v| v.as_reals().ok())
-            .map(|v| v.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect())
+            .map(|v| v.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect())
             .unwrap_or_default()
     };
 

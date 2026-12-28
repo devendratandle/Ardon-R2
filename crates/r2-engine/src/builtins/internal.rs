@@ -34,20 +34,20 @@ pub(crate) fn bi_internal(e: &mut Engine, a: &[EvalArg], _: &EnvRef) -> Result<R
         }
         "crossprod_vec" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal crossprod_vec: need matrix") };
-            let v: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let v: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             let result = m.crossprod_vec(&v);
             Ok(rnums(&result))
         }
         // Linear algebra
         "solve" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal solve: need matrix") };
-            let b: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let b: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             let result = m.solve(&b).map_err(|e| R2Err{msg:format!("{}", e),kind:ErrKind::Runtime})?;
             Ok(rnums(&result))
         }
         "solve_lstsq" => {
             let m = match &gv(a,1) { RVal::Matrix(m) => m.clone(), _ => return err!(Runtime, ".Internal solve_lstsq: need matrix") };
-            let y: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+            let y: Vec<f64> = e.as_reals(&gv(a,2))?.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
             let result = r2_linalg::dlsq_fused(m.nrow, m.ncol, &m.data, &y)
                 .map_err(|e| R2Err{msg:format!("{}", e),kind:ErrKind::Runtime})?;
             Ok(rnums(&result))

@@ -54,7 +54,7 @@ fn indicator_columns(name: &str, v: &RVal) -> Result<(Vec<Vec<f64>>, Vec<String>
         other => return variable_columns(name, other),
     };
     let cols = (0..f.levels.len()).map(|li| f.codes.iter().map(|c| match c {
-        Some(c) if *c as usize == li => 1.0, Some(_) => 0.0, None => f64::NAN }).collect()).collect();
+        Some(c) if *c as usize == li => 1.0, Some(_) => 0.0, None => r2_types::na::NA_CELL }).collect()).collect();
     let names = f.levels.iter().map(|l| format!("{name}{l}")).collect();
     Ok((cols, names))
 }

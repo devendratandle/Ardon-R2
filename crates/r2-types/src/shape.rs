@@ -81,7 +81,7 @@ pub fn with_shape(v: &RVal, s: Shape) -> Result<RVal, R2Err> {
     Ok(match cells_of(v) {
         RVal::Logical(x, _) => RVal::Logical(x, s.attrs()),
         RVal::Character(x, _) => RVal::Character(x, s.attrs()),
-        other => RVal::Matrix(s.matrix(other.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect())),
+        other => RVal::Matrix(s.matrix(other.as_reals()?.iter().map(|x| x.unwrap_or(crate::na::NA_CELL)).collect())),
     })
 }
 

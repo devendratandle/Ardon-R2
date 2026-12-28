@@ -54,9 +54,9 @@ fn manova_stats(inst: &TypeInstance, test: &str) -> Result<RVal, R2Err> {
         "Roy" => ("roy.largest", "roy"),
         other => return Err(R2Err { msg: format!("summary.manova: test must be Pillai, Wilks, Hotelling-Lawley or Roy, not '{other}'"), kind: ErrKind::Runtime }),
     };
-    let f = |k: &str| inst.fields.get(k).and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(f64::NAN);
+    let f = |k: &str| inst.fields.get(k).and_then(|v| v.scalar_f64().ok().flatten()).unwrap_or(r2_types::na::NA_CELL);
     let (n, k) = (f("n"), f("k.groups"));
-    let na = f64::NAN;
+    let na = r2_types::na::NA_CELL;
     // column-major 2 x 6
     let data = vec![k - 1.0, n - k, f(stat), na, f(&format!("f.{key}")), na,
                     f(&format!("df1.{key}")), na, f(&format!("df2.{key}")), na, f(&format!("p.{key}")), na];
@@ -102,7 +102,7 @@ fn coef_table(inst: &TypeInstance) -> Option<RVal> {
     let cols = [col("coefficients")?, col("std.errors")?, col(if glm { "z.values" } else { "t.values" })?, col("p.values")?];
     let n = cols[0].len();
     if n == 0 || cols.iter().any(|c| c.len() != n) { return None; }
-    let data: Vec<f64> = cols.iter().flat_map(|c| c.iter().map(|x| x.unwrap_or(f64::NAN))).collect();
+    let data: Vec<f64> = cols.iter().flat_map(|c| c.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL))).collect();
     let mut m = Matrix::new(data, n, 4);
     m.row_names = match inst.fields.get("coefficients") {
         Some(RVal::Numeric(_, at)) => at.names.clone(),

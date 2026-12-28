@@ -67,7 +67,7 @@ fn spearman(x: &[f64], y: &[f64], tail: Tail, exact: Option<bool>, correct: bool
     let ((rx, tx), (ry, ty)) = (midranks(x), midranks(y));
     let r = crate::moments::centred2_dense(&rx, &ry).cor();
     let method = "Spearman's rank correlation rho";
-    if r.is_nan() { return ("S", r, r, "rho", r, method); }
+    if r.is_nan() { let r = r2_types::na::NA_CELL; return ("S", r, r, "rho", r, method); }
     let (n, nf) = (x.len(), x.len() as f64);
     let ties = tx.iter().chain(&ty).any(|&t| t > 1.0);
     let mut exact = exact.unwrap_or(true);
@@ -92,7 +92,7 @@ fn kendall(x: &[f64], y: &[f64], tail: Tail, exact: Option<bool>, correct: bool)
     let (tx, ty) = (midranks(x).1, midranks(y).1);
     let r = crate::summary::kendall_tau_b(x, y);
     let method = "Kendall's rank correlation tau";
-    if r.is_nan() { return ("T", r, r, "tau", r, method); }
+    if r.is_nan() { let r = r2_types::na::NA_CELL; return ("T", r, r, "tau", r, method); }
     let (n, nf) = (x.len(), x.len() as f64);
     let ties = tx.iter().chain(&ty).any(|&t| t > 1.0);
     let exact = exact.unwrap_or(n < 50);

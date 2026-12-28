@@ -214,7 +214,7 @@ pub(crate) fn bi_sweep(e: &mut Engine, a: &[EvalArg], env: &EnvRef) -> Result<RV
     };
     let margin = m.get("MARGIN").and_then(|v| v.scalar_f64().ok().flatten()).ok_or_else(|| rt("argument \"MARGIN\" is missing, with no default"))? as usize;
     let stats: Vec<f64> = m.get("STATS").ok_or_else(|| rt("argument \"STATS\" is missing, with no default"))?
-        .as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect();
+        .as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect();
     if stats.is_empty() { return Err(rt("'STATS' has length zero")); }
     let fun = match m.get("FUN") { Some(f) => match_fun(e, f, env)?, None => RVal::BuiltinFn(Arc::from("-")) };
     let mut data = vec![0.0; nr * nc];

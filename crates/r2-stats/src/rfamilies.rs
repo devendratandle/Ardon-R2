@@ -48,7 +48,7 @@ fn param(a: &[EvalArg], f: &str, name: &str, pos: Option<usize>) -> Result<Optio
     let Some(arg) = named.or_else(|| a.iter().filter(|x| x.name.is_none()).nth(pos?)) else { return Ok(None) };
     let v: Vec<f64> = match &arg.value {
         RVal::Numeric(v, _) if v.columnar().is_dense() => v.columnar().values().to_vec(),
-        v => v.as_reals()?.iter().map(|x| x.unwrap_or(f64::NAN)).collect(),
+        v => v.as_reals()?.iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect(),
     };
     if v.is_empty() { return Err(R2Err { msg: format!("{f}: invalid arguments"), kind: ErrKind::Runtime }); }
     Ok(Some(v))

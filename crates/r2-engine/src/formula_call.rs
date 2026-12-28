@@ -204,7 +204,7 @@ impl Engine {
         for (cn, cv) in &df.columns {
             if cn.as_ref() == lhs_name.as_ref() { continue; }
             if let Ok(vals) = self.as_reals(cv) {
-                let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
+                let nums: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(r2_types::na::NA_CELL)).collect();
                 if nums.len() == nrow { x_data.extend(nums); x_names.push(cn.clone()); ncol += 1; }
             }
         }

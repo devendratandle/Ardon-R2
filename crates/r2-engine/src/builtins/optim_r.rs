@@ -40,11 +40,11 @@ impl Problem for RProblem<'_> {
         let f = self.f.clone();
         let v = self.call(&f, x)?.as_reals()?;
         if v.len() != 1 { return Err(rt(format!("objective function in optim evaluates to length {} not 1", v.len()))); }
-        Ok(v[0].unwrap_or(f64::NAN))
+        Ok(v[0].unwrap_or(r2_types::na::NA_CELL))
     }
     fn gradient(&mut self, x: &[f64]) -> Option<Result<Vec<f64>, R2Err>> {
         let g = self.gr.clone()?;
-        Some(self.call(&g, x).and_then(|v| v.as_reals()).map(|v| v.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()))
+        Some(self.call(&g, x).and_then(|v| v.as_reals()).map(|v| v.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect()))
     }
     fn error(&self, msg: String) -> R2Err { rt(msg) }
     fn random(&mut self) -> Option<&mut dyn r2_numerics::random::RandomSource> {
@@ -53,7 +53,7 @@ impl Problem for RProblem<'_> {
     fn has_gradient(&self) -> bool { self.gr.is_some() }
 }
 
-fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(f64::NAN)).collect()) }
+fn reals(v: &RVal) -> Result<Vec<f64>, R2Err> { Ok(v.as_reals()?.into_iter().map(|z| z.unwrap_or(r2_types::na::NA_CELL)).collect()) }
 
 /// `control = list(...)` onto R's defaults; unknown names warn, as in R.
 /// Also returns `warn.1d.NelderMead`.
@@ -237,7 +237,7 @@ impl NlmProblem<'_> {
         };
         let v = r.as_reals()?;
         if v.len() != 1 { return Err(rt("invalid function value in 'nlm' optimizer")); }
-        let v = v[0].unwrap_or(f64::NAN);
+        let v = v[0].unwrap_or(r2_types::na::NA_CELL);
         if let Some(g) = &grad {
             if g.len() != x.len() { return Err(rt("invalid function value in 'nlm' optimizer")); }
             if g.iter().any(|z| !z.is_finite()) { return Err(rt("non-finite value supplied by 'nlm'")); }
