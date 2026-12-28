@@ -1,6 +1,7 @@
 //! IR-based fused map-reduce builders: scalar and F64X2 (4x-unrolled) sum/prod reductions over 1-2 input vectors. Consumes typed IR via lower_inst / lower_inst_simd.
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use r2_ir::{IrFunc, IrInst, IrTerm, VReg};
@@ -70,25 +71,25 @@ pub(crate) fn compile_simd_map_reduce_n(
         let ep: Vec<Value> = bcx.block_params(entry).to_vec();
         let in_ptrs: Vec<Value> = ep[..n_in].to_vec();
         let len = ep[n_in];
-        let simd_end = bcx.ins().band_imm(len, -(2 * U as i64)); // multiple of 8
+        let simd_end = bcx.ins().band_imm_s(len, -(2 * U as i64)); // multiple of 8
         let zero = bcx.ins().iconst(types::I64, 0);
         let id_s = bcx.ins().f64const(identity);
         let id_v = bcx.ins().splat(types::F64X2, id_s);
         let mut init = vec![zero]; for _ in 0..U { init.push(id_v); }
-        bcx.ins().jump(shdr, &init);
+        bcx.ins().jump(shdr, &block_args(&init));
 
         // SIMD header.
         bcx.switch_to_block(shdr);
         let hp: Vec<Value> = bcx.block_params(shdr).to_vec();
         let cond = bcx.ins().icmp(IntCC::SignedLessThan, hp[0], simd_end);
-        bcx.ins().brif(cond, sbody, &[], sexit, &hp);
+        bcx.ins().brif(cond, sbody, &[], sexit, &block_args(&hp));
 
         // SIMD body: U independent F64X2 accumulators, 2*U elements per iter.
         bcx.switch_to_block(sbody);
         let sp: Vec<Value> = bcx.block_params(shdr).to_vec();
         let i_sb = sp[0];
         let eight = bcx.ins().iconst(types::I64, 8);
-        let mf = MemFlags::trusted();
+        let mf = MemFlagsData::trusted();
         let mut next = vec![]; // filled below (i_next first)
         let mut new_accs = Vec::with_capacity(U);
         for u in 0..U {
@@ -108,7 +109,7 @@ pub(crate) fn compile_simd_map_reduce_n(
         let stride = bcx.ins().iconst(types::I64, 2 * U as i64);
         let i_next = bcx.ins().iadd(i_sb, stride);
         next.push(i_next); next.extend(new_accs);
-        bcx.ins().jump(shdr, &next);
+        bcx.ins().jump(shdr, &block_args(&next));
 
         // SIMD exit: combine the U accumulators, then horizontal reduce to scalar.
         bcx.switch_to_block(sexit);
@@ -118,13 +119,13 @@ pub(crate) fn compile_simd_map_reduce_n(
         let l0 = bcx.ins().extractlane(comb, 0);
         let l1 = bcx.ins().extractlane(comb, 1);
         let hacc = match reduce_op { FusedReduceOp::Sum => bcx.ins().fadd(l0, l1), FusedReduceOp::Prod => bcx.ins().fmul(l0, l1) };
-        bcx.ins().jump(rhdr, &[xp[0], hacc]);
+        bcx.ins().jump(rhdr, &block_args(&[xp[0], hacc]));
 
         // Scalar remainder.
         bcx.switch_to_block(rhdr);
         let rp: Vec<Value> = bcx.block_params(rhdr).to_vec();
         let rcond = bcx.ins().icmp(IntCC::SignedLessThan, rp[0], len);
-        bcx.ins().brif(rcond, rbody, &[], exit, &[rp[1]]);
+        bcx.ins().brif(rcond, rbody, &[], exit, &block_args(&[rp[1]]));
         bcx.switch_to_block(rbody);
         let i_rb = bcx.block_params(rhdr)[0];
         let acc_rb = bcx.block_params(rhdr)[1];
@@ -140,13 +141,13 @@ pub(crate) fn compile_simd_map_reduce_n(
         let racc = match reduce_op { FusedReduceOp::Sum => bcx.ins().fadd(acc_rb, e_s), FusedReduceOp::Prod => bcx.ins().fmul(acc_rb, e_s) };
         let one = bcx.ins().iconst(types::I64, 1);
         let i_rn = bcx.ins().iadd(i_rb, one);
-        bcx.ins().jump(rhdr, &[i_rn, racc]);
+        bcx.ins().jump(rhdr, &block_args(&[i_rn, racc]));
 
         bcx.switch_to_block(exit);
         let fin = bcx.block_params(exit)[0];
         bcx.ins().return_(&[fin]);
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
     module.define_function(func_id, &mut ctx).map_err(|e| JitError::CraneliftError(format!("define: {:?}", e)))?;
     module.clear_context(&mut ctx);
@@ -255,14 +256,14 @@ pub(crate) fn compile_map_reduce_inner(
         let len    = entry_params[1];
         let zero_i = bcx.ins().iconst(types::I64, 0);
         let id_v = bcx.ins().f64const(identity);
-        bcx.ins().jump(header, &[zero_i, id_v]);
+        bcx.ins().jump(header, &block_args(&[zero_i, id_v]));
 
         // ── Header: while i < len ───────────────────────────────────
         bcx.switch_to_block(header);
         let i_h   = bcx.block_params(header)[0];
         let acc_h = bcx.block_params(header)[1];
         let lt = bcx.ins().icmp(IntCC::SignedLessThan, i_h, len);
-        bcx.ins().brif(lt, load_b, &[i_h, acc_h], exit, &[acc_h]);
+        bcx.ins().brif(lt, load_b, &block_args(&[i_h, acc_h]), exit, &block_args(&[acc_h]));
 
         // ── load_b: read in_ptr[i], jump into IR entry ──────────────
         bcx.switch_to_block(load_b);
@@ -271,9 +272,9 @@ pub(crate) fn compile_map_reduce_inner(
         let eight = bcx.ins().iconst(types::I64, 8);
         let off = bcx.ins().imul(i_l, eight);
         let addr = bcx.ins().iadd(in_ptr, off);
-        let mflags = MemFlags::trusted();
+        let mflags = MemFlagsData::trusted();
         let elem = bcx.ins().load(types::F64, mflags, addr, 0);
-        bcx.ins().jump(ir_entry_cl, &[i_l, acc_l, elem]);
+        bcx.ins().jump(ir_entry_cl, &block_args(&[i_l, acc_l, elem]));
 
         // ── Lower each IR block, threading (i, acc) through ─────────
         // env: VReg -> Cranelift Value. Shared across IR blocks (defs
@@ -312,20 +313,20 @@ pub(crate) fn compile_map_reduce_inner(
                     };
                     let one = bcx.ins().iconst(types::I64, 1);
                     let next_i = bcx.ins().iadd(i_here, one);
-                    bcx.ins().jump(header, &[next_i, new_acc]);
+                    bcx.ins().jump(header, &block_args(&[next_i, new_acc]));
                 }
                 IrTerm::Return(None) => {
                     // Skip this iteration's contribution; advance i, keep acc.
                     let one = bcx.ins().iconst(types::I64, 1);
                     let next_i = bcx.ins().iadd(i_here, one);
-                    bcx.ins().jump(header, &[next_i, acc_here]);
+                    bcx.ins().jump(header, &block_args(&[next_i, acc_here]));
                 }
                 IrTerm::Jump(target) => {
                     let target_cl = *block_map.get(&target.0)
                         .ok_or(JitError::UndefinedBlock(*target))?;
                     let mut args = vec![i_here, acc_here];
                     args.extend(phi_args(&blk.id, target, &phi_info, &env)?);
-                    bcx.ins().jump(target_cl, &args);
+                    bcx.ins().jump(target_cl, &block_args(&args));
                 }
                 IrTerm::Branch { cond, then_blk, else_blk } => {
                     let c = *env.get(&cond.0).ok_or(JitError::UndefinedVReg(*cond))?;
@@ -337,9 +338,9 @@ pub(crate) fn compile_map_reduce_inner(
                     then_args.extend(phi_args(&blk.id, then_blk, &phi_info, &env)?);
                     let mut else_args = vec![i_here, acc_here];
                     else_args.extend(phi_args(&blk.id, else_blk, &phi_info, &env)?);
-                    bcx.ins().brif(cond_b, then_cl, &then_args, else_cl, &else_args);
+                    bcx.ins().brif(cond_b, then_cl, &block_args(&then_args), else_cl, &block_args(&else_args));
                 }
-                IrTerm::Unreachable => { bcx.ins().trap(TrapCode::UnreachableCodeReached); }
+                IrTerm::Unreachable => { bcx.ins().trap(crate::clif::UNREACHABLE); }
             }
         }
 
@@ -349,7 +350,7 @@ pub(crate) fn compile_map_reduce_inner(
         bcx.ins().return_(&[final_acc]);
 
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
 
     module
@@ -449,25 +450,25 @@ pub(crate) fn compile_binary_map_reduce_inner(
         let len   = entry_params[2];
         let zero_i = bcx.ins().iconst(types::I64, 0);
         let id_v = bcx.ins().f64const(identity);
-        bcx.ins().jump(header, &[zero_i, id_v]);
+        bcx.ins().jump(header, &block_args(&[zero_i, id_v]));
 
         bcx.switch_to_block(header);
         let i_h = bcx.block_params(header)[0];
         let acc_h = bcx.block_params(header)[1];
         let lt = bcx.ins().icmp(IntCC::SignedLessThan, i_h, len);
-        bcx.ins().brif(lt, load_b, &[i_h, acc_h], exit, &[acc_h]);
+        bcx.ins().brif(lt, load_b, &block_args(&[i_h, acc_h]), exit, &block_args(&[acc_h]));
 
         bcx.switch_to_block(load_b);
         let i_l = bcx.block_params(load_b)[0];
         let acc_l = bcx.block_params(load_b)[1];
         let eight = bcx.ins().iconst(types::I64, 8);
         let off = bcx.ins().imul(i_l, eight);
-        let mflags = MemFlags::trusted();
+        let mflags = MemFlagsData::trusted();
         let a_addr = bcx.ins().iadd(a_ptr, off);
         let a_elem = bcx.ins().load(types::F64, mflags, a_addr, 0);
         let b_addr = bcx.ins().iadd(b_ptr, off);
         let b_elem = bcx.ins().load(types::F64, mflags, b_addr, 0);
-        bcx.ins().jump(ir_entry_cl, &[i_l, acc_l, a_elem, b_elem]);
+        bcx.ins().jump(ir_entry_cl, &block_args(&[i_l, acc_l, a_elem, b_elem]));
 
         let mut env: HashMap<u32, Value> = HashMap::new();
         for blk in &body_ir.blocks {
@@ -499,18 +500,18 @@ pub(crate) fn compile_binary_map_reduce_inner(
                     };
                     let one = bcx.ins().iconst(types::I64, 1);
                     let next_i = bcx.ins().iadd(i_here, one);
-                    bcx.ins().jump(header, &[next_i, new_acc]);
+                    bcx.ins().jump(header, &block_args(&[next_i, new_acc]));
                 }
                 IrTerm::Return(None) => {
                     let one = bcx.ins().iconst(types::I64, 1);
                     let next_i = bcx.ins().iadd(i_here, one);
-                    bcx.ins().jump(header, &[next_i, acc_here]);
+                    bcx.ins().jump(header, &block_args(&[next_i, acc_here]));
                 }
                 IrTerm::Jump(target) => {
                     let target_cl = *block_map.get(&target.0).ok_or(JitError::UndefinedBlock(*target))?;
                     let mut args = vec![i_here, acc_here];
                     args.extend(phi_args(&blk.id, target, &phi_info, &env)?);
-                    bcx.ins().jump(target_cl, &args);
+                    bcx.ins().jump(target_cl, &block_args(&args));
                 }
                 IrTerm::Branch { cond, then_blk, else_blk } => {
                     let c = *env.get(&cond.0).ok_or(JitError::UndefinedVReg(*cond))?;
@@ -522,9 +523,9 @@ pub(crate) fn compile_binary_map_reduce_inner(
                     then_args.extend(phi_args(&blk.id, then_blk, &phi_info, &env)?);
                     let mut else_args = vec![i_here, acc_here];
                     else_args.extend(phi_args(&blk.id, else_blk, &phi_info, &env)?);
-                    bcx.ins().brif(cond_b, then_cl, &then_args, else_cl, &else_args);
+                    bcx.ins().brif(cond_b, then_cl, &block_args(&then_args), else_cl, &block_args(&else_args));
                 }
-                IrTerm::Unreachable => { bcx.ins().trap(TrapCode::UnreachableCodeReached); }
+                IrTerm::Unreachable => { bcx.ins().trap(crate::clif::UNREACHABLE); }
             }
         }
 
@@ -532,7 +533,7 @@ pub(crate) fn compile_binary_map_reduce_inner(
         let final_acc = bcx.block_params(exit)[0];
         bcx.ins().return_(&[final_acc]);
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
 
     module.define_function(func_id, &mut ctx).map_err(|e| JitError::CraneliftError(format!("define: {:?}", e)))?;

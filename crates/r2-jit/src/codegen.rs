@@ -1,6 +1,7 @@
 //! Vectorized codegen: SIMD-clean detection + map/reduce builders.
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use r2_ir::{IrConst, IrFunc, IrInst, IrTerm, VReg};
@@ -176,20 +177,20 @@ pub(crate) fn compile_vector_n_simd_map(
         let not_one = bcx.ins().bnot(one_e);
         let simd_end = bcx.ins().band(len, not_one);
         let zero_e = bcx.ins().iconst(types::I64, 0);
-        bcx.ins().jump(simd_hdr, &[zero_e]);
+        bcx.ins().jump(simd_hdr, &block_args(&[zero_e]));
 
         // ── SIMD header: while i < simd_end, process 2 elements per iter.
         bcx.switch_to_block(simd_hdr);
         let i_sh = bcx.block_params(simd_hdr)[0];
         let cond = bcx.ins().icmp(IntCC::SignedLessThan, i_sh, simd_end);
-        bcx.ins().brif(cond, simd_body, &[], rem_hdr, &[i_sh]);
+        bcx.ins().brif(cond, simd_body, &[], rem_hdr, &block_args(&[i_sh]));
 
         // ── SIMD body: load f64x2, run body, store f64x2.
         bcx.switch_to_block(simd_body);
         let i_sb = i_sh;
         let eight_b = bcx.ins().iconst(types::I64, 8);
         let off_bytes = bcx.ins().imul(i_sb, eight_b);
-        let mflags = MemFlags::trusted();
+        let mflags = MemFlagsData::trusted();
         let mut env: HashMap<u32, Value> = HashMap::new();
         for (k, p) in in_ptrs.iter().enumerate() {
             let addr = bcx.ins().iadd(*p, off_bytes);
@@ -205,7 +206,7 @@ pub(crate) fn compile_vector_n_simd_map(
         bcx.ins().store(mflags, result, out_addr, 0);
         let two_b = bcx.ins().iconst(types::I64, 2);
         let next = bcx.ins().iadd(i_sb, two_b);
-        bcx.ins().jump(simd_hdr, &[next]);
+        bcx.ins().jump(simd_hdr, &block_args(&[next]));
 
         // ── Remainder header: while i < len, process 1 element per iter.
         bcx.switch_to_block(rem_hdr);
@@ -233,14 +234,14 @@ pub(crate) fn compile_vector_n_simd_map(
         bcx.ins().store(mflags, result_s, out_addr, 0);
         let one_b = bcx.ins().iconst(types::I64, 1);
         let next = bcx.ins().iadd(i_rb, one_b);
-        bcx.ins().jump(rem_hdr, &[next]);
+        bcx.ins().jump(rem_hdr, &block_args(&[next]));
 
         // ── Exit.
         bcx.switch_to_block(exit);
         bcx.ins().return_(&[]);
 
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
 
     module
@@ -345,20 +346,20 @@ pub(crate) fn compile_vector_n_map_generic(
         let out_ptr = entry_params[n_in];
         let len     = entry_params[n_in + 1];
         let zero_i = bcx.ins().iconst(types::I64, 0);
-        bcx.ins().jump(header, &[zero_i]);
+        bcx.ins().jump(header, &block_args(&[zero_i]));
 
         // ── Header: while i < len ───────────────────────────────────────
         bcx.switch_to_block(header);
         let i_h = bcx.block_params(header)[0];
         let lt = bcx.ins().icmp(IntCC::SignedLessThan, i_h, len);
-        bcx.ins().brif(lt, load_b, &[i_h], exit, &[]);
+        bcx.ins().brif(lt, load_b, &block_args(&[i_h]), exit, &[]);
 
         // ── load_b: read in_ptrs[j][i] for j in 0..N, jump to IR entry ──
         bcx.switch_to_block(load_b);
         let i_l = bcx.block_params(load_b)[0];
         let eight = bcx.ins().iconst(types::I64, 8);
         let off = bcx.ins().imul(i_l, eight);
-        let mflags = MemFlags::trusted();
+        let mflags = MemFlagsData::trusted();
         let mut loaded: Vec<Value> = Vec::with_capacity(n_in);
         for p in &in_ptrs {
             let addr = bcx.ins().iadd(*p, off);
@@ -368,7 +369,7 @@ pub(crate) fn compile_vector_n_map_generic(
         let mut entry_args: Vec<Value> = vec![i_l];
         // entry has no incoming phi sources (it's the IR entry), so phi_args empty.
         entry_args.extend(loaded.iter().copied());
-        bcx.ins().jump(ir_entry_cl, &entry_args);
+        bcx.ins().jump(ir_entry_cl, &block_args(&entry_args));
 
         // env: VReg -> Cranelift Value. Shared across IR blocks so defs from
         // a dominator block (e.g. entry) are visible in dominated blocks
@@ -406,18 +407,18 @@ pub(crate) fn compile_vector_n_map_generic(
             match &blk.term {
                 IrTerm::Return(Some(reg)) => {
                     let result = *env.get(&reg.0).ok_or(JitError::UndefinedVReg(*reg))?;
-                    bcx.ins().jump(tail, &[i_here, result]);
+                    bcx.ins().jump(tail, &block_args(&[i_here, result]));
                 }
                 IrTerm::Return(None) => {
                     let nan = bcx.ins().f64const(f64::NAN);
-                    bcx.ins().jump(tail, &[i_here, nan]);
+                    bcx.ins().jump(tail, &block_args(&[i_here, nan]));
                 }
                 IrTerm::Jump(target) => {
                     let target_cl = *block_map.get(&target.0)
                         .ok_or(JitError::UndefinedBlock(*target))?;
                     let mut args = vec![i_here];
                     args.extend(phi_args(&blk.id, target, &phi_info, &env)?);
-                    bcx.ins().jump(target_cl, &args);
+                    bcx.ins().jump(target_cl, &block_args(&args));
                 }
                 IrTerm::Branch { cond, then_blk, else_blk } => {
                     let c = *env.get(&cond.0).ok_or(JitError::UndefinedVReg(*cond))?;
@@ -431,10 +432,10 @@ pub(crate) fn compile_vector_n_map_generic(
                     then_args.extend(phi_args(&blk.id, then_blk, &phi_info, &env)?);
                     let mut else_args = vec![i_here];
                     else_args.extend(phi_args(&blk.id, else_blk, &phi_info, &env)?);
-                    bcx.ins().brif(cond_b, then_cl, &then_args, else_cl, &else_args);
+                    bcx.ins().brif(cond_b, then_cl, &block_args(&then_args), else_cl, &block_args(&else_args));
                 }
                 IrTerm::Unreachable => {
-                    bcx.ins().trap(TrapCode::UnreachableCodeReached);
+                    bcx.ins().trap(crate::clif::UNREACHABLE);
                 }
             }
         }
@@ -448,14 +449,14 @@ pub(crate) fn compile_vector_n_map_generic(
         bcx.ins().store(mflags, result, out_addr, 0);
         let one = bcx.ins().iconst(types::I64, 1);
         let next = bcx.ins().iadd(i_t, one);
-        bcx.ins().jump(header, &[next]);
+        bcx.ins().jump(header, &block_args(&[next]));
 
         // ── Exit: return ────────────────────────────────────────────────
         bcx.switch_to_block(exit);
         bcx.ins().return_(&[]);
 
         bcx.seal_all_blocks();
-        bcx.finalize();
+        bcx.finalize(module.target_config());
     }
 
     module

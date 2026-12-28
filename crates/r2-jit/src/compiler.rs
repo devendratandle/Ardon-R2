@@ -1,6 +1,7 @@
 //! `JitCompiler` — the public compile_* entry points.
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 use r2_ir::IrFunc;
@@ -51,7 +52,7 @@ impl JitCompiler {
                     .map(|(k, id)| (*k, module.declare_func_in_func(*id, &mut bcx.func)))
                     .collect();
             lower_func_body(&mut bcx, func, Some(&math_refs))?;
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module
@@ -113,7 +114,7 @@ impl JitCompiler {
                     .map(|(k, id)| (*k, module.declare_func_in_func(*id, &mut bcx.func)))
                     .collect();
             lower_func_body(&mut bcx, func, Some(&math_refs))?;
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module
@@ -173,7 +174,7 @@ impl JitCompiler {
                     .map(|(k, id)| (*k, module.declare_func_in_func(*id, &mut bcx.func)))
                     .collect();
             lower_func_body(&mut bcx, func, Some(&math_refs))?;
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module
@@ -248,7 +249,7 @@ impl JitCompiler {
             let call = bcx.ins().call(extern_ref, &params);
             let result = bcx.inst_results(call)[0];
             bcx.ins().return_(&[result]);
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module
@@ -306,7 +307,7 @@ impl JitCompiler {
             let out_ptr = bcx.block_params(entry)[1];
             let len     = bcx.block_params(entry)[2];
             let zero_i = bcx.ins().iconst(types::I64, 0);
-            bcx.ins().jump(header, &[zero_i]);
+            bcx.ins().jump(header, &block_args(&[zero_i]));
 
             // Header: cmp i<len; if so → body, else → exit.
             bcx.switch_to_block(header);
@@ -320,7 +321,7 @@ impl JitCompiler {
             let off = bcx.ins().imul(i, eight);
             let in_addr  = bcx.ins().iadd(in_ptr, off);
             let out_addr = bcx.ins().iadd(out_ptr, off);
-            let mflags = MemFlags::trusted();
+            let mflags = MemFlagsData::trusted();
             let v = bcx.ins().load(types::F64, mflags, in_addr, 0);
             let s = bcx.ins().f64const(scalar);
             let r = match op {
@@ -333,14 +334,14 @@ impl JitCompiler {
             bcx.ins().store(mflags, r, out_addr, 0);
             let one = bcx.ins().iconst(types::I64, 1);
             let next = bcx.ins().iadd(i, one);
-            bcx.ins().jump(header, &[next]);
+            bcx.ins().jump(header, &block_args(&[next]));
 
             // Exit: return ().
             bcx.switch_to_block(exit);
             bcx.ins().return_(&[]);
 
             bcx.seal_all_blocks();
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module
@@ -396,7 +397,7 @@ impl JitCompiler {
             let out_ptr = bcx.block_params(entry)[2];
             let len    = bcx.block_params(entry)[3];
             let zero_i = bcx.ins().iconst(types::I64, 0);
-            bcx.ins().jump(header, &[zero_i]);
+            bcx.ins().jump(header, &block_args(&[zero_i]));
 
             bcx.switch_to_block(header);
             let i = bcx.block_params(header)[0];
@@ -409,7 +410,7 @@ impl JitCompiler {
             let a_addr   = bcx.ins().iadd(a_ptr,   off);
             let b_addr   = bcx.ins().iadd(b_ptr,   off);
             let out_addr = bcx.ins().iadd(out_ptr, off);
-            let mflags = MemFlags::trusted();
+            let mflags = MemFlagsData::trusted();
             let av = bcx.ins().load(types::F64, mflags, a_addr, 0);
             let bv = bcx.ins().load(types::F64, mflags, b_addr, 0);
             let r = match op {
@@ -422,13 +423,13 @@ impl JitCompiler {
             bcx.ins().store(mflags, r, out_addr, 0);
             let one = bcx.ins().iconst(types::I64, 1);
             let next = bcx.ins().iadd(i, one);
-            bcx.ins().jump(header, &[next]);
+            bcx.ins().jump(header, &block_args(&[next]));
 
             bcx.switch_to_block(exit);
             bcx.ins().return_(&[]);
 
             bcx.seal_all_blocks();
-            bcx.finalize();
+            bcx.finalize(module.target_config());
         }
 
         module

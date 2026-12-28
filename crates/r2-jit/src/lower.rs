@@ -1,6 +1,7 @@
 //! IR -> Cranelift body lowering (blocks, phis, instructions).
 
 use cranelift::prelude::*;
+use crate::clif::block_args;
 use r2_ir::{BlockId, IrConst, IrFunc, IrInst, IrTerm, VReg};
 use r2_types::BinOp;
 use std::collections::HashMap;
@@ -96,7 +97,7 @@ pub(crate) fn lower_func_body(bcx: &mut FunctionBuilder, func: &IrFunc, math_ref
             IrTerm::Jump(target) => {
                 let target_cl = *block_map.get(&target.0).ok_or(JitError::UndefinedBlock(*target))?;
                 let args = phi_args(&blk.id, target, &phi_info, &env)?;
-                bcx.ins().jump(target_cl, &args);
+                bcx.ins().jump(target_cl, &block_args(&args));
             }
             IrTerm::Branch { cond, then_blk, else_blk } => {
                 let c = *env.get(&cond.0).ok_or(JitError::UndefinedVReg(*cond))?;
@@ -106,10 +107,10 @@ pub(crate) fn lower_func_body(bcx: &mut FunctionBuilder, func: &IrFunc, math_ref
                 let else_cl = *block_map.get(&else_blk.0).ok_or(JitError::UndefinedBlock(*else_blk))?;
                 let then_args = phi_args(&blk.id, then_blk, &phi_info, &env)?;
                 let else_args = phi_args(&blk.id, else_blk, &phi_info, &env)?;
-                bcx.ins().brif(cond_b, then_cl, &then_args, else_cl, &else_args);
+                bcx.ins().brif(cond_b, then_cl, &block_args(&then_args), else_cl, &block_args(&else_args));
             }
             IrTerm::Unreachable => {
-                bcx.ins().trap(TrapCode::UnreachableCodeReached);
+                bcx.ins().trap(crate::clif::UNREACHABLE);
             }
         }
     }
@@ -274,7 +275,7 @@ pub(crate) fn lower_inst(
             let eight = bcx.ins().iconst(types::I64, 8);
             let off = bcx.ins().imul(idx0, eight);
             let addr = bcx.ins().iadd(b, off);
-            Ok(bcx.ins().load(types::F64, MemFlags::trusted(), addr, 0))
+            Ok(bcx.ins().load(types::F64, MemFlagsData::trusted(), addr, 0))
         }
         // Phase J.3 — indexed store `base[index] <- value`. `base` is a mutable
         // i64 pointer (output buffer). Yields the stored value (R semantics).
@@ -288,7 +289,7 @@ pub(crate) fn lower_inst(
             let eight = bcx.ins().iconst(types::I64, 8);
             let off = bcx.ins().imul(idx0, eight);
             let addr = bcx.ins().iadd(b, off);
-            bcx.ins().store(MemFlags::trusted(), val, addr, 0);
+            bcx.ins().store(MemFlagsData::trusted(), val, addr, 0);
             Ok(val)
         }
         IrInst::Phi { .. } => Err(JitError::CraneliftError(
