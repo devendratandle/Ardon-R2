@@ -13,16 +13,16 @@ use std::sync::Arc;
 const SYMBOL_ORDER: &str = "'- !\"#$%&()*,./:;?@[\\]^_`{|}~+<=>";
 
 /// A lowercase letter's base letter(s) and its accent class (0 = none):
-/// `é` is `e` + acute, `œ` is `oe`, `ß` is `ss`.
+/// `é` is `e` + acute; `œ` and `ß` are `oe` and `ss`, with no accent, as in R.
 fn base_letter(c: char) -> (&'static str, u8) {
     match c {
         'à' => ("a", 1), 'á' => ("a", 2), 'â' => ("a", 3), 'ã' => ("a", 4), 'ä' => ("a", 5), 'å' => ("a", 6),
-        'æ' => ("ae", 9), 'ç' => ("c", 7),
+        'æ' => ("ae", 0), 'ç' => ("c", 7),
         'è' => ("e", 1), 'é' => ("e", 2), 'ê' => ("e", 3), 'ë' => ("e", 5),
         'ì' => ("i", 1), 'í' => ("i", 2), 'î' => ("i", 3), 'ï' => ("i", 5),
         'ñ' => ("n", 4),
         'ò' => ("o", 1), 'ó' => ("o", 2), 'ô' => ("o", 3), 'õ' => ("o", 4), 'ö' => ("o", 5), 'ø' => ("o", 8),
-        'œ' => ("oe", 9), 'ß' => ("ss", 9),
+        'œ' => ("oe", 0), 'ß' => ("ss", 0),
         'ù' => ("u", 1), 'ú' => ("u", 2), 'û' => ("u", 3), 'ü' => ("u", 5),
         'ý' => ("y", 2), 'ÿ' => ("y", 5),
         _ => ("", 0),
@@ -408,13 +408,15 @@ mod tests {
 
     #[test]
     fn collation_matches_r_on_windows() {
-        // Each expected order is R 4.5.3's sort() on Windows.
+        // Each expected order is R 4.6.2's sort() on Windows. R on Linux
+        // orders punctuation its own way; R2 gives this order everywhere.
         let sorted = |v: &[&'static str]| { let mut v = v.to_vec(); v.sort_by(|a, b| str_collate(a, b)); v };
         assert_eq!(sorted(&["B", "a", "A", "b", "ab", "Aa"]), ["a", "A", "Aa", "ab", "b", "B"]);
         assert_eq!(sorted(&["item_3", "Item4", "item 1", "item-2"]), ["item-2", "item 1", "item_3", "Item4"]);
         assert_eq!(sorted(&["a-c", "ab", "a-b", "A-b", "aB", "Ab"]), ["a-b", "A-b", "a-c", "ab", "aB", "Ab"]);
         assert_eq!(sorted(&["naïve", "Naive", "nb", "ñ", "n", "naive"]), ["n", "ñ", "naive", "Naive", "naïve", "nb"]);
         assert_eq!(sorted(&["œ", "oe", "ø", "o", "st", "ß", "ss"]), ["o", "ø", "oe", "œ", "ss", "ß", "st"]);
+        assert_eq!(sorted(&["SS", "Ss", "ß", "sS"]), ["ß", "sS", "Ss", "SS"]);
     }
 
     #[test]

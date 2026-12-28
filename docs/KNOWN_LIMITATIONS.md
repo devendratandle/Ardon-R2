@@ -147,7 +147,8 @@ answer `class()` more simply than in R:
 - **String collation follows R on Windows / English locales** (letters
   case- and accent-blind first, then accents, then lowercase first;
   punctuation before digits before letters), for Latin letters. Scripts
-  outside Latin-1 sort by code point, and R in the C locale (byte order)
+  outside Latin-1 sort by code point. R2 gives this order on every system;
+  R on Linux orders punctuation differently, and R in the C locale (byte order)
   will differ.
 - **Arguments are evaluated lazily only where it changes the result.**
   As in R: a default is evaluated when the function first uses it, in the
