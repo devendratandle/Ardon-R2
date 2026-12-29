@@ -20,15 +20,14 @@ A ground-up runtime for statistics and small-language-model training:
 - The whole LLM path — BPE tokenizer, transformer, AdamW, LoRA
   fine-tuning, bit-exact checkpoint resume — in the same language and the
   same binary (~9 MB installed; the typical Python stack is 2–8 GB).
-- 31 crates, ~115,000 lines of Rust. No C, C++, Fortran or Python
+- 30 crates, ~123,000 lines of Rust. No C, C++, Fortran or Python
   anywhere in the stack; `unsafe` is confined to small, documented seams
   (the runtime-loaded CUDA loader, the JIT's function-pointer bridge).
 
 ## What Ardon-R2 is not
 
 - **Not a drop-in R.** No CRAN packages (`ggplot2`, `dplyr`, `shiny` do
-  not run). Arguments are evaluated eagerly, not lazily. Some printing
-  layouts differ. The full list: `docs/KNOWN_LIMITATIONS.md`.
+  not run). Some printing layouts differ. The full list: `docs/KNOWN_LIMITATIONS.md`.
 - **Not a frontier-scale trainer.** It targets SLMs (7M–40M parameters)
   on student laptops and CPUs. The GPU tier is a narrow f32 accelerator
   for the ML path, by design: `docs/GPU_SCOPE.md`.
@@ -88,20 +87,19 @@ compare against the report. Optional, if you are suspicious of the JIT:
 `R2_JIT=0 ./target/debug/r2 yourscript.r` runs any script with the JIT
 off — the two paths must agree.
 
-## Known open seams (an example of the class)
+## Known risk class (an example)
 
-Differential harnesses also catch this project's own bugs, and one is
-open as of writing: a JIT-compiled `function(a,b) a/b` maps the IEEE
-`NaN` of `0/0` to `NA` where R (and R2's interpreter) keep `NaN`:
+Differential harnesses also catch this project's own bugs. One, now fixed:
+a JIT-compiled `function(a,b) a/b` mapped the IEEE `NaN` of `0/0` to `NA`
+where R (and R2's interpreter) keep `NaN`:
 
 ```r
 f <- function(a, b) a / b
-print(f(c(0, 1), c(0, 2)))    # JIT: NA 0.5 — interpreter and R: NaN 0.5
+print(f(c(0, 1), c(0, 2)))    # NaN 0.5 in R and in R2, JIT or not
 ```
 
-Reproduce both ways with `R2_JIT=0`. The fix lives in the NA-bitmap
-combiners that restore NA structure after JIT kernels run
-(`crates/r2-engine/src/na_bitmap.rs`). Translation zones — NA↔NaN,
+Check both ways with `R2_JIT=0`. The rules about missing values now live in
+one module (`crates/r2-types/src/na.rs`). Translation zones — NA↔NaN,
 f64↔f32, interpreter↔JIT, CPU↔GPU — are this codebase's known risk
 class, and the standing policy is that every zone gets a differential
 test before it is trusted.

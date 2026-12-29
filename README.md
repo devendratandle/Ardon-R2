@@ -102,11 +102,10 @@ R2 is **not yet a drop-in replacement for R**. Most everyday scripts run, but:
 
 - **No CRAN packages.** `ggplot2`, `dplyr` and the rest do not run here. R2 has its
   own package system for packages written in R2.
-- **Still missing:** `lmer` random effects and the non-central
-  distributions. `aov` handles one factor, with or without `Error()`.
-- **Evaluation differs in places:** arguments are evaluated eagerly (no lazy
-  promises), and a printed `summary(fit)` or ANOVA table is laid out differently
-  from R's, though the values match.
+- **Still missing:** arrays of three or more dimensions, `nls`, `update` and
+  `expand.grid`; `lmer` fits one random intercept only, and the non-central
+  distributions have probabilities but no densities, quantiles or generators.
+- **Printing differs in places**, though the values match.
 
 Run your own script and tell us what breaks: every report helps. The full list,
 with targets, is in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).

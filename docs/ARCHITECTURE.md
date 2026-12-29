@@ -9,8 +9,8 @@
 
 ## 1. Purpose of this document
 
-R2 v0.4.0 ships a working tree-walking interpreter (~48K lines, 400+ builtins)
-with a Cranelift JIT for eligible user functions.
+R2 is a working tree-walking interpreter (30 crates, 649 built-in functions
+at v0.4.4) with a Cranelift JIT for eligible user functions.
 The next several versions transform R2 into a **compiled, scheduled, columnar
 runtime** without rewriting the working interpreter. This file is the
 single source of truth for that transformation — its layers, their status,
@@ -26,7 +26,7 @@ locked unless this file is changed.
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                    R2 LANGUAGE (Frontend)                   │
-│   Parser │ AST │ Type Inferencer │ REPL │ Notebook │ Script │
+│   Parser │ AST │ Type Inferencer │ REPL │ GUI │ Script      │
 └──────────────────────────┬──────────────────────────────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
@@ -38,14 +38,14 @@ locked unless this file is changed.
 │              ⚡ ORACLE — The Auto-Scheduler ⚡              │
 │   Cost Model · Accuracy Model · Placement · Precision       │
 │   Decides: serial │ Rayon │ GPU │ Cloud-RAM │ mixed         │
-└──┬───────────┬──────────┬──────────┬───────────┬────────────┘
-   ▼           ▼          ▼          ▼           ▼
-┌──────┐  ┌────────┐  ┌──────┐  ┌────────┐  ┌─────────┐
-│ JIT  │  │ Rayon  │  │ GPU  │  │ Cloud  │  │ FFI Hub │
-│Crane │  │work-   │  │disp- │  │ RAM    │  │ 200–500 │
-│lift  │  │stealing│  │atcher│  │ shards │  │ syscalls│
-└──┬───┘  └───┬────┘  └──┬───┘  └───┬────┘  └────┬────┘
-   └──────────┴──────────┴──────────┴────────────┘
+└──┬───────────┬──────────┬──────────┬────────────────────────┘
+   ▼           ▼          ▼          ▼
+┌──────┐  ┌────────┐  ┌──────┐  ┌────────┐
+│ JIT  │  │ Rayon  │  │ GPU  │  │ Cloud  │
+│Crane │  │work-   │  │disp- │  │ RAM    │
+│lift  │  │stealing│  │atcher│  │ shards │
+└──┬───┘  └───┬────┘  └──┬───┘  └───┬────┘
+   └──────────┴──────────┴──────────┘
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                R2-ARROW — Memory Substrate                  │
@@ -65,28 +65,28 @@ locked unless this file is changed.
 
 ---
 
-## 3. Layer status (as of v0.4.0)
+## 3. Layer status (as of v0.4.4)
 
 | Layer | Component | Status | Where it lives |
 |---|---|---|---|
-| Frontend | Lexer | ✅ built | `crates/r2-parser/src/lexer.rs` (152 LoC) |
-| Frontend | Parser → AST | ✅ built | `crates/r2-parser/src/parser.rs` (333 LoC) |
+| Frontend | Lexer | ✅ built | `crates/r2-parser/src/lexer.rs` |
+| Frontend | Parser → AST | ✅ built | `crates/r2-parser/src/parser.rs` |
 | Frontend | REPL | ✅ built | `crates/r2-repl/src/main.rs` |
 | Frontend | Type Inferencer | ✅ built | `crates/r2-types/src/infer.rs` (typed annotation pass) |
 | Frontend | GUI / panels / machine protocol | ✅ built | `crates/r2-gui` (desktop console), `crates/r2-panel` (declarative button apps from a manifest), `r2 --json` / `r2 --ide` / `r2 --serve` (NDJSON; the separate IDE's engine protocol in `IDE_PROTOCOL.md`; HTTP eval server with the security model in `FRONTEND_IO_CONTRACT.md`) |
 | IR | Typed SSA | ✅ built | `crates/r2-ir/src/lib.rs` (SSA-with-phi) |
 | Oracle | Auto-scheduler | ✅ V1 built | `crates/r2-oracle/`. `dispatch(Op, Shape) → Backend{Serial\|Rayon}`, hardware-scaled thresholds. V2 adds GPU/Cloud tiers. |
 | JIT | Cranelift backend | ◐ numeric + iterative algorithms → native | `crates/r2-jit/`. Compiles counted loops, imperative indexed element loops (`x[i]`, `y[i]<-…`), whole-vector/-matrix reductions & maps, and the statistics primitive set to native **checked** code — fused, CSE'd, F64X2-SIMD; guards deopt to the interpreter, NA propagates. Capability detail in §5. |
-| Rayon | Work-stealing | ✅ Oracle-dispatched | Parallelism owned by `r2-kernel` (never imported in builtins). Parallel: the numeric reductions, the apply family (`lapply`/`sapply`/`apply`/`tapply`/`aggregate`) over a pure-builtin allowlist, and the ML builtins (`rf`/`gbm`/`kmeans`/`cv`) via `par_for`. Closures & non-pure builtins fall back to serial. |
-| GPU | Training step | ✅ built | `crates/r2-gpu/` (feature `gpu`, wgpu 30): device/queue once per process, resident `Tensor` buffers; deterministic kernels for `sgemm` (NN/NT/TN, 128x128 tile, split-K through ordered partials, 330-425 GFLOP/s here), causal GQA attention forward/backward (flash form), rmsnorm/silu/mul/add/RoPE/softmax-CE/embedding forward and backward, and Adam — every one checked against the tape. `crates/r2-train/src/gpu_llm.rs` runs the whole step on the device (`R2_GPU=1`; activation checkpointing `R2_GPU_CKPT=1`), matches the CPU trainer's losses exactly, and is 1.34-1.37x faster than PyTorch-DirectML at 7M / 1.5-2.0x at 40M on the same integrated GPU (REPORT.md §4b). Not yet: Oracle-routed use of these kernels by the tape, mixed precision, the register-tiled attention backward (§5). |
+| Rayon | Work-stealing | ✅ Oracle-dispatched | Parallelism owned by `r2-kernel`; the one builtin file still using Rayon directly is `builtins/parallel.rs` (`mclapply` and its family). Parallel: the numeric reductions, the apply family (`lapply`/`sapply`/`apply`/`tapply`/`aggregate`) over a pure-builtin allowlist, and the ML builtins (`rf`/`gbm`/`kmeans`/`cv`) via `par_for`. Closures & non-pure builtins fall back to serial. |
+| GPU | Training step | ✅ built | `crates/r2-gpu/` (feature `gpu`, wgpu 30): device/queue once per process, resident `Tensor` buffers; deterministic kernels for `sgemm` (NN/NT/TN, 128x128 tile, split-K through ordered partials, 330-425 GFLOP/s here), causal GQA attention forward/backward (flash form), rmsnorm/silu/mul/add/RoPE/softmax-CE/embedding forward and backward, and Adam — every one checked against the tape. `crates/r2-train/src/gpu_llm.rs` runs the whole step on the device (`R2_GPU=1`; activation checkpointing `R2_GPU_CKPT=1`), matches the CPU trainer's losses exactly, and is 1.34-1.37x faster than PyTorch-DirectML at 7M / 1.5-2.0x at 40M on the same integrated GPU (REPORT.md §4b). Mixed precision is `R2_GPU_PREC=mixed`; the attention backward's dK and dV are register-tiled. On NVIDIA cards `--features cuda` runs the same step (`crates/r2-gpu/src/cuda/`, REPORT.md §4c). Not yet: §5. |
 | Mesh | Topology / collectives / sharding | ✅ reference built | `crates/r2-mesh/`: `DeviceId` topology with bandwidth tiers, the `Collective` trait with `ThreadCollective` (multi-worker in-process reference), `Shard` descriptors; `r2-train::distributed::sync_grads` proves data-parallel == single-device to 1e-4. Hardware transports (NCCL/RCCL/MPI) are bring-ups behind the same trait (§5). `docs/LLM_TRILLION_ARCHITECTURE.md`. |
-| FFI Hub | — | ✗ dropped by decision | Reach is protocols over processes (`r2 --json` / `--serve`), never an unsafe boundary (`FRONTEND_IO_CONTRACT.md` §4). No C, no `cdylib`, no `libloading` anywhere. |
+| FFI Hub | — | ✗ dropped by decision | Reach is protocols over processes (`r2 --json` / `--serve`), never an unsafe boundary (`FRONTEND_IO_CONTRACT.md` §4). No C, no `cdylib`, no `libloading` anywhere; only the opt-in `cuda` feature opens a library, NVIDIA's driver, at run time. |
 | Memory | R2-ARROW columnar | ✅ default storage | `crates/r2-arrow/` + `r2-types::Reals`/`Ints`/`Logicals`/`Singles`: columnar is the canonical form with the boxed `Vec<Option<_>>` view materialised on demand; null bitmaps authoritative; `i32`/`i64`/`bool`/`f32` dtypes; mmap-backed out-of-core columns; `read.parquet`. `crates/r2-memory/` tracks heap use for the Oracle. Remaining: `Utf8` columnar dtype, Arrow-IPC reader (§5). |
-| Microkernel ① | Math kernel | ✅ built | `crates/r2-linalg/` (1,278 LoC, BLAS L1-L3, decompositions) |
-| Microkernel ② | BLAS/LAPACK | ◐ partial | LU, Cholesky, QR, SVD, symmetric eigen (`dsyev`), non-symmetric eigen (`dgeev`), triangular solve (`backsolve`/`forwardsolve`), condition number (`rcond`/`kappa`) — done. Pivoting QR, Lanczos, complex type — todo |
+| Microkernel ① | Math kernel | ✅ built | `crates/r2-linalg/` (BLAS L1-L3, decompositions) |
+| Microkernel ② | BLAS/LAPACK | ◐ partial | LU, Cholesky, QR, SVD, symmetric eigen (`dsyev`), non-symmetric eigen (`dgeev`), triangular solve (`backsolve`/`forwardsolve`), condition number (`rcond`/`kappa`) — done; `qr()` is R's LINPACK form with its limited column pivoting. LAPACK's full column pivoting, Lanczos, complex type — todo |
 | Microkernel ③ | Reduction/Map/Binary/ParFor kernels | ✅ complete | `crates/r2-kernel/`. Four op families (reduce/map/binary + generic `par_for`), each Oracle-dispatched to a Serial or Rayon backend — lets domain crates use parallelism without importing Rayon. |
-| Microkernel ③' | Stats domain crate | ✅ complete | `crates/r2-stats/`. Math + builtin layers; the `register_builtins() -> Vec<(name, fn)>` pattern; engine `bi_*` are 1-line adapters. |
-| Microkernel ③'' | ML domain crate | ✅ complete | `crates/r2-ml/`. All 8 ML builtins (`rpart`/`rf`/`gbm`/`kmeans`/`cv`/`knn`/`naive.bayes`/`prcomp`); engine `bi_*` delegate; parallelism via `kernel::par_for`. |
+| Microkernel ③' | Stats domain crate | ✅ complete | `crates/r2-stats/`. Math + builtin layers; engine `bi_*` are thin adapters, all listed in `crates/r2-engine/src/registry_tables.rs`. |
+| Microkernel ③'' | ML domain crate | ✅ complete | `crates/r2-ml/`. Trees (`rpart`/`randomForest`/`gbm`), `nnet`, `svm`, `apriori`, clustering, `cv`/`knn`/`naive.bayes`/`prcomp`; engine `bi_*` delegate; parallelism via `kernel::par_for`. |
 | Microkernel ④ | Tensor / LLM stack | ✅ built | `crates/r2-tensor` (f32 ops, bf16/f16/Q8/Q4 dtypes, BPE tokenizer, safetensors, KV-cached inference), `r2-autograd` (reverse-mode tape, pooled buffers, fused attention), `r2-train` (Adam, sharded training, checkpoints; `llm.*` builtins). 1.5–1.66× PyTorch+MKL on CPU training, `benchmarks/llm/REPORT.md`. |
 
 ---
@@ -117,18 +117,15 @@ These have been agreed; do not relitigate without updating this section.
    consumes R2-IR directly to produce native code (Phase C). If a portable
    fallback interpreter is ever needed, it's a small (~200 LoC) walker over
    `IrInst` — added then, not pre-emptively.
-9. **Rayon lives BELOW the kernel layer, never inside builtins.** Phase D
-   sprinkled `par_iter` directly into `bi_*` function bodies as an
-   expedient; this is architecturally wrong. The correction (Phase K) moves
-   parallelism into kernels: `bi_sum` calls `kernel::reduce(buf, Op::Sum)`,
+9. **Rayon lives BELOW the kernel layer, never inside builtins.**
+   Parallelism belongs to kernels: `bi_sum` calls `kernel::reduce(buf, Op::Sum)`,
    the kernel's backend dispatcher (Serial / Rayon / future GPU / Cloud)
    chooses how to execute. Builtins must not see Rayon, atomics, or chunking.
    This matches PyTorch ATen, JAX XLA, NumPy/BLAS layering.
-10. **Engine restructure (Phase R) is a prerequisite for sustained
-    development**, not a polish task. The 8 KLoC `r2-engine/src/lib.rs`
-    monolith makes every session token-expensive. Splitting it into per-domain
-    crates (`r2-stats`, `r2-ml`, `r2-data`, `r2-graphics`) is now in the
-    critical path before Phase F.3 storage migration.
+10. **The engine evaluates; domain crates compute.** Statistics, machine
+    learning, data frames and graphics live in `r2-stats`, `r2-ml`,
+    `r2-data` and `r2-graphics`, and a file stays under about 800 lines of
+    code.
 11. **Statistics is built from blocks, bottom-up, as R's C layers are**
     (maintainer, 2026-11-29). Each mathematical routine is written once,
     in-house (no external maths crates), and every function that needs it
@@ -170,7 +167,7 @@ so it has been archived to `code-history/` (and remains in git history).
 This section now carries only the **current state** and the
 **not-yet-built phases** (kept until we reach them).
 
-### Current state (v0.4.0)
+### Current state (v0.4.4)
 
 Shipped layers:
 
@@ -180,7 +177,7 @@ Shipped layers:
 - **Oracle V1** — hardware-scaled serial/Rayon dispatcher
   (`dispatch(Op, Shape) → Backend`); `R2_FORCE_SERIAL` knob for A/B.
 - **Kernel layer** (`r2-kernel`) — `reduce`/`map`/`binary`/`par_for`,
-  Oracle-dispatched; Rayon lives here, never in builtins.
+  Oracle-dispatched; Rayon lives here (one exception, §3).
 - **Arrow bridge** (`r2-arrow`) — `ColumnarF64` + null bitmap + dense
   reductions; **memory-mapped out-of-core** (`mmap.col` → streaming
   `sum`/`mean`/`min`/`max`, larger-than-RAM); vector⊗scalar chain fusion.
@@ -192,7 +189,9 @@ Shipped layers:
   dual-storage pattern exists for `Singles`/F32, `Ints`/I32,
   `Logicals`/Bool.
 - **Domain crates** — `r2-stats`, `r2-ml`, `r2-data`, `r2-linalg`,
-  `r2-graphics`, each exposing `register_builtins()`.
+  `r2-graphics`, and the numerical algorithms in `r2-numerics`.
+- **Missing values** — every rule about `NA` and `NaN` is in one module,
+  `r2_types::na`; functions call it and keep no rule of their own.
 - **LLM stack** (`r2-tensor`, `r2-autograd`, `r2-train`) — byte-level BPE
   tokenizer, reverse-mode autograd tape, fused batched attention, RMSNorm /
   RoPE / SwiGLU, log-sum-exp cross-entropy, Adam, checkpointing, and KV-cached
@@ -208,19 +207,17 @@ Shipped layers:
   (CLI → stdout, GUI → `ConsoleBuffer`). Graphics is a separate
   lazy device (GUI window / CLI browser / script SVG).
 
-Numerics: exact p-values (Lentz incomplete beta + AS241 `qnorm`); `lm` via
+Numerics: R2's own scalar maths (`r2_kernel::smath`, no system maths
+library); exact p-values (both tails, AS241 `qnorm`); `lm` via
 Householder QR; `solve`/`det`; **`na.rm=` honored** across all reductions.
 **Level-3 BLAS is Oracle-gated multi-core *and* runtime SIMD-
-multiversioned** — the `dgemm` kernel is compiled at three tiers
-(AVX-512 → AVX2 → SSE2) and dispatched on `hw()` at runtime: ~2.9×/core
-from AVX2+FMA, **~7× combined** with cores (6-core AVX2 box), one binary
-running on any x86-64 CPU (`R2_SIMD`/`R2_NO_SIMD` knobs). The FMA half
-of that tier only became real on 2026-09-20: Rust never contracts
-`a*b + c`, so the kernel now uses `mul_add` on the FMA tiers (500×500
-dgemm 16–20 → 19–27 GFLOP/s); the tiers agree to f64 rounding, not bit
-for bit. The f32 `sgemm` beside it is the better-structured kernel (two
-partitions chosen by shape, private packing) and `dgemm` is next in line
-for that structure. `crossprod` is
+multiversioned** — the kernels are compiled at three tiers
+(AVX-512 → AVX2 → SSE2) and dispatched on `hw()` at runtime, so one binary
+runs on any x86-64 CPU (`R2_SIMD`/`R2_NO_SIMD` knobs). Rust never
+contracts `a*b + c`, so the FMA tiers write `mul_add`; the tiers agree to
+f64 rounding, not bit for bit. `dgemm` and `sgemm` share one packed
+structure (two partitions chosen by shape, private packing), and LU,
+Cholesky, QR, eigen and SVD run on it. `crossprod` is
 multi-core too but memory-bandwidth-bound (small SIMD gain). Reaches users
 via `%*%`. GUI caches + pre-warms the SVG font DB (fast first plot).
 
@@ -238,22 +235,15 @@ item nobody intends to build is deleted, not kept.
 
 **LLM training on the GPU — what is left.** The step runs on the device
 end to end and beats PyTorch-DirectML on the same integrated GPU (above).
-Left: mixed precision (f16 activations and weight copies, f32 master and
-accumulation, loss scaling — the adapter here offers `shader-f16`; the
-speed it buys is only measurable on a discrete GPU); the register-tiled
-attention backward (attention is 14% of the small step at 20-30
-GFLOP/s, one thread per row; `attn_tiled` holds the FlashAttention-2
-shape, which measured slower than the reference on THIS device);
+Left: mixed precision on CUDA (wgpu has it); register tiles for the
+attention backward's dQ, still one thread per query (dK and dV have them);
 Oracle V2 routing the tape's ops to the kernels so `Trainer` itself
 runs on a GPU without `GpuTrainer`; cooperative-matrix WGSL once a
 device with matrix cores is available to run it (Vega has none).
 
-**LLM capability around the trainer.** A GGUF reader (mmap the tensor
-table; `safetensors` exists), and the R2-script NN tier: expose the
+**LLM capability around the trainer.** The R2-script NN tier: expose the
 tensor/autograd primitives as builtins and write layers, losses and
-optimizers as script recipes (`LLM_TRILLION_ARCHITECTURE.md`). LoRA adapters
-over frozen projections, the one-machine fine-tune path, have shipped
-(`r2_train::lora`, `llm.lora`).
+optimizers as script recipes (`LLM_TRILLION_ARCHITECTURE.md`).
 
 **Mesh at hardware scale.** `NcclCollective` / `RcclCollective` /
 `MpiCollective` behind the `Collective` trait; a 1F1B pipeline-parallel
@@ -263,24 +253,24 @@ redesign.
 
 **CPU training, remaining named items** (`benchmarks/llm/REPORT.md` §5):
 the dim-256 GEMM shapes with M or N = 256 (~0.7× MKL, 2% of a step); the
-bandwidth tail (rmsnorm/mul/add/RoPE moving bytes twice); `level3::dgemm`
-getting `sgemm`'s structure (blocking, packing, the two partitions) so
-`%*%` and blocked LAPACK lift with it.
+bandwidth tail (rmsnorm/mul/add/RoPE moving bytes twice).
 
-**Out-of-core compute.** `mmap.csv` (A1) shipped. A2: out-of-core `lm` /
-`cov` by streaming normal equations (XᵀX + Xᵀy in one pass through the
-parallel `crossprod`, then the small p×p solve). A3: `quantile` /
+**Out-of-core compute.** Out-of-core `cov` (`mmap.csv` and `mmap.lm`
+exist); `quantile` /
 `median` (external sort or t-digest), element-wise and filter/subset over
 mmap columns. Parquet is read but not yet wired into the training path.
 
 **Storage.** `Utf8` columnar dtype (native string columns); an
 Arrow-IPC / Feather zero-copy reader.
 
-**Linear algebra.** Pivoting QR, Lanczos, a complex type.
+**Linear algebra.** QR with full column pivoting, Lanczos, a complex type.
 
-**JIT.** Counted-loop lowering for `for (v in a:b)` bodies so they JIT
-instead of falling back (`r2-ir` has no `Expr::For` arm; the
-`body_is_jit_lowerable` gate keeps them correct today).
+**Interpreter.** Cheaper function calls and element-by-element writes,
+without a bytecode layer (§4.8); the measured gap is in `PERFORMANCE.md`
+§3 and §5.
+
+**Oracle.** Thresholds measured on the machine at first run, in place of
+fixed constants scaled by the hardware.
 
 **Machine interface breadth** (`r2 --serve`): model registry save/load, a
 dataset catalog, an OpenAPI-style protocol document with client snippets,
@@ -308,10 +298,10 @@ why not.
 
 **Where `unsafe` lives, and why it cannot be zero.** `unsafe` marks a claim
 the compiler cannot check, so the goal is few and concentrated, each with
-its proof written beside it. As of v0.4.0 the workspace has 54 sites in
-non-test code, in three families:
+its proof written beside it. In a default build it falls into three
+families:
 
-- **The JIT boundary** (`r2-jit/src/handle.rs`, 13). Compiled code did
+- **The JIT boundary** (`r2-jit/src/handle.rs`). Compiled code did
   not exist when R2 was built, so calling it is one `transmute` per ABI
   shape — irreducible for any JIT in any language. Every entry point
   takes slices and checks lengths and kind BEFORE the call, so the engine
@@ -319,17 +309,19 @@ non-test code, in three families:
   externs the compiled code calls back into turn its (pointer, length)
   pairs into slices through two helpers, not one `from_raw_parts` per
   function.
-- **SIMD gates** (`r2-linalg`, `r2-tensor`, `r2-autograd`, `r2-train`).
+- **SIMD gates** (`r2-kernel`, `r2-linalg`, `r2-tensor`, `r2-autograd`,
+  `r2-train`).
   Calling an AVX2/AVX-512 function is the one step the compiler cannot
   tie to the `is_x86_feature_detected!` branch above it. Wrapper kernels
   whose bodies are ordinary Rust are safe functions; only the hand-written
   intrinsic kernels (raw vector loads and stores) remain `unsafe fn`.
-- **Memory-mapped I/O** (`r2-arrow/src/mmap_impl.rs`, 6) — the file
+- **Memory-mapped I/O** (`r2-arrow/src/mmap_impl.rs`) — the file
   behind a mapping can change under it, which no type system can rule out.
 
-There is no FFI: no `libloading`, no `cdylib`, no `extern` block binding
-a foreign library. R2 ships as single executables (`r2.exe`, `R2Gui.exe`);
-nothing is loaded at run time.
+A default build has no FFI: no `libloading`, no `cdylib`, no `extern` block
+binding a foreign library. R2 ships as single executables (`r2.exe`,
+`R2Gui.exe`); nothing is loaded at run time. The opt-in `cuda` feature opens
+NVIDIA's driver by hand, with its `unsafe` kept in `r2-gpu/src/cuda/ffi`.
 
 **What compiles to native today** (all verified bit-close to the interpreter):
 
@@ -390,7 +382,8 @@ Function calls push a real child env (frame stack); `<<-` walks the
 lexical chain; `local()` evaluates in a fresh child frame. This replaced
 the copy-on-write snapshot model and its per-statement global re-snapshot
 workarounds — deleting them made top-level loops ~31× and calls ~18×
-faster in release. Unblocks lazy promises (queued) — same plumbing.
+faster in release. Lazy evaluation of arguments
+(`crates/r2-engine/src/lazy.rs`) uses the same frames.
 
 ### JIT loop-to-vector normalization (J.5) — available now
 
@@ -417,8 +410,9 @@ semantics: a divergence R would answer differently fails a case before it
 ships, the class of bug unit tests miss because code and test share the
 same wrong assumption. Cases are plain R scripts valid in both engines;
 RNG draws are excluded by rule (streams differ by design — cases assert
-structure, not random values). Runs locally where R is installed; CI
-stays R-free.
+structure, not random values). `tests/differential/output/` compares whole
+printed output exactly. Runs locally where R is installed and in CI
+(Windows).
 *Queued:* generated/fuzzed cases; a coverage map of FUNCTIONS.md entries.
 
 > Release history → `CHANGELOG.md`. Archived phase narrative →
@@ -430,17 +424,19 @@ stays R-free.
 
 | Need to find… | Look here |
 |---|---|
-| A builtin function | `crates/r2-engine/src/lib.rs` (search `bi_<name>`) |
-| Builtin registration | Same file, search `("name",bi_name)` (two registry blocks ~lines 270-300 and ~2000-2160) |
-| RVal type | `crates/r2-types/src/lib.rs` (top of file) |
-| Closure / user function shape | `crates/r2-types/src/lib.rs` ~line 122 |
-| AST node types (`Expr`) | `crates/r2-types/src/lib.rs` |
-| Tree-walk evaluator | `crates/r2-engine/src/lib.rs` `fn eval_in` and `fn call_fn` |
-| Formula NSE preprocessing | `crates/r2-engine/src/lib.rs` ~line 451 (`if matches!(fname, "lm" \| "rpart" \| ...)`) |
-| `.Internal()` intrinsics | `crates/r2-engine/src/lib.rs` `bi_internal` ~line 6247 |
+| A builtin function | `crates/r2-engine/src/builtins/` (search `bi_<name>`) |
+| Builtin registration | `crates/r2-engine/src/registry_tables.rs` (search `("name",bi_name)`) |
+| `RVal`, `Closure` | `crates/r2-types/src/lib.rs` |
+| AST node types (`Expr`) | `crates/r2-types/src/expr.rs` |
+| Tree-walk evaluator | `crates/r2-engine/src/eval.rs` `fn eval_in`, `call.rs` `fn call_fn` |
+| Formulas | `crates/r2-engine/src/formula.rs`, `formula_call.rs`, `formula_eval.rs` |
+| `.Internal()` intrinsics | `crates/r2-engine/src/builtins/internal.rs` |
+| Missing-value rules | `crates/r2-types/src/na.rs` |
+| Hardware questions (cores, SIMD, memory) | `crates/r2-oracle/src/hardware.rs` |
+| Scalar maths (`exp`, `log`, ...) | `crates/r2-kernel/src/smath/` |
 | Math kernel (BLAS-style) | `crates/r2-linalg/src/{level1,level2,level3,decomp,solve}.rs` |
-| Matrix struct | `crates/r2-types/src/lib.rs` ~line 173 (column-major, `Vec<f64>`, `col_names`/`row_names`) |
-| Embedded datasets | `crates/r2-base/src/lib.rs` (iris, mtcars, airquality, ToothGrowth, faithful) |
+| Matrix struct | `crates/r2-types/src/matrix.rs` (column-major) |
+| Embedded datasets | `crates/r2-base/src/datasets.rs` |
 
 ---
 
@@ -465,33 +461,21 @@ To keep design conversations short:
 These are tempting but explicitly **not** part of the architecture push:
 
 - Rich rpart summary (CP table, surrogate splits) — deferred indefinitely.
-- True categorical splits in tree models — deferred.
+
 - Notebook frontend — not planned; the GUI, panels and the machine protocol are the faces.
 - Distributed cluster execution — the mesh interfaces exist (`r2-mesh`); the hardware transports are in the §5 list, the datacenter run is not on any schedule.
 - Replacing the parser — it works, leave it.
 
 ---
 
-## 9. Open questions (not yet decided)
+## 9. Questions settled by what was built
 
-- Should `RVal::Bytecode` be a new variant or live as an `Option` field on
-  `Closure`? (Leaning: field on Closure, keeps `RVal` enum smaller.)
-- ~~Should the IR be SSA-with-phi or direct-style with mutable locals?~~
-  **Resolved (Phase B):** SSA-with-phi. See `crates/r2-ir/src/lib.rs`.
-- ~~ARROW: roll our own buffers or depend on `arrow2`?~~
-  **Resolved (Phase F.1-F.2):** rolled our own (`crates/r2-arrow/`) — zero
-  deps, columnar-Arrow-shaped, ready for arrow2 interop later if needed.
-- **Kernel API granularity (Phase K)**: should kernels operate on
-  `&ColumnarF64` directly, or on a more abstract `Buffer<T>` trait that
-  could later wrap GPU/Cloud-resident data? Leaning toward `Buffer<T>` so
-  GPU backend is an addition, not a rewrite. Resolve when Phase K starts.
-- **Phase R crate boundaries**: where do borderline functions live?
-  e.g., `summary()` on a data.frame fans out per-column stats — does it
-  live in `r2-stats` (it computes statistics) or `r2-data` (it's a frame
-  operation)? Likely `r2-data` calling into `r2-stats` kernels. Resolve
-  when Phase R starts.
-
-Resolve these in the relevant phase, then move them to §4 (locked decisions).
+- The IR is SSA-with-phi (`crates/r2-ir/src/lib.rs`).
+- The columnar buffers are R2's own (`crates/r2-arrow/`), with no dependency.
+- There is no bytecode value in `RVal` (§4.8).
+- Kernels take slices, not a buffer trait; GPU tensors are a separate type
+  in `r2-gpu`.
+- `summary()` of a data frame is a frame operation and lives in `r2-data`.
 
 ---
 
