@@ -32,10 +32,10 @@ A ground-up runtime for statistics and small-language-model training:
   on student laptops and CPUs. The GPU tier is a narrow f32 accelerator
   for the ML path, by design: `docs/GPU_SCOPE.md`.
 - **Not faster than everything everywhere.** Losses are published next
-  to wins: small function calls are 5–20× slower than R's, `lm` is 2.2×
+  to wins: code made of many small function calls is 5–20× slower than R's, `lm` is 2.2×
   slower than R's, and R2's decompositions run at 0.21×–0.73× of Intel
-  MKL (`PERFORMANCE.md` §4). The wins: built-ins 1–3× R, user loops
-  6–29,000× R (JIT-compiled), GEMM near MKL, CPU LLM training 1.45–1.9×
+  MKL (`PERFORMANCE.md` §4). The wins: built-ins 1–16× R on one core, user loops
+  1.9–21,000× R (JIT-compiled), GEMM near MKL, CPU LLM training 1.45–1.9×
   PyTorch+MKL at 7M parameters with losses matching to four decimals
   (`benchmarks/llm/REPORT.md`).
 

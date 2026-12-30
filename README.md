@@ -52,16 +52,23 @@ summary(fit)
 hist(d$score, plot = FALSE)$counts
 ```
 
-| Compared with R 4.6.2 (reference BLAS), v0.4.2 | R2 |
-|---|---|
-| Accuracy | **R's answer on every benchmark row** (42 of 56 bit-identical, the rest within 2e-14); 85/85 differential cases |
-| Built-ins (`sum`, `mean`, `sd`, `cor`, `sort`, `colSums`, `na.rm`) | **1.0–3.1× faster** |
-| Maths and distributions (`exp`, `log`, `pnorm`, `pgamma`, `pbeta`, …) | **2.3–28× faster**; `qt` 5× slower |
-| Data handling (`aggregate`, `merge`, `table`, `tapply`, `split`) | **1.9–13× faster**; `by`, `unique`, `match` 1.5–1.7× slower |
-| Models | `glm` **3.7×**, `aov` **1.6×** faster; `lm` 2.2× slower |
-| Matrix multiply; LU, Cholesky, QR, eigen, SVD at n = 1000 | **34×**; **2.6–6.3× faster** |
-| Your own formulas and loops | **6–29,000× faster**, JIT-compiled |
-| Many calls of small R functions (`optim`, `uniroot`, element-by-element loops) | **5–20× slower** (R2's function call costs 1.7 µs, R's 0.3) |
+R uses one core for all of these; R2 uses every core by itself when the work is
+large enough. The one-core column compares the code, the other is what you get on
+a 6-core laptop.
+
+| R2 v0.4.4 compared with R 4.6.2 (reference BLAS) | R2 on one core | R2 on all cores |
+|---|---|---|
+| Built-ins (`sum`, `mean`, `sd`, `cor`, `sort`, `colSums`, `na.rm`) | **1.0–16× faster** | **1.0–16× faster** |
+| Maths and distributions (`exp`, `log`, `pnorm`, `pgamma`, `qt`, …) | **2.6–17× faster**; `sqrt` 1.2× slower | **2.3–46× faster** |
+| Data handling (`aggregate`, `merge`, `table`, `tapply`, `split`) | **1.8–14× faster**; `by`, `unique`, `match` 1.4–1.7× slower | the same |
+| Models | `glm` **3.8×**, `aov` **1.1×** faster; `lm` 2.2× slower | `glm` **3.3×**, the rest the same |
+| Matrix multiply at n = 1000 | **11× faster** | **36× faster** |
+| LU, Cholesky, QR, eigen, SVD at n = 1000 | **2.0–4.8× faster** | **2.7–6.5× faster** |
+| Your own formulas and loops, JIT-compiled | **1.9–21,000× faster** | **1.9–19,000× faster** |
+| Many small R function calls (`optim`, `uniroot`), element-by-element loops | **5–20× slower** | the same |
+
+**Accuracy:** R's answer on every benchmark row (41 of 56 bit-identical, the rest
+within 1e-12), and 124/124 differential cases.
 
 The large matrix gaps are because stock R ships a single-threaded reference BLAS;
 against R on OpenBLAS or MKL they would be far smaller. Timings and method are in

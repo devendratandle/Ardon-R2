@@ -14,7 +14,7 @@ opponents. Neither one's numbers belong in the other.
 
 | Report | Compares | Status |
 |---|---|---|
-| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-12-04 against R 4.6.2, 63 rows (GPU table from v0.3.8); 85/85 differential cases (2026-12-22) |
+| [`../PERFORMANCE.md`](../PERFORMANCE.md) | **R2 vs CRAN R** — f64 statistics, `%*%`, JIT-compiled user code, plus CPU-vs-GPU and digit-level accuracy | Re-timed 2026-12-30 (v0.4.4) against R 4.6.2, 63 rows, on one core and on all cores (GPU table from v0.3.8); 124/124 differential cases |
 | [`llm/REPORT.md`](llm/REPORT.md) | **R2 vs PyTorch and JAX** — f32 LLM training, `sgemm`, attention, tokenizer | Current. Also lists what measured *worse*, so it isn't retried |
 
 The R comparison is one script, [`v042/suite.R`](v042/suite.R), run unchanged
@@ -38,8 +38,8 @@ command that reproduces it.
   modest regardless of SIMD — expected, not a shortfall.
 - R2's edge comes from runtime **AVX2/AVX-512 multiversioning** +
   **Oracle-gated multicore** in one portable binary. Results give R's
-  answer: 42 of 56 suite digests bit-identical, the rest within 2e-14
+  answer: 41 of 56 suite digests bit-identical, the rest within 1e-12
   (summation order, R2's own <1-ulp maths kernels).
-- **Where R wins** (v0.4.2): many calls of small R functions (optimisers,
-  `uniroot`, `by`, element-by-element loops; R2's closure call is 1.74 µs
-  vs R's 0.28 µs), `lm`, `qt`, `unique`, `match`. See PERFORMANCE.md §3.
+- **Where R wins** (v0.4.4): many calls of small R functions (optimisers,
+  `uniroot`, `by`, element-by-element loops), `lm`, `unique`, `match`, and
+  `sqrt` on one core. See PERFORMANCE.md §3.

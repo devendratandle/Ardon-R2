@@ -12,6 +12,12 @@ The statistics release: R's classical tests, post-hoc tests, contrasts, clusteri
 curves and data-mining models, built from shared blocks and compared with R 4.6.2; one set
 of rules for `NA` and `NaN`; the JIT on 64-bit ARM; and packages in namespaces of their own.
 
+### Speed tables with a one-core column — 2026-12-30
+
+- `PERFORMANCE.md` and the README compare R with R2 on one core and on all cores, re-timed
+  for v0.4.4. `qt` went from 5x slower than R to 3.8x faster on one core. Three compiled
+  formulas and loops are 1.6-2.6x slower than at v0.4.2, still 3.6-26x faster than R.
+
 ### Input that ended the program — 2026-12-29
 
 - Every function was called with empty, missing and mistyped input. `hsv()`, `read.csv()`,
